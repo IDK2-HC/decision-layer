@@ -59,6 +59,22 @@ def test_relative_period_uses_timezone_and_execution_clock():
     assert provenance["source_trust"] == "caller_reported"
 
 
+@pytest.mark.parametrize(("preset", "dates"), [
+    ("this_week", ["2026-10-05", "2026-10-05"]),
+    ("last_complete_week", ["2026-09-28", "2026-10-04"]),
+    ("this_month", ["2026-10-01", "2026-10-05"]),
+])
+def test_named_period_starts_at_the_callers_local_calendar_boundary(preset, dates):
+    request = {"mode": "relative", "preset": preset, "timezone": "Asia/Seoul"}
+    now = datetime(2026, 10, 4, 16, tzinfo=timezone.utc)  # Monday on the caller's calendar
+    scope, resolution = resolve_scope({"period": request}, {}, ExecutionPolicy(), now)
+    assert scope["date_range"] == dates
+    assert scope["period"]["timezone"] == request["timezone"]
+    assert resolution["requested"]["preset"] == preset
+    with pytest.raises(ValidationError):
+        PeriodChoice.model_validate({**request, "days": 10})
+
+
 async def test_pending_step_has_no_query_or_result_and_resumes_once(setup):
     engine, provider = setup
     from decision_layer.core.models import AnalysisGoal

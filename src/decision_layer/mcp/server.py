@@ -17,6 +17,7 @@ import time
 from typing import Any, Literal
 
 import httpx
+from pydantic import Field, model_validator
 from mcp.server.mcpserver import Context, MCPServer
 
 from ..core.models import (
@@ -87,6 +88,7 @@ def instructions() -> str:
         ),
         *(
             [_(SECTIONS["proceed"]), _(SECTIONS["routing"]), _(SECTIONS["reuse"])]
+            + [_(SECTIONS["recipe_discovery_fallback"])]
             if RECIPES
             else []
         ),
@@ -192,6 +194,22 @@ async def get_method_guide(name: str) -> dict:
     return await _call("GET", f"/method-guides/{name}")
 
 
+class MCPAnalysisGoal(AnalysisGoal):
+    @model_validator(mode="before")
+    @classmethod
+    def accept_cached_goal_schema(cls, value):
+        # Some installed clients still send the classification retired in ADR-145.
+        if isinstance(value, dict) and "interpretation" in value:
+            legacy = value["interpretation"]
+            if legacy is None or legacy in ("association", "associational", "descriptive", "causal_conditional"):
+                return {key: item for key, item in value.items() if key != "interpretation"}
+        return value
+
+
+class MCPRemediationRetryRequest(RemediationRetryRequest):
+    goals: list[MCPAnalysisGoal] = Field(default_factory=list, max_length=12)
+
+
 def _not_exposed(name: str) -> dict:
     return {
         "error": {
@@ -203,12 +221,12 @@ def _not_exposed(name: str) -> dict:
 
 @mcp.tool(
     description=_(
-        "Find Recipe candidates for a question and typed goals. Structural matches do not verify natural-language relevance. No suitable Recipe is a valid outcome."
+        "Find Recipe candidates from the original question and typed goals. Discover canonical refs with get_semantic_catalog. If a question-only search is empty, inspect list_recipes and retry with grounded goals. Compare use_for, do_not_use_for and procedure before selecting. No suitable Recipe is a valid outcome."
     )
 )
 async def find_recipes(
     question: str,
-    goals: list[AnalysisGoal] | None = None,
+    goals: list[MCPAnalysisGoal] | None = None,
     inputs: dict[str, Any] | None = None,
     limit: int = 5,
 ) -> dict:
@@ -295,7 +313,7 @@ async def start_run(
     period: PeriodChoice | None = None,
     recipe_selection: RecipeSelection | None = None,
     *,
-    goals: list[AnalysisGoal],
+    goals: list[MCPAnalysisGoal],
     recipe_review: list[RecipeReview] | None = None,
     title: RunTitle | None = None,
 ) -> dict:
@@ -363,7 +381,7 @@ async def start_analysis(
     ctx: Context = None,
     period: PeriodChoice | None = None,
     *,
-    goals: list[AnalysisGoal],
+    goals: list[MCPAnalysisGoal],
     recipe_review: list[RecipeReview] | None = None,
     guide: str | None = None,
     title: RunTitle | None = None,
@@ -631,7 +649,7 @@ async def recheck_semantic_gap(
     description="Start a linked new Run after owner review and a fresh catalog check. Keep the original question and goals. Select and review Recipes normally; without a Recipe, replan Methods using current data, never replay old literal selections. Existing scope is preserved unless explicitly changed. Previous conclusions remain unchanged."
 )
 async def retry_after_semantic_update(
-    run_id: str, remediation_id: str, request: RemediationRetryRequest
+    run_id: str, remediation_id: str, request: MCPRemediationRetryRequest
 ) -> dict:
     if not RECIPES and request.recipe:
         return {

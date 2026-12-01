@@ -223,7 +223,7 @@ export interface ExecutionAuthor {
   model_source?: "client_reported" | "runner";
 }
 
-export interface PeriodChoice { mode: "range" | "all" | "relative" | "unresolved"; date_range?: [string, string] | null; preset?: "last_complete_month" | "last_n_days" | null; days?: number | null; timezone?: string; source?: "caller" | "conversation" | "ai_proposal" }
+export interface PeriodChoice { mode: "range" | "all" | "relative" | "unresolved"; date_range?: [string, string] | null; preset?: "this_week" | "last_complete_week" | "this_month" | "last_complete_month" | "last_n_days" | null; days?: number | null; timezone?: string; source?: "caller" | "conversation" | "ai_proposal" }
 export interface Scope { period?: PeriodChoice | null; date_range?: [string, string] | null; time_dimension?: string | null; filters?: unknown[]; inputs?: Record<string, unknown> }
 
 export interface SourceConfig {

@@ -276,3 +276,37 @@ def test_method_listing_uses_shared_api_and_profile(monkeypatch):
     assert not hasattr(s, "find_methods")
     monkeypatch.delenv("DL_MCP_METHODS")
     importlib.reload(s)
+
+
+def test_cached_goal_schema_stays_compatible_at_mcp_boundary(monkeypatch):
+    import json
+
+    import pytest
+    from pydantic import ValidationError
+
+    s = load(monkeypatch)
+    tool_map = {tool.name: tool for tool in asyncio.run(s.mcp.list_tools())}
+    for name in ("find_recipes", "start_run", "start_analysis", "retry_after_semantic_update"):
+        assert '"interpretation"' not in json.dumps(tool_map[name].input_schema)
+
+    captured = []
+
+    async def call(method, url, **kwargs):
+        captured.append(kwargs["json"])
+        return {}
+
+    monkeypatch.setattr(s, "_call", call)
+    monkeypatch.setattr(s, "_author", lambda author, ctx: None)
+    legacy = {"id": "outbound", "description": "Observed change", "interpretation": "descriptive"}
+    asyncio.run(s.mcp.call_tool("find_recipes", {"question": "Weekly orders", "goals": [legacy]}))
+    asyncio.run(s.mcp.call_tool("start_run", {"recipe": "weekly-review", "question": "Weekly orders", "goals": [legacy]}))
+    assert [call["goals"] for call in captured] == [
+        [{"id": "outbound", "description": "Observed change", "semantic_refs": [], "required_capabilities": []}],
+        [{"id": "outbound", "description": "Observed change", "semantic_refs": [], "required_capabilities": []}],
+    ]
+    with pytest.raises(ValidationError):
+        s.MCPAnalysisGoal.model_validate({**legacy, "arbitrary_field": 1})
+    with pytest.raises(ValidationError):
+        s.MCPAnalysisGoal.model_validate({**legacy, "interpretation": "unrecognized"})
+    with pytest.raises(ValidationError):
+        AnalysisGoal.model_validate(legacy)

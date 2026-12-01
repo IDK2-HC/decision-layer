@@ -23,7 +23,8 @@ class PeriodChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["range", "all", "relative", "unresolved"]
     date_range: tuple[str, str] | None = None
-    preset: Literal["last_complete_month", "last_n_days"] | None = None
+    # Named periods the server computes in `timezone` (ADR-157): this_week = Monday to today.
+    preset: Literal["this_week", "last_complete_week", "this_month", "last_complete_month", "last_n_days"] | None = None
     days: int | None = Field(default=None, ge=1, le=3660)
     timezone: str = "UTC"
     source: Literal["caller", "conversation", "ai_proposal"] = "caller"
@@ -103,6 +104,13 @@ def resolve_scope(scope: dict[str, Any], defaults: dict[str, Any] | None,
         if choice.preset == "last_complete_month":
             end = today.replace(day=1) - timedelta(days=1)
             start = end.replace(day=1)
+        elif choice.preset == "this_month":
+            start, end = today.replace(day=1), today
+        elif choice.preset == "this_week":
+            start, end = today - timedelta(days=today.weekday()), today
+        elif choice.preset == "last_complete_week":
+            start = today - timedelta(days=today.weekday() + 7)
+            end = start + timedelta(days=6)
         else:
             end = today - timedelta(days=1)
             start = end - timedelta(days=choice.days - 1)
