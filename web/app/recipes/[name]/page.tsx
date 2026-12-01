@@ -10,6 +10,7 @@ import { api, ApiError, type Recipe, type Run, type SemanticObject, type SourceR
 import { RecipeEditor } from "@/features/recipes/recipe-editor";
 import { RecipeDelete } from "@/features/recipes/recipe-delete";
 import { RecipeRuntimeInputs } from "@/features/recipes/recipe-runtime-inputs";
+import { RecipeSchedule } from "@/features/recipes/recipe-schedule";
 import { suggestedDateRange, suggestedTimeDimension } from "@/lib/semantic-dates";
 import { useApi, useCatalog } from "@/lib/hooks";
 import { type Translate, useT } from "@/lib/i18n";
@@ -151,6 +152,7 @@ export default function RecipePage() {
         {!!recipe.origin_runs?.length && <div className={styles.runContext}><strong>{t("Original question")}</strong><p>{recipe.source_question || recipe.description}</p></div>}
         <div className={styles.runContext}><strong>{t("Conditions for this run")}</strong><p>{t("Uses these dates. Fixed step comparisons and conditions still apply.")}</p></div>
         {recipe.routing.do_not_use_for.length > 0 && <div className={styles.runContext}><strong>{t("Questions that need another procedure")}</strong><p>{recipe.routing.do_not_use_for.join(" · ")}</p></div>}
+        {recipe.status !== "draft" && <RecipeSchedule recipe={recipe} />}
         <Link href="/runs">{t("View recent runs")} <ArrowRight size={14} /></Link>
       </aside>
     </div>

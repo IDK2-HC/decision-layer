@@ -11,6 +11,23 @@ export const LOCALES: Locale[] = ["en", "ko"];
 const KEY = "decision-layer.locale";
 
 const ko: Record<string, string> = {
+  "Set up a schedule": "정기 실행 등록",
+  "Frequency": "실행 주기",
+  "Every week": "매주",
+  "Every day": "매일",
+  "Day of the week": "요일",
+  "Time zone · {timeZone}": "시간대 · {timeZone}",
+  "Every day at {time} ({timeZone})": "매일 {time} ({timeZone})",
+  "Every {weekday} at {time} ({timeZone})": "매주 {weekday} {time} ({timeZone})",
+  "Create a local scheduled task for Recipe {name}. Schedule: {cadence}.": "Recipe {name}을(를) 실행하는 로컬 정기 작업을 등록하세요. 일정은 {cadence}입니다.",
+  "At each scheduled time, use this workspace's configured local Decision Layer MCP connection to run the latest published version of {name}.": "예약 시간마다 이 작업 공간에 설정된 로컬 Decision Layer MCP를 사용해 {name}의 최신 게시 버전을 실행하세요.",
+  "Use the Recipe's default period. If the connection or Recipe is unavailable, required inputs are missing, or execution stops, report the reason.": "이 Recipe의 기본 기간을 사용하세요. 연결이나 Recipe를 사용할 수 없거나, 필수 입력이 없거나, 실행이 멈추면 이유를 알려주세요.",
+  "Return the Run link and its findings.": "Run 링크와 주요 결과를 알려주세요.",
+  "Confirm the schedule in your desktop app. Keep the app and local Decision Layer server running at the scheduled time.": "데스크톱 앱에서 일정을 확인하세요. 예약 시간에 앱과 로컬 Decision Layer 서버가 실행 중이어야 합니다.",
+  "Open in {app}": "{app}에서 열기",
+  "Copy request": "등록 요청 복사",
+  "Request copied. Paste it into your desktop app.": "복사했습니다. 데스크톱 앱에 붙여넣으세요.",
+  "Copy this request into your desktop app.": "아래 요청을 복사해 데스크톱 앱에 붙여넣으세요.",
   "Query conditions": "조회 조건",
   "Equals": "같음",
   "Does not equal": "같지 않음",

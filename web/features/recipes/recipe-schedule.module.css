@@ -1,0 +1,11 @@
+.trigger, .app { display:inline-flex; justify-content:center; align-items:center; gap:7px; min-height:38px; padding:7px 12px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); font-size:13px; font-weight:600; }
+.trigger { justify-self:start; }
+.trigger:hover, .app:hover { background:var(--hover); }
+.setup { display:grid; gap:14px; }
+.setup p { margin:0; color:var(--muted); font-size:13px; line-height:1.55; }
+.fields { display:flex; flex-wrap:wrap; gap:12px; }
+.setup label { display:grid; gap:6px; min-width:0; font-size:13px; font-weight:600; }
+.fields label { flex:1 1 114px; }
+.fields select, .fields input { width:100%; min-height:38px; font:inherit; }
+.setup .timeZone { margin-top:-6px; font-size:12px; }
+.clients { display:flex; flex-wrap:wrap; gap:8px; }

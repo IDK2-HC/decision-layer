@@ -66,3 +66,28 @@ test("nested source summaries describe the selected member and its parent popula
   await expect(page.getByText(/선택한 매장과 같은 부문 · 실행마다/)).toBeVisible();
   await expect(page.getByLabel("비교 대상 설정 방식")).toHaveCount(0);
 });
+
+test("the schedule request hands off to the configured local MCP client", async ({ page }) => {
+  await page.route("**/api/recipes/rule-test", route => route.fulfill({ json: { ...recipe, status: "published" } }));
+  await page.goto("/recipes/rule-test");
+  await page.getByRole("button", { name: "정기 실행 등록" }).click();
+  const dialog = page.getByRole("dialog", { name: "정기 실행 등록" });
+  await dialog.getByLabel("요일").selectOption({ label: "수요일" });
+  await dialog.getByLabel("시간", { exact: true }).fill("14:30");
+
+  const claude = new URL((await dialog.getByRole("link", { name: "Claude Code에서 열기" }).getAttribute("href"))!);
+  const codex = new URL((await dialog.getByRole("link", { name: "Codex에서 열기" }).getAttribute("href"))!);
+  const request = codex.searchParams.get("prompt");
+  expect(claude.protocol).toBe("claude:");
+  expect(codex.protocol).toBe("codex:");
+  expect(claude.searchParams.get("q")).toBe(request);
+  expect(request).toContain("수요일 14:30");
+  expect(request).toContain("rule-test");
+  expect(request).toContain("로컬 Decision Layer MCP");
+  expect(request).not.toMatch(/https?:|share_run/);
+
+  await dialog.getByLabel("실행 주기").selectOption("daily");
+  await expect(dialog.getByLabel("요일")).toHaveCount(0);
+  const daily = new URL((await dialog.getByRole("link", { name: "Codex에서 열기" }).getAttribute("href"))!);
+  expect(daily.searchParams.get("prompt")).toContain("매일 14:30");
+});
