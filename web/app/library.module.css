@@ -349,3 +349,13 @@
 .runStepDetail{scroll-margin-top:145px}
 
 .runRevision{padding:18px 0;border-bottom:1px solid var(--line);line-height:1.8}.runRevision h3{font-size:13px}.runRevision p{overflow-wrap:anywhere}
+
+.recipeLibrary .libraryArrow { justify-self:end; }
+@media (700px < width <= 1000px) {
+  .recipeLibrary .libraryColumns { display:none; }
+  .recipeLibrary .libraryRow { grid-template-columns:minmax(0,1fr) 20px; gap:5px 12px; }
+  .recipeLibrary .libraryName { grid-area:1 / 1; }
+  .recipeLibrary .libraryMetric { grid-area:2 / 1; }
+  .recipeLibrary .librarySteps { grid-area:3 / 1; }
+  .recipeLibrary .libraryArrow { grid-area:1 / 2 / 4; }
+}

@@ -34,7 +34,7 @@ function Camera({ layoutKey, selected }: { layoutKey:string; selected:string }) 
     const frame=requestAnimationFrame(()=>{void fitView({padding:.12,maxZoom:1,duration:0,...(width<760?{nodes:[{id:selectedRef.current}]}:{})});});
     return()=>cancelAnimationFrame(frame);
   },[initialized,viewportInitialized,width,height,layoutKey,fitView]);
-  return <div className={`${s.camera} nodrag nopan`} role="toolbar" aria-label={t("Flow navigation")}>
+  return <div className={s.camera} role="toolbar" aria-label={t("Flow navigation")}>
     <button type="button" aria-label={t("Zoom out")} title={t("Zoom out")} onClick={()=>void zoomOut({duration:150})}><Minus size={15}/></button>
     <span aria-live="off">{Math.round(zoom*100)}%</span>
     <button type="button" aria-label={t("Zoom in")} title={t("Zoom in")} onClick={()=>void zoomIn({duration:150})}><Plus size={15}/></button>
@@ -51,14 +51,19 @@ function FlowSurface({ nodes,edges,nodeTypes,selected,onSelect,expanded=false }:
   const arranged=nodes.map((node,index)=>({...node,initialWidth:260,initialHeight:node.data.footer?180:148,position:layout.positions[index],selected:node.id===selected,
     data:{...node.data,flowIn:sides[layout.positions[index].entry as keyof typeof sides],flowOut:sides[layout.positions[index].exit as keyof typeof sides]}}));
   const connections=edges.map(edge=>({...edge,type:"smoothstep",markerEnd:{type:MarkerType.ArrowClosed,width:15,height:15,color:edge.style?.stroke as string||"#94a3b8"},labelStyle:{fontSize:11,fill:"var(--muted)"},labelBgStyle:{fill:"var(--dl-canvas)"},labelBgPadding:[5,3] as [number,number]}));
-  return <div ref={element} className={`${s.surface} ${expanded?s.expanded:""}`} style={expanded?undefined:{height:layout.height}}>
-    {width>0&&<ReactFlowProvider key={`${layout.columns}:${nodes.length}`}><ReactFlow nodes={arranged} edges={connections} nodeTypes={nodeTypes} onNodeClick={(_,node)=>onSelect(node.id)}
-      nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null}
-      panOnDrag zoomOnScroll={false} zoomOnPinch preventScrolling={false} minZoom={.15} maxZoom={1.75}
-      fitView fitViewOptions={{padding:.12,maxZoom:1,...(width<760?{nodes:[{id:selected}]}:{})}}
-      aria-label={t("Analysis flow diagram")}>
-      <Background color="var(--dl-border-strong)" gap={24}/><Camera layoutKey={`${nodes.map(node=>node.id).join("|")}:${layout.columns}`} selected={selected}/>
-    </ReactFlow></ReactFlowProvider>}
+  return <div ref={element} className={s.flowFrame}>
+    {width>0&&<ReactFlowProvider key={`${layout.columns}:${nodes.length}`}>
+      <Camera layoutKey={`${nodes.map(node=>node.id).join("|")}:${layout.columns}`} selected={selected}/>
+      <div className={`${s.surface} ${expanded?s.expanded:""}`} style={expanded?undefined:{height:layout.height}}>
+        <ReactFlow nodes={arranged} edges={connections} nodeTypes={nodeTypes} onNodeClick={(_,node)=>onSelect(node.id)}
+          nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null}
+          panOnDrag zoomOnScroll={false} zoomOnPinch preventScrolling={false} minZoom={.15} maxZoom={1.75}
+          fitView fitViewOptions={{padding:.12,maxZoom:1,...(width<760?{nodes:[{id:selected}]}:{})}}
+          aria-label={t("Analysis flow diagram")}>
+          <Background color="var(--dl-border-strong)" gap={24}/>
+        </ReactFlow>
+      </div>
+    </ReactFlowProvider>}
   </div>;
 }
 

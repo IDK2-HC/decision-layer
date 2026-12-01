@@ -39,7 +39,7 @@ export default function RecipesPage() {
       <BookOpen size={24} /><h2>{t("No analysis procedures yet")}</h2>
       <p>{t("Connect a semantic layer and choose a metric to start.")}</p>
       <div className={styles.emptyActions}><Link href="/catalog">{t("Explore metrics")} <ArrowRight size={15} /></Link><Link href="/recipes/new">{t("New analysis procedure")} <ArrowRight size={15} /></Link></div>
-    </section> : <section className={styles.libraryList} aria-label={t("Recipes")}>
+    </section> : <section className={`${styles.libraryList} ${styles.recipeLibrary}`} aria-label={t("Recipes")}>
       <div className={styles.libraryToolbar}>
         <label className={styles.librarySearch}><Search size={17} /><input aria-label={t("Search analyses")} value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Search by purpose or metric")} />
           {search && <button type="button" onClick={() => setSearch("")} aria-label={t("Clear search")} title={t("Clear search")}><X size={15} /></button>}
@@ -51,12 +51,12 @@ export default function RecipesPage() {
         <span className={styles.libraryName}><strong>{recipe.description || recipe.name}</strong>{(repeated.get(recipe.description) ?? 0) > 1 && <small>{recipe.name}</small>}</span>
         <span className={styles.libraryMetric}>{title(recipe.semantic_scope.primary_metric)}</span>
         <span className={styles.librarySteps}>{recipe.mode === "pipeline" ? t("{count} steps", { count: recipe.steps.length }) : t("Guided exploration")}</span>
-        <ArrowRight size={17} className={styles.libraryArrow} />
+        <ArrowRight size={17} aria-hidden="true" className={styles.libraryArrow} />
       </Link><RecipeDelete recipe={recipe} onDeleted={() => onDeleted(recipe)} /></div>)}
       {!loading && !error && shown.length === 0 && <div className={styles.libraryNoResults}><strong>{t("No matching analyses")}</strong><button type="button" className="ghost" onClick={() => setSearch("")}>{t("Clear search")}</button></div>}
     </section>}
-    {!!drafts?.length && <section className={styles.libraryList} aria-label={t("Drafts in progress")}><div className={styles.libraryToolbar}><strong>{t("Drafts in progress")}</strong><span className={styles.libraryCount}>{t("{count} items", { count: drafts.length })}</span></div>
-      {drafts.map((recipe) => <div key={recipe.name} className={styles.libraryItem}><Link className={styles.libraryRow} href={`/recipes/${encodeURIComponent(recipe.name)}/edit`}><span className={styles.libraryName}><strong>{recipe.description || recipe.name}</strong><small>v{recipe.version} · {t("Unpublished")}</small></span><span className={styles.libraryMetric}>{title(recipe.semantic_scope.primary_metric)}</span><span className={styles.librarySteps}>{t("{count} steps", { count: recipe.steps.length })}</span><ArrowRight size={17} className={styles.libraryArrow} /></Link><RecipeDelete recipe={recipe} onDeleted={() => onDeleted(recipe)} /></div>)}
+    {!!drafts?.length && <section className={`${styles.libraryList} ${styles.recipeLibrary}`} aria-label={t("Drafts in progress")}><div className={styles.libraryToolbar}><strong>{t("Drafts in progress")}</strong><span className={styles.libraryCount}>{t("{count} items", { count: drafts.length })}</span></div>
+      {drafts.map((recipe) => <div key={recipe.name} className={styles.libraryItem}><Link className={styles.libraryRow} href={`/recipes/${encodeURIComponent(recipe.name)}/edit`}><span className={styles.libraryName}><strong>{recipe.description || recipe.name}</strong><small>v{recipe.version} · {t("Unpublished")}</small></span><span className={styles.libraryMetric}>{title(recipe.semantic_scope.primary_metric)}</span><span className={styles.librarySteps}>{t("{count} steps", { count: recipe.steps.length })}</span><ArrowRight size={17} aria-hidden="true" className={styles.libraryArrow} /></Link><RecipeDelete recipe={recipe} onDeleted={() => onDeleted(recipe)} /></div>)}
     </section>}
   </div>;
 }

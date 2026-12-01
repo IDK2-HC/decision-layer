@@ -130,3 +130,46 @@ test("compact catalog details have modal keyboard behavior and restore focus", a
   await expect(page.getByRole("button", { name: "검색 초기화" })).toBeVisible();
   await contained(page);
 });
+
+test("Recipe list navigation arrows are right aligned", async ({ page }) => {
+  await page.goto("/recipes");
+  const row = page.getByRole("link", { name: new RegExp(recipe.description) });
+  await expect(row).toBeVisible();
+  const geometry = await row.evaluate(element => {
+    const row = element.getBoundingClientRect();
+    const arrow = element.querySelector("svg")!.getBoundingClientRect();
+    return { rightInset: row.right - arrow.right, centerOffset: Math.abs(arrow.y + arrow.height / 2 - row.y - row.height / 2) };
+  });
+  expect(geometry.rightInset).toBeGreaterThanOrEqual(8);
+  expect(geometry.rightInset).toBeLessThanOrEqual(24);
+  expect(geometry.centerOffset).toBeLessThan(1);
+  await row.click();
+  await expect(page).toHaveURL(/recipes\/layout-audit$/);
+});
+
+test("flow controls fit above the graph and can change its zoom", async ({ page }) => {
+  await page.route("**/api/runs/layout-audit", route => route.fulfill({
+    json: { ...run, steps: [run.steps[0], { ...run.steps[0], step: { ...run.steps[0].step, id: "compare" } }] },
+  }));
+  await page.goto("/runs/layout-audit");
+  await page.getByRole("button", { name: "흐름도", exact: true }).click();
+  const toolbar = page.getByRole("toolbar", { name: "흐름도 탐색" });
+  await expect(toolbar).toBeVisible();
+  const geometry = await toolbar.evaluate(element => {
+    const controls = element.getBoundingClientRect();
+    const diagram = element.nextElementSibling!.getBoundingClientRect();
+    return {
+      aboveDiagram: controls.bottom <= diagram.top + 1,
+      allFit: [...element.querySelectorAll("button")].every(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.left >= controls.left && rect.right <= controls.right && rect.width > 0;
+      }),
+    };
+  });
+  expect(geometry).toEqual({ aboveDiagram: true, allFit: true });
+  const zoom = toolbar.getByText(/^[0-9]+%$/);
+  const previousZoom = await zoom.innerText();
+  await toolbar.getByRole("button", { name: "축소" }).click();
+  await expect(zoom).not.toHaveText(previousZoom);
+  await toolbar.getByRole("button", { name: "전체 보기" }).click();
+});
