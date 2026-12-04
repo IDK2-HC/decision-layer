@@ -115,10 +115,9 @@ Skill로 분석 지침을 전달하고, Decision Layer에 저장한 Recipe를 �
 
 ## 우리 팀의 분석 방법 추가하기
 
-팀의 분석 정의를 관리할 프로젝트를 만듭니다.
+새 터미널에서 같은 가상환경을 활성화하고 팀의 분석 정의를 관리할 프로젝트를 만듭니다. 데모는 켜둔 채 진행할 수 있습니다.
 
 ```bash
-# 데모를 종료한 뒤 별도 프로젝트에서 작업합니다.
 decision-layer init my_team
 cd my_team
 decision-layer new python rank_groups
@@ -157,8 +156,15 @@ METHOD = python_method(
 ```bash
 decision-layer check
 decision-layer list
-decision-layer serve --reload
 ```
+
+새 프로젝트의 Method는 데모와 별도로 관리됩니다. 두 서버를 함께 실행하려면 새 프로젝트에 다른 포트를 지정하세요.
+
+```bash
+decision-layer serve --reload --port 8001
+```
+
+[새 프로젝트의 관리자 화면](http://127.0.0.1:8001/ui/)을 엽니다. MCP로 사용하려면 클라이언트 설정의 `DL_API_URL`을 `http://127.0.0.1:8001`, `DL_WEB_URL`을 `http://127.0.0.1:8001/ui`로 변경합니다. 기본 포트 8000을 사용하려면 데모를 종료한 뒤 `decision-layer serve --reload`로 실행하세요.
 
 [Cube를 연결](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/cube.md)한 뒤 관리자 화면에서 Method를 선택하거나, 연결한 Agent에게 사용을 요청하세요. 반복 분석에 적용하기 전에 계산 함수의 변경 내용을 검토하고 테스트합니다.
 

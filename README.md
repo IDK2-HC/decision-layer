@@ -115,10 +115,9 @@ Skills can supply analytical guidance, and Decision Layer can expose a saved Rec
 
 ## Add your own analysis
 
-Create a project for your team's definitions:
+In another terminal, activate the same virtual environment and create a project for your team's definitions. The demo can keep running:
 
 ```bash
-# Stop the demo first, then work in a separate project.
 decision-layer init my_team
 cd my_team
 decision-layer new python rank_groups
@@ -157,8 +156,15 @@ When using this Method, select a measure for `value` and a dimension for `group`
 ```bash
 decision-layer check
 decision-layer list
-decision-layer serve --reload
 ```
+
+The new project's Methods are separate from the demo. Start its server on another port so both can stay running:
+
+```bash
+decision-layer serve --reload --port 8001
+```
+
+Open [this project's admin UI](http://127.0.0.1:8001/ui/). To use it through MCP, update the client's `DL_API_URL` to `http://127.0.0.1:8001` and `DL_WEB_URL` to `http://127.0.0.1:8001/ui`. If you prefer the default port 8000, stop the demo before starting `decision-layer serve --reload`.
 
 [Connect Cube](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/cube.md), then choose the Method in the admin UI or ask your connected agent to use it. Review and test changes to the function before using them in a recurring analysis.
 
