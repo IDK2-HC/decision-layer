@@ -14,24 +14,24 @@ Decision Layer is an open-source framework for reusable analytics on top of a se
 
 Ask a connected AI agent:
 
-> For February 2001 in the sample, find the department with the highest retailer receipts and show its receipts by store.
+> Use the Complete Journey campaign tutorial to compare 30-day receipts for households on and off the target list for campaign 8. Use campaigns starting from January through June 2001, adjust for prior receipts and shopping frequency, and suggest what to check next.
 
-The investigation follows a reusable procedure:
+The Recipe follows four stages:
 
 ```text
-Query receipts by department
-    → Select the leading department from the results
-    → Query stores within that department
-    → Review the results and supporting queries in a Run
+Python ranks campaign candidates
+    → A Skill checks both groups for the selected campaign
+    → Python runs an OLS comparison adjusted for prior activity
+    → A Skill summarizes the evidence and suggests a next check
 ```
 
-Save the investigation as a **Recipe** and run it for another period. It queries the data again and selects the target from that period's results. Each execution has its own **Run**, so you can review what was selected and how the answer was calculated.
+Open the **Run** to see why campaign 8 was selected, which queries ran, and what passed between stages. The sample result uses 2,008 observations and shows an adjusted association of about +32.47 in subsequent receipts. The data records target-list membership, so the comparison is observational.
 
-The bundled walkthrough demonstrates this with the public Complete Journey retail dataset. Its analysis dates use an artificial calendar. [Explore the sample and its data definitions →](https://github.com/IDK2-HC/decision-layer/tree/main/examples/complete-journey)
+The bundled tutorial uses the public Complete Journey retail dataset and a sample analysis calendar. [Explore the sample and its data definitions →](https://github.com/IDK2-HC/decision-layer/tree/main/examples/complete-journey)
 
 ## Quickstart
 
-You need **Python 3.11+** and **Docker running with Compose v2**. Start in an empty directory:
+You need **Python 3.11+** and **a running local Docker engine with Compose v2**. Start in an empty directory:
 
 ```bash
 python3 -m venv .venv
@@ -40,9 +40,12 @@ python -m pip install decision-layer
 decision-layer demo
 ```
 
-On Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1`.
+On Windows, use [Docker Desktop with the WSL 2 engine](https://docs.docker.com/desktop/features/wsl/). Enable WSL integration for your Linux distribution, then run these commands in that distribution's terminal with its Python and Docker Unix socket.
 
-The demo loads Complete Journey into PostgreSQL and starts Cube, Web, and the isolated Python worker. Allow time for the initial image and data downloads. Open the seeded four-step campaign tutorial from the Recipe list.
+The demo loads Complete Journey into PostgreSQL, starts Cube, the Web console and an isolated Python worker, and registers the four-stage tutorial. The first startup downloads container images and sample data, so allow several minutes.
+
+- **[Recipes](http://127.0.0.1:8000/ui/recipes):** inspect the saved campaign procedure and its plan.
+- **[Runs](http://127.0.0.1:8000/ui/runs):** the list starts empty. Connect an agent and run the sample question to create your first record.
 
 Press `Ctrl+C` to stop. Run `decision-layer demo` from the same directory to restart with your data and records preserved.
 
@@ -50,16 +53,51 @@ Press `Ctrl+C` to stop. Run `decision-layer demo` from the same directory to res
 
 ## Connect an AI agent
 
-Use Claude Code, Codex, or another MCP client to ask your own questions. Model access is configured in your AI client.
+Use Claude Code, Codex, or another MCP client. Model access is configured in that client.
 
-Use the MCP connection command printed by the running demo. Ask your Agent to run the tutorial for **campaign 8 in January–June 2001** and compare the subsequent receipts of the two household groups after adjusting for prior shopping. Open the Run link to inspect the selection, handoffs, queries, and OLS result.
+Keep the demo running. In another terminal, activate the **same virtual environment** and set these variables to the values printed by the demo. `DL_LOCAL_MCP_TOKEN_FILE` is the path to the token file.
+
+```bash
+export DL_API_URL="http://127.0.0.1:8000"
+export DL_LOCAL_MCP_TOKEN_FILE="/absolute/path/to/demo/.decision-layer/mcp-token"
+```
+
+<details>
+<summary><strong>Claude Code</strong></summary>
+
+```bash
+claude mcp add --scope user --transport stdio decision-layer \
+  --env DL_API_URL="$DL_API_URL" \
+  --env DL_LOCAL_MCP_TOKEN_FILE="$DL_LOCAL_MCP_TOKEN_FILE" \
+  -- "$(command -v decision-layer-mcp)"
+claude mcp list
+```
+
+</details>
+
+<details>
+<summary><strong>Codex</strong></summary>
+
+```bash
+codex mcp add decision-layer \
+  --env DL_API_URL="$DL_API_URL" \
+  --env DL_LOCAL_MCP_TOKEN_FILE="$DL_LOCAL_MCP_TOKEN_FILE" \
+  -- "$(command -v decision-layer-mcp)"
+codex mcp list
+```
+
+</details>
+
+Open a new session in your client, ask it to list the available Methods, then try the campaign question above. Open the Run link in its answer to inspect the execution.
+
+[Claude Desktop, connection settings, and troubleshooting →](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/mcp.md)
 
 ## Why use Decision Layer?
 
 - **Put your team's analytical know-how to work.** Specify the metrics to examine, comparison periods, investigation steps, and rules for choosing what to inspect next.
 - **Reuse reviewed Python calculations.** Register your existing analysis or model inference code as a Method. Agents select the inputs and call the registered implementation.
 - **Make the analysis inspectable.** Runs retain the applied inputs, Method and Recipe versions, query attempts, results, and validation. Queries that fail remain part of the record.
-- **Reuse a single definition.** Web compiles and saves Recipes. Agents execute through MCP, and Web shows recorded evidence.
+- **Author and inspect in Web. Run through an agent.** Use Web to write and validate Recipes and review recorded evidence. Connected agents start and continue analyses through MCP.
 
 A semantic layer defines what a metric means and who can query it. Decision Layer adds how your team investigates it. Metric formulas, joins, and data-access rules stay in the semantic layer.
 
@@ -67,28 +105,62 @@ A semantic layer defines what a metric means and who can query it. Decision Laye
 
 ```mermaid
 flowchart LR
-    A["AI agent"] <-->|"MCP"| B["Decision Layer<br/>Methods · Recipes · Runs"]
+    A["AI agent"] <-->|"MCP · execute"| B["Decision Layer<br/>Methods · Recipes · Runs"]
+    W["Web"] <-->|"Author · validate · inspect"| B
     B <-->|"Governed queries"| C["Semantic layer<br/>Cube"]
     C <--> D["Your database / warehouse"]
 ```
 
 | Building block | What it does |
 | --- | --- |
-| **Method** | One reusable calculation or analysis Skill. Python Methods perform calculations; Skill Methods guide an AI through recorded queries. |
-| **Recipe** | A saved procedure that combines Methods, instructions, and explicit connections between steps. |
-| **Run** | One execution: the question, applied inputs, steps, queries, results, and validation available for inspection. |
+| **Python Method** | `SKILL.md` describes the procedure and `method.py` provides the `analyze(...)` calculation. |
+| **Skill Method** | `SKILL.md` guides an agent through work such as recorded queries or evidence summaries. |
+| **Recipe** | A saved procedure that combines Methods, instructions and connections between steps. |
+| **Run** | One execution, with its question, inputs, queries, results and checks available for inspection. |
 
-The starting library includes metric lookup and group-breakdown Skills, plus Python calculations for OLS regression and matching. Add the Methods your team needs, then combine them into Recipes. [Method guide →](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/methods.md)
+The demo includes four starter Methods for metric lookup, drilldown, OLS and matching. It also installs the four campaign tutorial Methods and the `complete-journey-campaign-review` Recipe. Add your own Methods, then combine them into Recipes. [Method guide →](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/methods.md)
 
-Skills can supply analytical guidance, and Decision Layer can expose a saved Recipe as an executable tool. Query Skills use the shared execution path to check scope and permissions and record their actual queries.
+Query Skills check scope and permissions through the shared execution path and record the queries they actually run.
 
 ## Add your own analysis
 
-Describe the procedure and output in `SKILL.md`. For a Python calculation, put `analyze(data)` in `method.py`. Have your Agent save the reviewed sources with `save_method`, then use the Method in a Recipe. Web checks the plan and saves the Recipe. Run it in your Agent and inspect the recorded evidence in Web.
+Keep editable files for your team's Methods and Recipes together. For example:
+
+```text
+my_team/
+├── methods/
+│   └── rank_groups/
+│       ├── SKILL.md
+│       └── method.py
+└── recipes/
+```
+
+Describe the computation in `SKILL.md`:
+
+```markdown
+---
+name: my_team.rank_groups
+version: 1.0.0
+description: Rank groups by a metric and retain ties.
+---
+
+Return each group, its metric value, and its rank.
+```
+
+Write the calculation as an ordinary Python function in `method.py`:
+
+```python
+def analyze(data):
+    return data.assign(rank=data["value"].rank(method="min", ascending=False))
+```
+
+Ask the connected agent to show you the two files and submit the reviewed source with MCP `save_method`. For the default single-table input, bind a measure to `value` and a dimension to `group` in the Recipe. In Web or MCP, save the Recipe to validate the plan and activate its version. Run that version from the agent and open the evidence in Web.
+
+[Authoring guide](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/authoring.md) · [Project guide](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/method-projects.md) · [Create a Recipe](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/recipes.md) · [Python authoring workshop](https://github.com/IDK2-HC/decision-layer/tree/main/examples/methods/authoring)
 
 ## Current scope
 
-**Alpha.** The current semantic provider is **Cube REST API**. The package includes the admin UI, MCP adapter, and starting Methods. Use it locally or in an isolated evaluation environment; a shared deployment needs separately configured and validated application authentication, user identity, and execution isolation.
+**Alpha.** The current semantic provider is **Cube REST API**. The package includes Web, the MCP adapter and the sample assets. The local Docker demo includes an isolated Python worker. Shared deployments require their own application authentication, user identity and execution isolation settings.
 
 Results depend on your metric definitions, data, and chosen analysis. Recorded execution makes those choices inspectable. See the [architecture and access boundaries](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ARCHITECTURE.md), [evaluation protocol](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/evaluation.md), and [pilot results](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/benchmark-pilot.md).
 
