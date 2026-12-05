@@ -20,6 +20,17 @@ assert (
 print(
     "Installed:", importlib.metadata.version("decision-layer"), decision_layer.__file__
 )
+distribution = importlib.metadata.distribution("decision-layer")
+license_files = [
+    file for file in distribution.files
+    if str(file).endswith(".dist-info/licenses/THIRD_PARTY_NOTICES.txt")
+]
+assert len(license_files) == 1, "The installed wheel must include third-party notices"
+notices = distribution.locate_file(license_files[0]).read_text()
+static_notices = Path(decision_layer.__file__).parent / "static/THIRD_PARTY_NOTICES.txt"
+assert static_notices.read_text() == notices
+assert "react@" in notices and "react-dom@" in notices
+assert "Permission is hereby granted" in notices and "Meta Platforms" in notices
 cli = Path(sys.executable).parent / "decision-layer"
 
 
@@ -102,6 +113,9 @@ with TestClient(create_console(Settings(project_dir=str(Path.cwd()), database_ur
         base_url='http://localhost') as client:
     assert client.get('/ui/methods/qa_team.rank').status_code == 200
     assert 'text/html' in client.get('/ui/').headers['content-type']
+    response = client.get('/ui/THIRD_PARTY_NOTICES.txt')
+    assert response.status_code == 200
+    assert 'react@' in response.text and 'Permission is hereby granted' in response.text
     response = client.get('/api/methods/qa_team.rank')
     assert response.status_code == 200, response.text
     response = client.get('/api/methods/analysis.drilldown/source')

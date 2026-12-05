@@ -10,7 +10,7 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "test:e2e": "playwright test",
     "test:design": "npm run test:e2e",
-    "build:console": "vite build"
+    "build:console": "vite build && node scripts/third-party-notices.mjs"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "^6.5.2",

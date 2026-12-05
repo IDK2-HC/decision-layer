@@ -8,7 +8,7 @@ ARG DL_PYTHON_EXTRAS=""
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 
 # dependencies first so code edits don't bust the layer cache
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml README.md LICENSE THIRD_PARTY_NOTICES.txt ./
 RUN mkdir -p src/decision_layer && touch src/decision_layer/__init__.py && \
     if [ -n "$DL_PYTHON_EXTRAS" ]; then \
       apt-get update && apt-get install -y --no-install-recommends build-essential && \

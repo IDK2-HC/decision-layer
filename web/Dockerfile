@@ -1,5 +1,6 @@
 FROM node:22-alpine AS build
 WORKDIR /app/web
+COPY LICENSE THIRD_PARTY_NOTICES.txt /app/
 # the API the /api/* proxy points at is fixed at build time
 ARG DL_API_URL=http://localhost:8000
 ENV DL_API_URL=$DL_API_URL NEXT_TELEMETRY_DISABLED=1
