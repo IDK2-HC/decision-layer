@@ -8,7 +8,7 @@ version = "0.1.0a17"
 description = "Governed analysis methods, recipes and runs on top of a semantic layer (Cube first)"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.txt"]
 requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -50,7 +50,7 @@ Repository = "https://github.com/haechangcho/decision-layer"
 Issues = "https://github.com/haechangcho/decision-layer/issues"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/decision_layer", "/README.md", "/LICENSE", "/pyproject.toml"]
+include = ["/src/decision_layer", "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.txt", "/pyproject.toml"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/decision_layer"]

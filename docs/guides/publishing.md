@@ -4,6 +4,13 @@ The Python distribution contains Method authoring tools, the admin Web UI and th
 API. Release CI builds the shared React pages before packaging. A Cube server is
 not bundled.
 
+`npm run build:console` also generates `THIRD_PARTY_NOTICES.txt` from the bundled
+dependencies' license texts. Commit the root copy after dependency changes; the
+installed console serves an identical copy at `/ui/THIRD_PARTY_NOTICES.txt`.
+The wheel includes it as a license file, and both Docker images carry it alongside
+`LICENSE`. Missing license texts fail the console build. Version-pinned upstream
+texts for npm tarball omissions are documented in `web/licenses/README.md`.
+
 ## First PyPI release
 
 Sign in to PyPI and open https://pypi.org/manage/account/publishing/ . Add a pending
