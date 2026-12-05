@@ -48,17 +48,26 @@ async def fetch_run(api, run_id):
 
 
 async def start(client, question, dates, recipe=None):
-    selection = (
-        {
+    if recipe:
+        selection = {
             "recipe": recipe,
             "recipe_selection": {
                 "reason": "Reuse the recorded department-to-region analysis.",
                 "goal_ids": [GOAL["id"]],
             },
         }
-        if recipe
-        else {}
-    )
+    else:
+        options = await call(client, "find_recipes", question=question, goals=[GOAL])
+        selection = {
+            "recipe_review": [
+                {
+                    "recipe": item["recipe"],
+                    "decision": "skipped",
+                    "reason": "This contributor replay demonstrates building a new Recipe from a January Run before reusing it in February and March.",
+                }
+                for item in options["candidates"]
+            ]
+        }
     run = await call(
         client,
         "start_analysis",
