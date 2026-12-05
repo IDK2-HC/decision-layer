@@ -72,17 +72,16 @@ with tempfile.TemporaryDirectory(prefix="decision-layer-install-") as folder:
     for definition in (
         "metric_lookup/SKILL.md",
         "drilldown/SKILL.md",
+        "ols/SKILL.md",
         "ols/method.py",
+        "matching/SKILL.md",
         "matching/method.py",
     ):
         assert (project / "methods" / definition).is_file()
     print(run("test", cwd=project))
     initial = json.loads(run("list", "--json", cwd=project))
     assert len(initial) == 4
-    assert all(
-        item["version"] == ("2.2.0" if item["implementation"] == "skill" else "2.1.0")
-        for item in initial
-    )
+    assert {item["version"] for item in initial} == {"2.2.0"}
     for directory in ("metric_lookup", "drilldown"):
         content = (project / "methods" / directory / "SKILL.md").read_text()
         assert "version: 2.2.0" in content
