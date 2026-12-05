@@ -7,7 +7,7 @@ setup:
 	$(VENV) -m pip install -e '.[dev]'
 
 example:
-	$(VENV) -m pytest -q tests/examples/test_method_tutorial.py
+	$(VENV) -m pytest -q examples/methods/project
 
 test:
 	$(VENV) -m pytest -q

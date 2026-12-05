@@ -70,34 +70,3 @@ async def test_open_run_cannot_be_revised(provider, tmp_path):
         await e.revise_conclusion(
             ME, run.id, RunConclusion(answer="Too early", findings=[]), 0, "Not done"
         )
-
-
-async def test_conclusion_review_mcp_uses_canonical_api(monkeypatch):
-    from decision_layer.mcp import server
-    from decision_layer.service import RunConclusionReview
-
-    calls = []
-
-    async def call(method, path, **kwargs):
-        calls.append((method, path, kwargs))
-        return {
-            "id": "run",
-            "caller": {},
-            "plan": {},
-            "steps": [],
-            "status": "completed",
-            "conclusion_history": [{}],
-        }
-
-    monkeypatch.setattr(server, "_call", call)
-    result = await server.review_run_conclusion(
-        "run",
-        RunConclusionReview(
-            conclusion=RunConclusion(answer="New", findings=[]),
-            base_revision=0,
-            reason="Correction",
-        ),
-    )
-    assert calls[0][:2] == ("POST", "/runs/run/conclusion-reviews")
-    assert calls[0][2]["json"]["base_revision"] == 0
-    assert result["conclusion_revision"] == 1

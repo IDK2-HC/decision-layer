@@ -68,7 +68,6 @@ def init_project(path: str | Path, name: str | None = None, *, empty=False):
                 if source.name in {
                     "SKILL.md",
                     "method.py",
-                    "checks.py",
                     "test_method.py",
                 }:
                     (folder / source.name).write_bytes(source.read_bytes())
@@ -92,19 +91,14 @@ def new_method(project: Project, kind: str, name: str):
     if kind == "python":
         path = folder / "method.py"
         path.write_text(
-            "from decision_layer.methods import Column, DataInput, python_method\n\n\n"
             "def analyze(data, descending=True):\n"
             '    """Rank observed groups by a selected metric, retaining ties."""\n'
-            '    return data.assign(rank=data["value"].rank(method="min", ascending=not descending))\n\n\n'
-            "METHOD = python_method(\n"
-            "    analyze,\n"
-            f'    name="{identity}",\n'
-            '    version="1.0.0",\n'
-            '    inputs={"data": DataInput(columns={\n'
-            '        "value": Column(source="measure"),\n'
-            '        "group": Column(source="dimension"),\n'
-            "    })},\n"
-            ")\n"
+            '    return data.assign(rank=data["value"].rank(method="min", ascending=not descending))\n'
+        )
+        folder.joinpath("SKILL.md").write_text(
+            f"---\nname: {identity}\nversion: 1.0.0\n"
+            "description: Rank observed groups by a selected metric.\n---\n\n"
+            "# Rank observed groups\n\nCompare the supplied groups and keep ties.\n"
         )
     else:
         path = folder / "SKILL.md"

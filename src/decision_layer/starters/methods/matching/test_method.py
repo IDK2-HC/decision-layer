@@ -3,8 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from .method import matching
-from decision_layer.methods.context import Refused
+from .method import analyze
 
 
 def sample():
@@ -21,7 +20,7 @@ def sample():
 
 
 def test_known_difference():
-    result = matching(sample(), "outcome", "treatment", ["confounders_0"])
+    result = analyze(sample())
     assert result["value"] == pytest.approx(2)
     assert result["n_unique_matched_controls"] == 100
     assert result["max_distance"] == pytest.approx(0, abs=1e-7)
@@ -45,5 +44,5 @@ def test_invalid_data(problem):
         frame["confounders_0"] = frame["treatment"] * 1000
     if problem == "reuse":
         frame.loc[frame.treatment == 1, "confounders_0"] = np.linspace(0, 0.001, 100)
-    with pytest.raises((ValueError, Refused)):
-        matching(frame, "outcome", "treatment", ["confounders_0"])
+    with pytest.raises(ValueError):
+        analyze(frame)

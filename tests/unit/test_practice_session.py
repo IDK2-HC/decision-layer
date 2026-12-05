@@ -2,11 +2,11 @@
 import pytest
 
 from decision_layer.methods import Scope
-from examples.methods.authoring.sample_data import DATE, DATES, DIMENSION, METRIC
-from examples.methods.authoring.plain_python import METHODS, practice_session
+from tests.support.sample_data import DATE, DATES, DIMENSION, METRIC
+from tests.support.plain import METHODS, practice_session
 
 
-async def test_practice_queries_repeat_after_comparison_and_option_changes():
+async def test_practice_queries_repeat_after_comparison_and_option_changes(isolated_plain):
     session = await practice_session()
     assert session.list_methods() == []
     for method in METHODS[:2]:
@@ -22,7 +22,7 @@ async def test_practice_queries_repeat_after_comparison_and_option_changes():
     assert len(session.provider.calls) == 5
 
 
-async def test_practice_still_rejects_queries_without_exact_fixture():
+async def test_practice_still_rejects_queries_without_exact_fixture(isolated_plain):
     session = await practice_session()
     assert session.list_methods() == []
     for method in METHODS[:2]:

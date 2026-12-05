@@ -122,7 +122,10 @@ class FakeProvider:
         out = out[: spec.limit_rows] if spec.limit_rows else out
         cols = [Column(ref=k, role="dimension", data_type="string") for k in keys] + \
                [Column(ref=m, role="measure", data_type="number") for m in spec.measures]
-        prov = QueryProvenance(provider="cube", instance="local", native_query={}, rows=len(out), elapsed_ms=0)
+        prov = QueryProvenance(
+            provider="cube", instance="local", native_query={}, rows=len(out), elapsed_ms=0,
+            retrieval_complete=len(out) < spec.limit_rows if spec.limit_rows else None,
+        )
         return Dataset(spec=spec, columns=cols, rows=out, provenance=[prov])
 
 

@@ -1,5 +1,7 @@
 # AI 도구 연결
 
+Decision Layer는 MCP 도구 20개를 제공합니다.
+
 **공유 서버**는 HTTPS `/mcp` 주소에 OAuth로 연결합니다.
 
 ```bash
@@ -107,7 +109,6 @@ AI가 Method와 데이터를 선택하고, Decision Layer가 조회와 계산을
 | `DL_API_URL` | stdio 클라이언트가 연결할 로컬 Decision Layer 주소 |
 | `DL_LOCAL_MCP_TOKEN_FILE` | 데모 시작 시 생성한 접속 토큰 파일 |
 | `DL_LOCALE` | 서버 메시지 언어. 한국어는 `ko` |
-| `DL_MCP_PROFILE` | 기본 서버 프로필은 도구 20개를 노출합니다. 운영자는 `extended`로 관리용 도구를 추가할 수 있습니다. |
 
 ## 연결되지 않을 때
 

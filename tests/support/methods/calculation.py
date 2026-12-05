@@ -31,7 +31,7 @@ async def fixture_session():
     from decision_layer.core.models import DatasetSpec, TimeScope
     from decision_layer.dev import MethodSession
     from decision_layer.testing import FixtureProvider, QueryFixture
-    from examples.methods.authoring.sample_data import (
+    from tests.support.sample_data import (
         METRIC,
         DIMENSION,
         DATE,

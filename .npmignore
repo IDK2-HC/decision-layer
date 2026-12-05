@@ -5,5 +5,4 @@ web/.next*/
 web/test-results/
 web/playwright-report/
 web/tests/
-examples/quickstart/evals/results/
 *.tgz

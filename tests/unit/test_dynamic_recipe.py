@@ -206,14 +206,11 @@ def shared_selection_recipe():
 
 
 @pytest.fixture
-def selection_registry():
-    from decision_layer.methods import DataInput, python_method
-    from examples.methods.authoring.plain_python import rank_groups
+def selection_registry(isolated_plain):
+    from tests.support.plain import filtered_rank
 
     own = registry.copy()
-    own.register(python_method(rank_groups, name="test.filtered_rank", version="1.0.0", inputs={
-        "data": DataInput(measures=["value"], dimensions=["group"], filters_parameter="selected_filters"),
-    }))
+    own.register(filtered_rank("test.filtered_rank"))
     return own
 
 
@@ -310,12 +307,9 @@ def agent_selection_recipe():
 
 
 def linked_rank_recipe(registry):
-    from decision_layer.methods import DataInput, python_method
-    from examples.methods.authoring.plain_python import rank_groups
+    from tests.support.plain import filtered_rank
 
-    required = python_method(rank_groups, name="test.required_filtered_rank", version="1.0.0", inputs={
-        "data": DataInput(measures=["value"], dimensions=["group"], filters_parameter="selected_filters"),
-    })
+    required = filtered_rank("test.required_filtered_rank")
     required.manifest.parameters["selected_filters"] = ParamSpec(type="filters", required=True)
     registry.register(required)
     recipe = shared_selection_recipe()

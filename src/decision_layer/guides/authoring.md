@@ -12,7 +12,7 @@ def analyze(data, descending=True):
     return data.assign(rank=data["value"].rank(method="min", ascending=not descending))
 ```
 
-Use a number, dictionary, DataFrame, or list of row dictionaries as the result. Declare several governed input tables by their analyze argument names. Python receives the authorized data and options in an isolated worker. Use the separate SDK reference for existing `python_method` and `DataInput` sources.
+Use a number, dictionary, DataFrame, or list of row dictionaries as the result. Declare governed input tables in `SKILL.md` frontmatter under `data_inputs`, keyed by their `analyze` argument names. Python receives the authorized data and options in an isolated worker.
 
 ## Skill Method
 

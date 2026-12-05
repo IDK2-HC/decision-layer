@@ -3,6 +3,7 @@
 import json
 import keyword
 import math
+import re
 import struct
 
 
@@ -122,6 +123,18 @@ def validate_request(value):
             raise ProtocolError("Invalid Python input table")
         if type(rows) is not list or not all(type(row) is dict for row in rows):
             raise ProtocolError("Input tables must contain JSON records")
+
+
+def method_refusal(value):
+    """Accept only a short, explicitly named diagnostic supplied by a Method."""
+    if type(value) is not dict or set(value) != {"code", "message"}:
+        return None
+    code, message = value["code"], value["message"]
+    if (type(code) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]{2,63}", code)
+            or type(message) is not str or not 0 < len(message.strip()) <= 300
+            or not message.isprintable()):
+        return None
+    return {"code": code, "message": message.strip()}
 
 
 def failure(code):

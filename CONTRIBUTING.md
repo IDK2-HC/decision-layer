@@ -8,12 +8,11 @@ For a Method, Python 3.11+ is sufficient:
 
 ```bash
 make setup
-make example
+.venv/bin/python -m pytest tests/unit/test_method_project.py
 ```
 
-Start with the [hands-on tutorial](docs/guides/methods.md), then save your Method in
-[the example project](examples/methods/project/README.md). Reusable example functions
-live under `examples/`; their automated checks live under `tests/examples/`.
+Start with the [hands-on tutorial](docs/guides/authoring.md), then save your Method in
+[the example project](examples/methods/project/README.md). The example includes a small calculation and a directly runnable fixture test.
 Use the [repository map](docs/guides/development.md) to find the owner of a change.
 
 Use [local development](docs/guides/development.md) for Web/API changes and
@@ -25,8 +24,8 @@ Web, documentation and live checks.
 
 | Change | Start here |
 | --- | --- |
-| New analytical capability | [Method contribution guide](docs/guides/methods.md) |
-| Procedure using existing Methods | [Recipe contribution guide](docs/guides/recipes.md) and Recipe editor |
+| New analytical capability | [Method contribution guide](docs/guides/authoring.md) |
+| Procedure using existing Methods | [Recipe contribution guide](docs/guides/authoring.md) and Recipe editor |
 | Web interaction or presentation | `web/app/`, `web/features/`, `web/components/` and `web/tests/product/` |
 | Provider or execution contract | [Architecture](docs/ARCHITECTURE.md) and [ADRs](docs/DECISIONS.md) |
 | Setup or documentation | The relevant task guide under `docs/guides/` |
@@ -40,7 +39,7 @@ Read [AGENTS.md](AGENTS.md) before changing product or architecture behavior. Th
 - Keep changes scoped. Update guides when commands or behavior change; record architectural decisions in `docs/DECISIONS.md`.
 - Use synthetic or public data with documented source, permission and version. Do not commit tokens, private models, customer results, local databases or infrastructure notes.
 
-Methods are reviewed Python code shipped with the server, not scripts uploaded by users. Recipe drafts require review before publication; neither a draft nor a client-origin label proves approval.
+Review Python source before saving a Method. Recipe saves activate validated versions. Only the authenticated MCP connection starts or advances a server-side Run.
 
 ## Bug reports
 

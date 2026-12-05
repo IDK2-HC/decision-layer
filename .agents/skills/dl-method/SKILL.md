@@ -8,6 +8,6 @@ Read `get_my_permissions`, `list_methods` and `get_method(name="authoring")`. Fo
 Write one `SKILL.md` describing the procedure, evidence, outputs and when it stops. Reuse a compatible Method when available.
 
 - Skill Method uses `implementation: skill` and the standalone `SKILL.md` as `content`. Declare verified tables consumed by later steps in the file's frontmatter `outputs`.
-- Python Method uses `implementation: python`, `authoring: plain`, `method.py` as `content`, and `SKILL.md` as `skill_markdown`. Define an ordinary `analyze(data, ...)`. For multiple tables supply `data_inputs` keyed by the required function arguments. Use the Recipe to bind Cube members.
+- Python Method uses `implementation: python`, `authoring: plain`, `method.py` as `content`, and `SKILL.md` as `skill_markdown`. Define an ordinary `analyze(data, ...)`. Declare custom input tables in `SKILL.md` frontmatter under `data_inputs`, keyed by the required function arguments. Use the Recipe to bind Cube members.
 
 When authorized to activate the change, use `save_method` with the next version and complete source. Set `reviewed: true` only after an authorized user has reviewed and approved the exact Python source. Handle validation feedback in the files and re-read after a version conflict. Return the Method name, version and link. Registration checks use fixtures and do not verify analysis results. Archive only on explicit request, with `archive_method` and the current version.

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from copy import copy
 from dataclasses import dataclass
 from hashlib import sha256
-import importlib
 from importlib.machinery import ModuleSpec
 import json
 import keyword
+import logging
 from pathlib import Path
 import sys
 from types import ModuleType
@@ -18,7 +17,7 @@ import yaml
 
 from .methods.base import Method
 from .methods.registry import InvalidBinding, MethodRegistry
-from .methods.skills import SkillMethod, attach_python_skill
+from .methods.skills import SkillMethod
 
 PROJECT_FILE = "decision-layer.yaml"
 _IMPORT_ROOTS: set[str] = set()
@@ -128,56 +127,22 @@ class Project:
         guides = [path for path in root.rglob("SKILL.md") if path.with_name("method.py") not in python]
         return sorted([*python, *guides])
 
-    def _import(self, path):
-        registration = path.with_name("compiled-method.json")
-        if registration.is_file():
-            from .methods.plain import PlainPythonMethod, PlainRegistration
+    def _load_python(self, path):
+        from .methods.plain import PlainPythonMethod, PlainRegistration, register_source, source_signature
 
-            return PlainPythonMethod(
-                path.read_text(encoding="utf-8"), path.with_name("SKILL.md").read_text(encoding="utf-8"),
-                PlainRegistration.model_validate_json(registration.read_text(encoding="utf-8")),
-            )
-        parts = path.relative_to(self.root).with_suffix("").parts
-        if any(not part.isidentifier() or keyword.iskeyword(part) for part in parts):
-            raise ProjectError(
-                f"Python definition directories must be identifiers: {path}"
-            )
-        importlib.invalidate_caches()
-        if self.config.config_version == 2:
-            prepare_project_imports([self.root])
-            namespace = _project_namespace(self.root)
-            module_name = ".".join([namespace, *parts])
-        else:
-            if str(self.root) not in sys.path:
-                sys.path.insert(0, str(self.root))
-            package = importlib.import_module(self.config.name)
-            package_paths = {
-                Path(p).resolve() for p in getattr(package, "__path__", [])
-            }
-            if self.root / self.config.name not in package_paths:
-                raise ProjectError(
-                    f"Package {self.config.name!r} is already imported from another project; use a distinct name or restart Python"
-                )
-            module_name = ".".join(parts)
-        module = importlib.import_module(module_name)
-        if Path(module.__file__).resolve() != path.resolve():
-            raise ProjectError(f"Module resolves to another file: {path}")
-        method = getattr(module, "METHOD", None)
-        if method is None:
-            methods = getattr(module, "METHODS", ())
-            if isinstance(methods, (list, tuple)) and len(methods) == 1:
-                method = methods[0]
-        if not isinstance(method, Method):
-            raise ProjectError(f"{path}: export one registered Python Method")
-        if method.manifest.implementation != "python":
-            raise ProjectError(
-                f"{path}: Python entries must export a Python Method; use SKILL.md for Skills"
-            )
-        guide = path.with_name("SKILL.md")
-        if guide.is_file():
-            method = copy(method)
-            attach_python_skill(method, guide.read_text(encoding="utf-8"))
-        return method
+        source = path.read_text(encoding="utf-8")
+        guide_path = path.with_name("SKILL.md")
+        if not guide_path.is_file():
+            source_signature(source)
+            raise ProjectError("Migrate this Python Method to SKILL.md and an ordinary analyze function.")
+        guide = guide_path.read_text(encoding="utf-8")
+        metadata = path.with_name("compiled-method.json")
+        registration = (
+            PlainRegistration.model_validate_json(metadata.read_text(encoding="utf-8"))
+            if metadata.is_file()
+            else register_source(source, guide)
+        )
+        return PlainPythonMethod(source, guide, registration)
 
     def _load_skill(self, path):
         skill = SkillMethod.from_file(path)
@@ -212,7 +177,15 @@ class Project:
                 raise ProjectError("Historical Method files must stay inside release_history")
             code, guide = folder / "method.py", folder / "SKILL.md"
             if code.is_file():
-                method = self._import(code)
+                from .methods.plain import LegacyRegistration
+
+                try:
+                    method = self._load_python(code)
+                except LegacyRegistration:
+                    logging.getLogger(__name__).warning(
+                        "Historical Method uses the removed Python SDK and is unavailable for execution: %s", code
+                    )
+                    continue
             elif guide.is_file():
                 method = self._load_skill(guide)
             else:
@@ -239,7 +212,7 @@ class Project:
         for path in self._paths():
             try:
                 method = (
-                    self._import(path)
+                    self._load_python(path)
                     if path.name == "method.py"
                     else self._load_skill(path)
                 )

@@ -34,7 +34,7 @@ If implementation reality conflicts with them, do not silently diverge. Explain 
    - Analytical procedures, methods, validation, execution, provenance, and reusable analyst workflows belong to Decision Layer.
 
 3. **Method != Recipe.**
-   - A Python Method is an executable analytical capability such as drill-down, OLS, CEM, or DiD.
+   - A Python Method is an executable analytical capability such as OLS or matching.
    - A Skill Method is versioned Markdown. Query-executing Skills can form agent-driven Recipe steps with recorded Cube queries (ADR-098); reading prose never counts as validation.
    - A Recipe is reusable procedural knowledge describing how an analyst investigates a recurring business question.
 
@@ -47,7 +47,7 @@ If implementation reality conflicts with them, do not silently diverge. Explain 
    - Keep provider contracts generic enough for future MetricFlow/dbt/Malloy/etc.
 
 6. **All product surfaces share the same execution model.**
-   - Web, SDK, CLI, REST, and MCP use the same canonical specifications. Only authenticated MCP transport may start or advance server-side Runs (ADR-174).
+   - Web, CLI, REST, and MCP use the same canonical specifications. Only authenticated MCP transport may start or advance server-side Runs (ADR-174).
    - Do not implement separate logic per interface.
 
 7. **The agent must not invent analytical code.**
@@ -75,13 +75,11 @@ If implementation reality conflicts with them, do not silently diverge. Explain 
 
 ## Current product thesis
 
-The strongest near-term use case is not “a GUI for CEM/DiD.”
-
-The product should make **organizational analytical procedures executable and reusable**:
+The product makes **organizational analytical procedures executable and reusable**:
 
 > A senior analyst can encode “when revenue changes, compare periods, break it down by product/region/customer, inspect quantity/unit price/discount, and then investigate the dominant branch,” and the same procedure can be executed consistently by analysts and AI agents against the governed semantic layer.
 
-Statistical and causal Methods (OLS, CEM, DiD) are reusable primitives within this system.
+Statistical Methods such as OLS are reusable primitives within this system.
 
 ## Development behavior
 

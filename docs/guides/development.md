@@ -43,7 +43,6 @@ make test
 npm --prefix web run typecheck
 npm --prefix web run build:console
 npm ci
-npm run docs:test
 npm run docs:build
 ```
 
@@ -87,3 +86,5 @@ directories so their traces and screenshots cannot overwrite each other.
 Build the standalone Web image from the repository root with
 `docker build -f web/Dockerfile .`. Its Dockerfile-specific ignore file includes
 the shared Python translation catalog while excluding local dependencies and secrets.
+
+The packaged demo checks use the public sample and an isolated local Cube.

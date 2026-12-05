@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from math import isclose
 import os
 from pathlib import Path
 import signal
@@ -57,7 +58,7 @@ def fetch_run(api, run_id):
     return response.json()
 
 
-async def verify_tutorial(client, api):
+async def verify_tutorial(client, api, source_reference):
     definition = await call(client, "get_recipe", {"name": TUTORIAL})
     assert definition["version"] == "1.0.0"
     assert [
@@ -150,6 +151,17 @@ async def verify_tutorial(client, api):
     assert {int(row[TARGET]) for row in rows} == {0, 1}
     assert sum(int(row[MEASURES[0]]) for row in rows) == 2008
     indexed = {int(row[TARGET]): row for row in rows}
+    source_groups = {
+        int(row["targeted"]): row for row in source_reference["campaign_8_reference"]
+    }
+    assert source_groups.keys() == indexed.keys()
+    for group, row in indexed.items():
+        source = source_groups[group]
+        assert str(source["campaign"]) == "8"
+        assert int(row[MEASURES[0]]) == source["households"]
+        assert isclose(
+            float(row[MEASURES[-1]]), float(source["mean_sales"]), abs_tol=1e-8
+        )
     raw = float(indexed[1][MEASURES[-1]]) - float(indexed[0][MEASURES[-1]])
     await call(
         client,
@@ -362,21 +374,29 @@ async def run_counts(client, api, recipe):
     return stored
 
 
-async def verify_demo(base, root):
+async def verify_demo(base, root, reference):
     with httpx.Client(base_url=f"{base}/api", trust_env=False) as api:
         response = api.get("/runs")
         assert response.json() == [], response.text
         print("PASS: first demo start created 0 Runs.", flush=True)
+        for endpoint in ("/runs", "/recipes:preview", "/methods/stats.regression_adjustment:run"):
+            denied = api.post(endpoint, json={}, headers={"X-Decision-Layer-Client": "mcp", "Origin": base})
+            assert denied.status_code == 403, denied.text
+            assert denied.json()["error"]["code"] == "AGENT_EXECUTION_REQUIRED"
+        assert api.get("/runs").json() == []
+        print("PASS: browser execution requests were denied and created 0 Runs.", flush=True)
         async with installed_session(
             base, root / ".decision-layer/mcp-token"
         ) as client:
             print("PASS: installed MCP exposes exactly 20 standard tools.", flush=True)
-            completed = await verify_tutorial(client, api)
+            completed = await verify_tutorial(client, api, reference)
+            tutorial_snapshot = fetch_run(api, completed["run_id"])
             print(
-                "PASS: campaign 8 tutorial, two handoffs, three recorded queries, n=2008, adjusted association +32.465795.",
+                "PASS: campaign 8 tutorial, independent SQL cohort comparison, two handoffs, three recorded queries, n=2008, adjusted association +32.465795.",
                 flush=True,
             )
             await verify_authoring(client, api)
+            assert fetch_run(api, completed["run_id"]) == tutorial_snapshot
             print(
                 "PASS: new plain Python Method saved and executed; archived slug is reserved and prior Runs still load.",
                 flush=True,
@@ -462,7 +482,7 @@ def main():
                 "PASS: installed demo verified all 8 Complete Journey tables and the existing virtual environment.",
                 flush=True,
             )
-            asyncio.run(verify_demo(base, root))
+            asyncio.run(verify_demo(base, root, reference))
         except Exception:
             print(log_path.read_text())
             raise

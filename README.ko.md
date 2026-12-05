@@ -53,7 +53,7 @@ Windows에서는 [Docker Desktop의 WSL 2 엔진](https://docs.docker.com/deskto
 
 ## AI Agent 연결하기
 
-Claude Code, Codex 등 MCP 클라이언트로 분석을 요청할 수 있습니다. 모델 연결과 사용 권한은 AI 클라이언트에서 설정합니다.
+Claude Code, Codex 등 MCP 클라이언트로 분석을 요청할 수 있습니다. Decision Layer는 MCP 도구 20개를 제공합니다. 모델 연결과 사용 권한은 AI 클라이언트에서 설정합니다.
 
 데모를 켜 둔 채 새 터미널에서 **설치에 사용한 가상환경**을 활성화하세요. 아래 두 변수에 데모가 출력한 값을 사용합니다. `DL_LOCAL_MCP_TOKEN_FILE`에는 토큰 파일의 경로를 넣습니다.
 
@@ -118,7 +118,7 @@ flowchart LR
 | **Recipe** | Method, 분석 지침과 단계 간 결과 연결을 묶어 저장한 절차입니다. |
 | **Run** | 한 번의 분석에 사용한 질문, 입력, 쿼리, 결과와 검증을 살펴보는 기록입니다. |
 
-데모에는 지표 조회·드릴다운·OLS·매칭용 기본 Method 4개가 들어 있습니다. 캠페인 전용 Method 4개와 `complete-journey-campaign-review` Recipe도 자동 등록됩니다. 팀에 필요한 Method를 추가해 Recipe로 조합할 수 있습니다. [Method 가이드 →](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/methods.md)
+데모에는 지표 조회·드릴다운·OLS·매칭용 기본 Method 4개가 들어 있습니다. 캠페인 전용 Method 4개와 `complete-journey-campaign-review` Recipe도 자동 등록됩니다. 팀에 필요한 Method를 추가해 Recipe로 조합할 수 있습니다. [Method 가이드 →](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/authoring.md)
 
 조회 Skill은 공통 실행 경로에서 범위와 권한을 확인하고 실제 수행한 쿼리를 기록합니다.
 
@@ -156,13 +156,13 @@ def analyze(data):
 
 연결한 Agent에게 두 파일을 보여 달라고 요청하고, 소스를 검토한 다음 MCP `save_method`로 저장합니다. 기본 단일 표 입력이라면 Recipe에서 지표는 `value`, 차원은 `group`에 연결합니다. Web 또는 MCP에서 Recipe를 저장하면 계획을 검증하고 통과한 버전을 즉시 활성화합니다. Agent에서 해당 버전을 실행하고 Web에서 근거를 확인하세요.
 
-[작성 가이드](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/authoring.md) · [프로젝트 가이드](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/method-projects.md) · [Recipe 만들기](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/recipes.md) · [Python 작성 예제](https://github.com/IDK2-HC/decision-layer/tree/main/examples/methods/authoring)
+[작성 가이드](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/authoring.md) · [프로젝트 가이드](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/method-projects.md) · [Python 작성 예제](https://github.com/IDK2-HC/decision-layer/tree/main/examples/methods/project)
 
 ## 현재 지원 범위
 
 **알파 버전입니다.** 현재 연결하는 시멘틱 공급자는 **Cube REST API**입니다. 패키지에는 Web, MCP 어댑터와 예제 자산이 포함됩니다. 로컬 Docker 데모에 Python 격리 워커가 기본으로 포함됩니다. 공유 서비스에서는 애플리케이션 인증, 사용자 식별과 실행 격리를 별도로 구성해야 합니다.
 
-분석 결과는 지표 정의, 데이터와 선택한 분석 방법에 따라 달라집니다. 실행 기록으로 이러한 선택을 확인할 수 있습니다. [아키텍처와 권한 경계](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/ARCHITECTURE.md), [평가 계획](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/evaluation.md), [파일럿 결과](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/benchmark-pilot.md)를 참고하세요.
+각 Run에서 실제 쿼리, 결과와 분석의 제약을 확인할 수 있습니다. [실행 기록과 근거](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/runs.md) · [아키텍처와 권한 경계](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/ARCHITECTURE.md)
 
 ## 기여하기
 

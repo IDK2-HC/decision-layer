@@ -143,11 +143,13 @@ def prepare(root: Path) -> Project:
         if path.is_symlink():
             raise ValueError(f"Sample path must stay inside its directory: {path}")
     assets = files("decision_layer.demo").joinpath("assets")
-    from .upgrade import upgrade_stock_layout
+    from .upgrade import upgrade_stock_layout, upgrade_stock_python_starters
 
     project = upgrade_stock_layout(
         project, assets, _asset_pairs(project, selected_dataset)
     )
+    if not fresh:
+        upgrade_stock_python_starters(project, assets)
     # Persist the choice before copying assets so an interrupted first preparation
     # cannot be mistaken for a legacy project on the next start.
     dataset_file = root / DATASET_FILE

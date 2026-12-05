@@ -4,27 +4,39 @@ from __future__ import annotations
 from hashlib import sha256
 from pathlib import Path
 import re
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..core.models import MethodGuide, MethodManifest, ResultOutput, ResultPort, RoleSpec, ParamSpec
+from ..core.models import DataInput, MethodGuide, MethodManifest, ResultOutput, ResultPort, RoleSpec, ParamSpec
 from .base import Method
 
 
-class SkillHeader(BaseModel):
+class MethodHeader(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=r"^[a-z][a-z0-9_.-]*$")
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
     description: str = Field(min_length=1)
     label: str = Field(default="", max_length=80)
     suggested_methods: list[str] = Field(default_factory=list)
+
+
+class SkillHeader(MethodHeader):
     query_execution: bool = False
     require_matched_comparison: bool = False
     roles: dict[str, RoleSpec] = Field(default_factory=dict)
     parameters: dict[str, ParamSpec] = Field(default_factory=dict)
     # What the Skill hands to later steps (ADR-168); finish_skill_step must fill it from query rows.
     outputs: dict[str, ResultOutput] = Field(default_factory=dict)
+
+
+class PythonSkillHeader(MethodHeader):
+    data_inputs: dict[str, DataInput] | None = Field(default=None, max_length=12)
+    kind: Literal["query", "stats", "causal"] = "query"
+    outputs: list[Literal["table", "estimate"]] = Field(default_factory=lambda: ["table", "estimate"], min_length=1)
+    provides: list[str] = Field(default_factory=list)
+    requires_packages: dict[str, str] = Field(default_factory=dict)
 
 
 def _skill_document(text: str) -> tuple[dict, str]:
@@ -49,13 +61,19 @@ def _skill_guide(text: str, header: SkillHeader, body: str) -> MethodGuide:
     )
 
 
-def python_skill_guide(text: str, name: str, version: str) -> MethodGuide:
+def python_skill_header(text: str) -> tuple[PythonSkillHeader, str]:
     header, body = _skill_document(text)
-    spec = SkillHeader.model_validate(header)
+    return PythonSkillHeader.model_validate(header), body
+
+
+def python_skill_guide(text: str, name: str, version: str, *, manifest=None) -> MethodGuide:
+    spec, body = python_skill_header(text)
     if spec.name != name or spec.version != version:
         raise ValueError("Bundled SKILL.md name and version must match the Python Method")
-    if any((spec.query_execution, spec.require_matched_comparison, spec.roles, spec.parameters, spec.outputs)):
-        raise ValueError("Bundled SKILL.md is advisory. Declare inputs and outputs in Python.")
+    if manifest is not None:
+        for field in spec.model_fields_set & {"data_inputs", "kind", "outputs", "provides", "requires_packages"}:
+            if getattr(spec, field) != getattr(manifest, field):
+                raise ValueError(f"Compiled {field} must match the Python Method's SKILL.md declaration.")
     return _skill_guide(text, spec, body)
 
 
@@ -69,13 +87,6 @@ def revised_python_skill(text: str, version: str) -> str:
         return text
     header["version"] = version
     return "---\n" + yaml.safe_dump(header, allow_unicode=True, sort_keys=False) + "---\n" + body
-
-
-def attach_python_skill(method: Method, text: str) -> None:
-    method.guide = python_skill_guide(text, method.manifest.name, method.manifest.version)
-    method.skill_markdown = text
-    if hasattr(method, "source_snapshot"):
-        del method.source_snapshot
 
 
 class SkillMethod(Method):

@@ -47,56 +47,61 @@ def test_skill_draft_conflict_review_publication_restart_and_old_versions(tmp_pa
         assert len(client.get('/methods/analysis.drilldown/source').json()['history'])==1
 
 
-PYTHON='''from decision_layer.methods import DataInput, python_method
-
-def adjusted(data):
-    return data.assign(value=data.value * 2)
-
-METHODS = [python_method(adjusted, name="test.lookup", version="1.0.0",
-    inputs={"data":DataInput(measures=["value"])})]
-'''
+PYTHON = "def analyze(data):\n    return data.assign(value=data.value * 2)\n"
+NAME = "workshop.lookup"
+ENDPOINT = f"/methods/{NAME}"
+SCOPE = {"date_range": list(Q3), "time_dimension": DT}
 
 
-def test_python_publish_runs_new_code_preserves_pinned_old_and_source(tmp_path,provider):
-    with AgentTestClient(app(tmp_path,provider)) as client:
-        old=client.get('/methods/test.lookup/source').json()
-        assert old['code']['available'] and 'class Lookup' in old['code']['files'][0]['content']
-        saved=client.put('/methods/test.lookup/draft',json={'base_version':'1.0.0','version':'1.0.1','content':PYTHON}).json()
-        args={'revision':saved['revision'],'reviewed':True}
-        assert client.post('/methods/test.lookup/draft:check',json={**args,'reviewed':False}).status_code==400
-        checked=client.post('/methods/test.lookup/draft:check',json=args)
-        assert checked.json()['validation']['status']=='pass',checked.text
-        assert client.post('/methods/test.lookup/draft:publish',json=args).status_code==200
-        current=client.get('/methods/test.lookup/source').json()
-        assert current['code']['origin']=='managed' and 'def adjusted' in current['code']['files'][0]['content']
-        assert 'version="1.0.1"' in current['code']['authoring_content']
-        assert '_dl_registered_method' not in current['content']
-        response=client.post('/methods/test.lookup:run',json={'bindings':{'value':RR},'scope':{'date_range':list(Q3),'time_dimension':DT}})
-        assert response.status_code==200 and response.json()['status']=='success',response.text
-        record=client.get('/runs/'+response.json()['run_id']).json()['steps'][0]
-        assert record['code']['version']=='1.0.1' and record['method'].endswith('@1.0.1')
-        source=record['code']['files'][0]['content']
-        assert 'data.value * 2' in source and record['result']['primary']['data']
-        run=client.post('/runs',json={'question':'Pinned old aggregate','scope':{'date_range':list(Q3),'time_dimension':DT}}).json()
-        old_result=client.post('/runs/'+run['id']+'/steps',json={'method':'test.lookup','method_version':'1.0.0','bindings':{'metric':RR}})
-        assert old_result.status_code==200 and old_result.json()['provenance']['method'].endswith('@1.0.0')
-        assert response.json()['primary']['data'][0]['value'] == pytest.approx(2 * old_result.json()['primary']['data'][0][RR])
-    with AgentTestClient(app(tmp_path,provider)) as client:
-        assert client.get('/methods/test.lookup').json()['version']=='1.0.1'
-        assert client.get('/methods/test.lookup?version=1.0.0').json()['roles'].get('metric')
+def guide(version):
+    return f"---\nname: {NAME}\nversion: {version}\ndescription: Review values\n---\nReview observed values.\n"
 
 
-def test_python_bundle_checks_the_guide_and_preserves_run_evidence(tmp_path, provider):
+def publish_plain(client, version, content, base=None):
+    response = client.put(ENDPOINT + "/source", json={
+        "implementation": "python", "authoring": "plain", "reviewed": True,
+        "version": version, "base_version": base, "skill_markdown": guide(version), "content": content,
+    })
+    assert response.status_code == 200, response.text
+
+
+def test_python_publish_runs_new_code_preserves_pinned_old_and_source(tmp_path, provider, isolated_plain):
+    with AgentTestClient(app(tmp_path, provider)) as client:
+        original = "def analyze(data):\n    return data\n"
+        publish_plain(client, "1.0.0", original)
+        publish_plain(client, "1.0.1", PYTHON, base="1.0.0")
+        current = client.get(ENDPOINT + "/source").json()
+        assert current["code"]["origin"] == "managed"
+        assert current["code"]["authoring_content"] == PYTHON
+        for version, content in [("1.0.0", original), ("1.0.1", PYTHON)]:
+            run = client.post("/runs", json={"question": "Inspect observed values", "scope": SCOPE}).json()
+            result = client.post(f"/runs/{run['id']}/steps", json={
+                "method": NAME, "method_version": version, "bindings": {"value": RR},
+            })
+            assert result.status_code == 200, result.text
+            assert result.json()["status"] == "success", result.text
+            record = client.get("/runs/" + run["id"]).json()["steps"][0]
+            assert record["method"].endswith("@" + version)
+            assert {file["name"]: file["content"] for file in record["code"]["files"]} == {
+                "method.py": content, "SKILL.md": guide(version),
+            }
+    with AgentTestClient(app(tmp_path, provider)) as client:
+        assert client.get(ENDPOINT).json()["version"] == "1.0.1"
+        assert client.get(ENDPOINT + "?version=1.0.0").json()["roles"].get("value")
+
+
+def test_python_bundle_checks_the_guide_and_preserves_run_evidence(tmp_path, provider, isolated_plain):
     from hashlib import sha256
 
-    name = "test.lookup"
+    name = NAME
     scope = {"date_range": list(Q3), "time_dimension": DT}
-    source = PYTHON.replace("METHODS = [python_method", "METHOD = python_method").replace("})]", "})")
+    source = PYTHON
     original = (
         f"---\nname: {name}\nversion: 1.0.1\ndescription: Verify the comparison\n"
         "---\nRead the result alongside the selected period.\n"
     )
     with AgentTestClient(app(tmp_path, provider)) as client:
+        publish_plain(client, "1.0.0", "def analyze(data):\n    return data\n")
         endpoints = f"/methods/{name}"
         request = {"base_version": "1.0.0", "version": "1.0.1", "content": source}
         malformed = original.replace("version: 1.0.1", "version: 1.0.9")
@@ -138,17 +143,18 @@ def test_python_bundle_checks_the_guide_and_preserves_run_evidence(tmp_path, pro
         assert client.get(f"/methods/{name}/guide?version=1.0.1").json() == guide
 
 
-def test_editing_disabled_and_invalid_python_not_published(tmp_path,provider):
+def test_editing_disabled_and_invalid_python_not_published(tmp_path, provider, isolated_plain):
     with AgentTestClient(app(tmp_path,provider,enabled=False)) as client:
         assert not client.get('/methods/test.lookup/source').json()['permissions']['edit']
         assert client.put('/methods/test.lookup/draft',json={'base_version':'1.0.0','version':'1.0.1','content':PYTHON}).status_code==400
     with AgentTestClient(app(tmp_path,provider)) as client:
-        saved=client.put('/methods/test.lookup/draft',json={'base_version':'1.0.0','version':'1.0.1','content':'def bad('}).json()
+        publish_plain(client, "1.0.0", PYTHON)
+        saved=client.put(ENDPOINT + '/draft',json={'base_version':'1.0.0','version':'1.0.1','content':'def bad('}).json()
         req={'revision':saved['revision'],'reviewed':True}
-        checked=client.post('/methods/test.lookup/draft:check',json=req).json()
+        checked=client.post(ENDPOINT + '/draft:check',json=req).json()
         assert checked['validation']['status']=='fail'
-        assert client.post('/methods/test.lookup/draft:publish',json=req).status_code==400
-        assert client.get('/methods/test.lookup').json()['version']=='1.0.0'
+        assert client.post(ENDPOINT + '/draft:publish',json=req).status_code==400
+        assert client.get(ENDPOINT).json()['version']=='1.0.0'
 
 
 def test_recipe_publisher_does_not_gain_python_publication_permission():
@@ -159,15 +165,6 @@ def test_recipe_publisher_does_not_gain_python_publication_permission():
     require_method_permission(settings,CallerInfo(subject='editor'))
     with pytest.raises(MethodPermissionRequired):require_method_permission(settings,CallerInfo(subject='editor'),publish=True)
     require_method_permission(settings,CallerInfo(subject='operator'),publish=True)
-
-
-async def test_python_import_timeout_keeps_current_version(tmp_path):
-    from decision_layer.methods.assets import MethodAssets,DraftRequest
-    own=registry.copy();store=MethodAssets(tmp_path/'slow',own)
-    draft=store.save('test.lookup',DraftRequest(base_version='1.0.0',version='1.0.1',content='while True:\n    pass\n'), 'operator')
-    result=await store.check('test.lookup',draft['revision'])
-    assert result['validation']['status']=='fail' and '15 second' in result['validation']['message']
-    assert own.get('test.lookup').manifest.version=='1.0.0' and not store.history()
 
 
 def test_installed_and_managed_same_version_collision_is_not_silently_replaced(tmp_path,provider):

@@ -1,5 +1,7 @@
-"""Upgrade the original empty managed demo without replacing user definitions."""
+"""Upgrade generated demo files without replacing user definitions."""
 
+from hashlib import sha256
+import json
 from pathlib import Path
 import re
 import shutil
@@ -10,6 +12,95 @@ import yaml
 
 from ..project import PROJECT_FILE, Project
 from ..project_scaffold import init_project
+
+
+# Complete file-set fingerprints of the editable Python starters in 0.1.0a18.
+_A18_STARTER_HASHES = {
+    "ols": "4e42dd67079a599750cdfd34172962ecd13253a6c82445e500b0062626ff2b1f",
+    "matching": "7c8e417d85b9f973e74ce1a4b6357e76a3f5e7d8cfe0ec38bd9d5a359fa555cd",
+}
+
+
+def _file_hashes(folder: Path):
+    if folder.is_symlink():
+        return None
+    hashes = {}
+    for path in folder.rglob("*"):
+        if path.is_symlink():
+            return None
+        if path.is_file() and "__pycache__" not in path.relative_to(folder).parts:
+            hashes[path.relative_to(folder).as_posix()] = sha256(
+                path.read_bytes()
+            ).hexdigest()
+    return hashes
+
+
+def _layout_v1_starters(assets):
+    return json.loads(assets.joinpath("layout-v1-starters.json").read_text())
+
+
+def upgrade_stock_python_starters(project: Project, assets):
+    """Replace byte-for-byte stock Methods and retain their original sources."""
+    backup = project.root / ".decision-layer/python-starters-sdk"
+    if backup.is_symlink():
+        raise ValueError("Sample Method backups must stay inside the project.")
+    if project.methods_dir.is_symlink():
+        return
+    v1 = _layout_v1_starters(assets)
+    kinds = []
+    for kind, a18_hash in _A18_STARTER_HASHES.items():
+        folder = project.methods_dir / kind
+        original = backup / kind
+        if (
+            not folder.is_dir()
+            or folder.is_symlink()
+            or original.exists()
+            or original.is_symlink()
+        ):
+            continue
+        hashes = _file_hashes(folder)
+        v1_hashes = {
+            name.removeprefix(f"{kind}/"): digest
+            for name, digest in v1.items()
+            if name.startswith(f"{kind}/")
+        }
+        if hashes and (
+            hashes == v1_hashes
+            or sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+            == a18_hash
+        ):
+            kinds.append(kind)
+    if not kinds:
+        return
+    if backup.exists() and not backup.is_dir():
+        raise ValueError(f"Sample Method backup is not a directory: {backup}")
+
+    with tempfile.TemporaryDirectory(
+        prefix=".starter-upgrade-", dir=backup.parent
+    ) as folder:
+        staged = init_project(Path(folder) / "project", project.config.name)
+        new_backup = not backup.exists()
+        backup.mkdir(exist_ok=True)
+        moved = []
+        try:
+            for kind in kinds:
+                target = project.methods_dir / kind
+                original = backup / kind
+                target.replace(original)
+                moved.append((original, target))
+                (staged.methods_dir / kind).replace(target)
+        except Exception:
+            for original, target in reversed(moved):
+                if target.exists():
+                    shutil.rmtree(target)
+                original.replace(target)
+            if new_backup:
+                backup.rmdir()
+            raise
+    print(
+        f"Updated sample Methods: {', '.join(kinds)}. Previous files: {backup}.",
+        flush=True,
+    )
 
 
 def _stock_metadata(path: Path, name: str) -> bool:
@@ -102,7 +193,6 @@ def upgrade_empty_demo(project: Project) -> Project:
 def upgrade_stock_layout(project, assets, asset_pairs):
     """Flatten an untouched a9 demo; custom projects keep their original layout."""
     import copy
-    import json
     from ..project_scaffold import default_project_name
 
     root = project.root
@@ -134,18 +224,7 @@ def upgrade_stock_layout(project, assets, asset_pairs):
         or (package / "__init__.py").read_bytes() != b""
     ):
         return project
-    from hashlib import sha256
-
-    expected = json.loads(assets.joinpath("layout-v1-starters.json").read_text())
-    found = {}
-    for path in project.methods_dir.rglob("*"):
-        if path.is_symlink():
-            return project
-        if path.is_file() and "__pycache__" not in path.parts:
-            found[path.relative_to(project.methods_dir).as_posix()] = sha256(
-                path.read_bytes()
-            ).hexdigest()
-    if found != expected:
+    if _file_hashes(project.methods_dir) != _layout_v1_starters(assets):
         return project
     for relative, source in asset_pairs:
         path = root / relative

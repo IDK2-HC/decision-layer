@@ -53,7 +53,7 @@ Press `Ctrl+C` to stop. Run `decision-layer demo` from the same directory to res
 
 ## Connect an AI agent
 
-Use Claude Code, Codex, or another MCP client. Model access is configured in that client.
+Use Claude Code, Codex, or another MCP client. Decision Layer exposes 20 MCP tools. Model access is configured in that client.
 
 Keep the demo running. In another terminal, activate the **same virtual environment** and set these variables to the values printed by the demo. `DL_LOCAL_MCP_TOKEN_FILE` is the path to the token file.
 
@@ -118,7 +118,7 @@ flowchart LR
 | **Recipe** | A saved procedure that combines Methods, instructions and connections between steps. |
 | **Run** | One execution, with its question, inputs, queries, results and checks available for inspection. |
 
-The demo includes four starter Methods for metric lookup, drilldown, OLS and matching. It also installs the four campaign tutorial Methods and the `complete-journey-campaign-review` Recipe. Add your own Methods, then combine them into Recipes. [Method guide →](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/methods.md)
+The demo includes four starter Methods for metric lookup, drilldown, OLS and matching. It also installs the four campaign tutorial Methods and the `complete-journey-campaign-review` Recipe. Add your own Methods, then combine them into Recipes. [Method guide →](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/authoring.md)
 
 Query Skills check scope and permissions through the shared execution path and record the queries they actually run.
 
@@ -156,13 +156,13 @@ def analyze(data):
 
 Ask the connected agent to show you the two files and submit the reviewed source with MCP `save_method`. For the default single-table input, bind a measure to `value` and a dimension to `group` in the Recipe. In Web or MCP, save the Recipe to validate the plan and activate its version. Run that version from the agent and open the evidence in Web.
 
-[Authoring guide](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/authoring.md) · [Project guide](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/method-projects.md) · [Create a Recipe](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/recipes.md) · [Python authoring workshop](https://github.com/IDK2-HC/decision-layer/tree/main/examples/methods/authoring)
+[Authoring guide](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/authoring.md) · [Project guide](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/method-projects.md) · [Python authoring workshop](https://github.com/IDK2-HC/decision-layer/tree/main/examples/methods/project)
 
 ## Current scope
 
 **Alpha.** The current semantic provider is **Cube REST API**. The package includes Web, the MCP adapter and the sample assets. The local Docker demo includes an isolated Python worker. Shared deployments require their own application authentication, user identity and execution isolation settings.
 
-Results depend on your metric definitions, data, and chosen analysis. Recorded execution makes those choices inspectable. See the [architecture and access boundaries](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ARCHITECTURE.md), [evaluation protocol](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/evaluation.md), and [pilot results](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/benchmark-pilot.md).
+Inspect actual queries, results and limitations in each Run. [Run evidence](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/runs.md) · [Architecture and access](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ARCHITECTURE.md)
 
 ## Contribute
 

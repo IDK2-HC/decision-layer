@@ -6,12 +6,16 @@ from .skills import SkillMethod
 
 
 def register_builtins(target: MethodRegistry) -> MethodRegistry:
-    from ..starters.methods.ols.method import METHOD as regression
-    from ..starters.methods.matching.method import METHOD as matching
+    from .plain import PlainPythonMethod, register_source
 
-    for implementation in (regression, matching):
+    starters = files("decision_layer") / "starters" / "methods"
+    for name in ("ols", "matching"):
+        folder = starters / name
+        source = folder.joinpath("method.py").read_text(encoding="utf-8")
+        guide = folder.joinpath("SKILL.md").read_text(encoding="utf-8")
+        implementation = PlainPythonMethod(source, guide, register_source(source, guide))
         target.register(implementation, builtin=True)
     for name in ("metric_lookup", "drilldown"):
-        path = files("decision_layer") / "starters" / "methods" / name / "SKILL.md"
+        path = starters / name / "SKILL.md"
         target.register(SkillMethod.from_file(path), builtin=True)
     return target

@@ -1,6 +1,6 @@
 # Method에서 Recipe까지
 
-[Cube](cube.md)가 연결된 팀에서 Method를 만듭니다. 조회와 해석에는 Skill Method를, 계산을 코드로 고정할 때는 Python Method를 선택합니다. 두 종류 모두 `SKILL.md`에 절차와 근거를 설명합니다. Python은 `method.py`의 일반 `analyze(data)`로 계산합니다. 새 단일 표의 열은 지표 `value`와 선택 차원 `group`입니다. Python 등록 검사와 게시 전에는 소스를 검토합니다.
+[Cube](cube.md)가 연결된 팀에서 Method를 만듭니다. 조회와 해석에는 Skill Method를, 계산을 코드로 고정할 때는 Python Method를 선택합니다. 두 종류 모두 `SKILL.md`에 절차와 근거를 설명합니다. Python은 `method.py`의 일반 `analyze(data)`로 계산합니다. 새 단일 표의 열은 지표 `value`와 선택 차원 `group`입니다. 여러 표를 받는 함수는 [입력 계약](../reference/method-contract.md)에 표와 열의 역할을 선언합니다. 등록 전에는 Python 소스를 검토합니다.
 
 1. Recipe에 Method를 순서대로 넣고 **이 단계에서 할 일**을 적습니다. `@` 메뉴에서 정확한 Cube 멤버를 선택하고 앞 결과를 어떻게 쓰는지 설명합니다.
 2. **저장**을 누르면 서버가 계획을 검사하고 새 버전을 활성화합니다. 문제가 표시되면 해당 단계의 지침을 수정합니다.

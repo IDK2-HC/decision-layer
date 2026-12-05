@@ -131,9 +131,11 @@ def create_router(settings, engine):
         store = request.app.state.method_assets
         current = registry._methods.get(name)
         draft = store.draft(name) if store.root and not current else None
-        space = current.manifest.space if current else draft["space"] if draft else req.space
+        previous = store._legacy_publication(name) if store.root and not current else None
+        space = (current.manifest.space if current else previous.get("space") if previous
+                 else draft["space"] if draft else req.space)
         permitted(caller, request, space=space, execute=req.implementation == "python")
-        if not current and not draft and space and space not in {s.id for s in await request.app.state.spaces.list()}:
+        if not current and not previous and not draft and space and space not in {s.id for s in await request.app.state.spaces.list()}:
             from ..spaces.models import UnknownSpace
             raise UnknownSpace("Space not found.")
         entry = await store.write_source(name, req, caller.subject, getattr(caller, "name", None))

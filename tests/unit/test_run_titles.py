@@ -116,10 +116,3 @@ async def test_mcp_transports_short_title_and_original_question(monkeypatch):
     assert calls[-1][2]["json"]["title"] == compact["title"] == "상품군 점검"
     await server.start_analysis("원래 질문 전체", recipe="recipe", goals=[], title="상품군 점검")
     assert calls[-1][2]["json"]["title"] == "상품군 점검"
-    renamed = await server.rename_run("run", "새 제목", 0)
-    assert renamed["title_revision"] == 1
-    assert calls[-1] == (
-        "PATCH",
-        "/runs/run/title",
-        {"json": {"title": "새 제목", "base_revision": 0}},
-    )

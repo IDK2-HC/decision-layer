@@ -8,22 +8,82 @@
   "redirects": [
     {
       "source": "/PRODUCT_CONTEXT",
-      "destination": "https://github.com/haechangcho/decision-layer/blob/main/docs/PRODUCT_CONTEXT.md",
+      "destination": "https://github.com/IDK2-HC/decision-layer/blob/main/docs/PRODUCT_CONTEXT.md",
       "permanent": true
     },
     {
       "source": "/PRODUCT_CONTEXT.html",
-      "destination": "https://github.com/haechangcho/decision-layer/blob/main/docs/PRODUCT_CONTEXT.md",
+      "destination": "https://github.com/IDK2-HC/decision-layer/blob/main/docs/PRODUCT_CONTEXT.md",
       "permanent": true
     },
     {
       "source": "/DECISIONS",
-      "destination": "https://github.com/haechangcho/decision-layer/blob/main/docs/DECISIONS.md",
+      "destination": "https://github.com/IDK2-HC/decision-layer/blob/main/docs/DECISIONS.md",
       "permanent": true
     },
     {
       "source": "/DECISIONS.html",
-      "destination": "https://github.com/haechangcho/decision-layer/blob/main/docs/DECISIONS.md",
+      "destination": "https://github.com/IDK2-HC/decision-layer/blob/main/docs/DECISIONS.md",
+      "permanent": true
+    },
+    {
+      "source": "/guides/methods",
+      "destination": "/guides/authoring",
+      "permanent": true
+    },
+    {
+      "source": "/guides/recipes",
+      "destination": "/guides/authoring",
+      "permanent": true
+    },
+    {
+      "source": "/guides/dbt",
+      "destination": "/guides/cube",
+      "permanent": true
+    },
+    {
+      "source": "/guides/evaluation",
+      "destination": "/guides/runs",
+      "permanent": true
+    },
+    {
+      "source": "/guides/design-system",
+      "destination": "/guides/development",
+      "permanent": true
+    },
+    {
+      "source": "/ko/guides/methods",
+      "destination": "/ko/guides/authoring",
+      "permanent": true
+    },
+    {
+      "source": "/ko/guides/recipes",
+      "destination": "/ko/guides/authoring",
+      "permanent": true
+    },
+    {
+      "source": "/ko/guides/dbt",
+      "destination": "/ko/guides/cube",
+      "permanent": true
+    },
+    {
+      "source": "/ko/guides/evaluation",
+      "destination": "/ko/guides/runs",
+      "permanent": true
+    },
+    {
+      "source": "/ko/guides/design-system",
+      "destination": "/ko/guides/development",
+      "permanent": true
+    },
+    {
+      "source": "/guides/benchmark-pilot",
+      "destination": "/guides/runs",
+      "permanent": true
+    },
+    {
+      "source": "/guides/authentik-spaces",
+      "destination": "/guides/mcp",
       "permanent": true
     }
   ]

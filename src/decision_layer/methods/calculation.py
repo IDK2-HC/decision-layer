@@ -1,4 +1,4 @@
-"""Legacy calculation/InputTable registration; new code uses python_method/DataInput.
+"""Legacy calculation/InputTable registration for trusted installed extensions.
 
 Only reviewed Python is registered. This is neither a code upload API nor a
 sandbox. Source extraction still goes through ExecutionContext and its budgets.

@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from .method import ols
+from .method import analyze
 
 
 def sample():
@@ -20,7 +20,7 @@ def sample():
 
 
 def test_known_coefficient():
-    result = ols(sample(), "outcome", "treatment", ["confounders_0"])
+    result = analyze(sample())
     assert result["value"] == pytest.approx(2)
     assert result["n_observations"] == 200
     assert result["causal_claim"] == "not_established"
@@ -31,9 +31,7 @@ def test_continuous_treatment_keeps_its_scale():
     frame["treatment"] = np.tile(np.linspace(0.05, 0.30, 100), 2)
     frame["confounders_0"] = np.repeat([0.0, 1.0], 100)
     frame["outcome"] = 50 * frame["treatment"] + 3 * frame["confounders_0"]
-    assert ols(frame, "outcome", "treatment", ["confounders_0"])[
-        "value"
-    ] == pytest.approx(50)
+    assert analyze(frame)["value"] == pytest.approx(50)
 
 
 @pytest.mark.parametrize("problem", ["duplicate", "missing", "constant", "collinear"])
@@ -48,4 +46,4 @@ def test_invalid_data(problem):
     if problem == "collinear":
         frame["confounders_0"] = frame["treatment"]
     with pytest.raises(ValueError):
-        ols(frame, "outcome", "treatment", ["confounders_0"])
+        analyze(frame)

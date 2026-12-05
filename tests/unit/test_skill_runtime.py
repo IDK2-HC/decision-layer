@@ -7,7 +7,7 @@ from decision_layer.runs.store import MemoryRunStore, UnknownRun
 from decision_layer.runs.skills import SkillQueryRequest, SkillFinishRequest, SkillSelection
 from decision_layer.semantic.credentials import AnonymousServiceCredentials
 from decision_layer.testing import FixtureProvider, QueryFixture
-from examples.methods.authoring.sample_data import METRIC,DIMENSION,DATE,DATES,fixture_provider
+from tests.support.sample_data import METRIC,DIMENSION,DATE,DATES,fixture_provider
 
 CREDS=AnonymousServiceCredentials()
 ME=CallerInfo(subject='alice')
@@ -94,12 +94,11 @@ async def test_markdown_skill_can_choose_dimensions_but_cannot_change_bound_metr
     e.jobs.shutdown()
 
 
-async def test_mixed_pipeline_pauses_then_resumes_and_retains_selection(tmp_path):
+async def test_mixed_pipeline_pauses_then_resumes_and_retains_selection(tmp_path, isolated_plain):
     e=engine(tmp_path)
-    from examples.methods.authoring.plain_python import rank_groups
-    from decision_layer.methods import python_method,DataInput
+    from tests.support.plain import filtered_rank
     own=registry.copy()
-    own.register(python_method(rank_groups,name='test.rank',version='1.0.0',inputs={'data':DataInput(measures=['value'],dimensions=['group'],filters_parameter='selected_filters')}))
+    own.register(filtered_rank("test.rank"))
     e.registry=own;e.recipes.registry=own
     filtered=DatasetSpec(grain='aggregate',measures=[METRIC],dimensions=[DIMENSION],time=SPEC.time,
         filters=[Filter(member=DIMENSION,operator='equals',values=['A'])],limit_rows=50001)

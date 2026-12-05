@@ -2,7 +2,7 @@ from decision_layer.dev import MethodSession
 from decision_layer.methods import Scope
 from decision_layer.semantic.credentials import AnonymousServiceCredentials
 from tests.support.methods.class_method import GroupMetric
-from examples.methods.authoring.sample_data import (
+from tests.support.sample_data import (
     fixture_provider,
     METRIC,
     DIMENSION,

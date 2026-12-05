@@ -290,7 +290,9 @@ def test_old_empty_demo_gains_editable_methods_once_and_preserves_history(tmp_pa
     for entry in [
         "metric_lookup/SKILL.md",
         "drilldown/SKILL.md",
+        "ols/SKILL.md",
         "ols/method.py",
+        "matching/SKILL.md",
         "matching/method.py",
     ]:
         assert (old.methods_dir / entry).is_file()
@@ -298,10 +300,7 @@ def test_old_empty_demo_gains_editable_methods_once_and_preserves_history(tmp_pa
     assert metadata["project"]["optional-dependencies"]["test"]
     target = configured_registry(Settings(project_dir=str(root)))
     assert len(target.manifests()) == 4
-    assert all(
-        item.version == ("2.2.0" if item.implementation == "skill" else "2.1.0")
-        for item in target.manifests()
-    )
+    assert {item.version for item in target.manifests()} == {"2.2.0"}
     from decision_layer.methods import InvalidBinding
 
     with pytest.raises(InvalidBinding):
@@ -537,8 +536,20 @@ def test_full_import_uses_ignored_cache_and_writes_verified_reference(
     )
 
 
-def stock_journey_demo(root):
+def _old_python_starters(project):
+    for kind in ("ols", "matching"):
+        folder = project.methods_dir / kind
+        (folder / "SKILL.md").unlink()
+        (folder / "method.py").write_text(f"# previous {kind} starter source\n")
+
+
+def stock_journey_demo(root, monkeypatch):
+    from decision_layer.demo import upgrade
+
     project = legacy_project(root)
+    _old_python_starters(project)
+    expected = upgrade._file_hashes(project.methods_dir)
+    monkeypatch.setattr(upgrade, "_layout_v1_starters", lambda assets: expected)
     (root / runtime.MARKER).write_text(json.dumps(runtime.OWNER))
     state = root / ".decision-layer"
     state.mkdir()
@@ -558,15 +569,20 @@ def stock_journey_demo(root):
     return project
 
 
-def test_stock_journey_layout_upgrade_preserves_source_and_history(tmp_path):
+def test_stock_journey_layout_upgrade_preserves_source_and_history(
+    tmp_path, monkeypatch
+):
     root = tmp_path / "dl"
-    old = stock_journey_demo(root)
+    old = stock_journey_demo(root, monkeypatch)
     source = (old.methods_dir / "ols/method.py").read_bytes()
     (root / ".decision-layer/runs.db").write_bytes(b"recorded runs")
     (root / "recipes/mine.yaml").write_bytes(b"recorded recipe")
     project = runtime.prepare(root)
     assert project.config.config_version == 2 and project.config.name == "dl"
-    assert (project.methods_dir / "ols/method.py").read_bytes() == source
+    assert (project.methods_dir / "ols/SKILL.md").is_file()
+    assert (
+        root / ".decision-layer/python-starters-sdk/ols/method.py"
+    ).read_bytes() == source
     assert (root / ".decision-layer/runs.db").read_bytes() == b"recorded runs"
     assert (root / "recipes/mine.yaml").read_bytes() == b"recorded recipe"
     assert (root / ".decision-layer/layout-v1/decision-layer.yaml").is_file()
@@ -578,8 +594,8 @@ def test_stock_journey_layout_upgrade_preserves_source_and_history(tmp_path):
     assert runtime.prepare(root).methods_dir == project.methods_dir
 
 
-def test_custom_journey_method_keeps_legacy_layout(tmp_path):
-    old = stock_journey_demo(tmp_path / "dl")
+def test_custom_journey_method_keeps_legacy_layout(tmp_path, monkeypatch):
+    old = stock_journey_demo(tmp_path / "dl", monkeypatch)
     method = old.methods_dir / "ols/method.py"
     method.write_text(method.read_text() + "\n# custom calculation\n")
     current = runtime.prepare(old.root)
@@ -589,7 +605,7 @@ def test_custom_journey_method_keeps_legacy_layout(tmp_path):
 
 
 def test_layout_upgrade_rolls_back_a_failed_move(tmp_path, monkeypatch):
-    old = stock_journey_demo(tmp_path / "dl")
+    old = stock_journey_demo(tmp_path / "dl", monkeypatch)
     config = (old.root / "decision-layer.yaml").read_bytes()
     replace = Path.replace
 
@@ -606,3 +622,74 @@ def test_layout_upgrade_rolls_back_a_failed_move(tmp_path, monkeypatch):
     assert (old.root / "journey/load.py").is_file()
     assert not (old.root / "methods").exists()
     assert not (old.root / ".decision-layer/layout-v1").exists()
+
+
+def a18_starters(project, monkeypatch):
+    from hashlib import sha256
+
+    from decision_layer.demo import upgrade
+
+    _old_python_starters(project)
+    for kind in ("ols", "matching"):
+        hashes = upgrade._file_hashes(project.methods_dir / kind)
+        monkeypatch.setitem(
+            upgrade._A18_STARTER_HASHES,
+            kind,
+            sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest(),
+        )
+
+
+def test_a18_managed_starters_upgrade_without_replacing_custom_files(
+    tmp_path, monkeypatch
+):
+    project = runtime.prepare(tmp_path)
+    a18_starters(project, monkeypatch)
+    matching_test = project.methods_dir / "matching/test_method.py"
+    matching_test.write_text("# custom test\n")
+    history = tmp_path / ".decision-layer/decision_layer.db"
+    history.write_bytes(b"recorded Run evidence")
+    saved = tmp_path / "recipes/mine.yaml"
+    saved.write_bytes(b"recorded Recipe")
+
+    runtime.prepare(tmp_path)
+    ols = project.methods_dir / "ols"
+    assert "version: 2.2.0" in (ols / "SKILL.md").read_text()
+    backup = tmp_path / ".decision-layer/python-starters-sdk"
+    assert (backup / "ols/method.py").read_text() == "# previous ols starter source\n"
+    assert not (backup / "matching").exists()
+    assert not (matching_test.parent / "SKILL.md").exists()
+    assert matching_test.read_text() == "# custom test\n"
+    new = ols / "method.py"
+    new.write_text("# current edit\n")
+    runtime.prepare(tmp_path)
+    assert new.read_text() == "# current edit\n"
+    assert history.read_bytes() == b"recorded Run evidence"
+    assert saved.read_bytes() == b"recorded Recipe"
+
+
+def test_stock_python_starter_upgrade_rolls_back_if_second_swap_fails(
+    tmp_path, monkeypatch
+):
+    project = runtime.prepare(tmp_path)
+    a18_starters(project, monkeypatch)
+    replace = Path.replace
+
+    def fail_to_install_second_starter(path, destination):
+        if (
+            destination == project.methods_dir / "matching"
+            and path.parent.name == "methods"
+        ):
+            raise OSError("disk failure")
+        return replace(path, destination)
+
+    monkeypatch.setattr(Path, "replace", fail_to_install_second_starter)
+    with pytest.raises(OSError, match="disk failure"):
+        runtime.prepare(tmp_path)
+
+    assert not (tmp_path / ".decision-layer/python-starters-sdk").exists()
+    for kind in ("ols", "matching"):
+        folder = project.methods_dir / kind
+        assert not (folder / "SKILL.md").exists()
+        assert (
+            folder / "method.py"
+        ).read_text() == f"# previous {kind} starter source\n"

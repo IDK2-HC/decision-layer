@@ -1,63 +1,21 @@
 # Publishing the Python package
 
-The Python distribution contains Method authoring tools, the admin Web UI and the
-API. Release CI builds the shared React pages before packaging. A Cube server is
-not bundled.
+The public release workflow runs in `IDK2-HC/decision-layer`. For the existing
+[PyPI project](https://pypi.org/project/decision-layer/), configure Trusted Publishing
+with GitHub owner `IDK2-HC`, repository `decision-layer`, workflow `publish.yml`
+and environment `pypi`.
 
-`npm run build:console` also generates `THIRD_PARTY_NOTICES.txt` from the bundled
-dependencies' license texts. Commit the root copy after dependency changes; the
-installed console serves an identical copy at `/ui/THIRD_PARTY_NOTICES.txt`.
-The wheel includes it as a license file, and both Docker images carry it alongside
-`LICENSE`. Missing license texts fail the console build. Version-pinned upstream
-texts for npm tarball omissions are documented in `web/licenses/README.md`.
+1. Update `project.version` in `pyproject.toml` and `decision_layer.__version__` together.
+2. Build the console and package, run [the release checks](development.md#tests)
+   and confirm the wheel and sdist contain only public assets.
+3. Publish a GitHub Release tagged `v<version>` against the verified commit.
+   Mark alpha, beta and release-candidate builds as prereleases.
+4. Verify the release workflow and install the exact version from PyPI in a clean environment.
 
-## First PyPI release
+Console builds generate `THIRD_PARTY_NOTICES.txt` from bundled licenses.
+When dependencies change, include the generated notice file in the release.
+The CI release gate installs the wheel and runs the Docker-backed demo using
+the packaged assets and authenticated MCP.
 
-Sign in to PyPI and open https://pypi.org/manage/account/publishing/ . Add a pending
-GitHub publisher with these values:
-
-| Field | Value |
-| --- | --- |
-| PyPI project name | `decision-layer` |
-| Owner | `haechangcho` |
-| Repository | `decision-layer` |
-| Workflow filename | `publish.yml` |
-| Environment | `pypi` |
-
-This authorizes that repository's release workflow to publish this package. No
-long-lived API token is required. Confirm the publisher registration with the
-account owner before submitting it.
-
-## Release
-
-1. Update `project.version` in `pyproject.toml` and `decision_layer.__version__`
-   together. Keep the release classification consistent with the version.
-2. Run the tests and commit the intended release source and workflow to GitHub.
-3. Publish a GitHub Release tagged `v<version>` against that tested commit. Mark
-   alpha/beta/RC versions as prereleases. The tag must match the package version.
-4. `publish.yml` builds wheel and sdist, checks their metadata, installs the wheel
-   into a separate environment and runs `scripts/smoke_distribution.py`.
-5. Only a successful build proceeds to the `pypi` environment and Trusted Publishing.
-6. Verify the public installation from an empty directory:
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install decision-layer
-decision-layer init my_team
-cd my_team
-decision-layer new python rank
-decision-layer check
-decision-layer list
-decision-layer serve --port 8010
-```
-
-When a package has only prereleases, pip can select one without `--pre`. Once a
-stable release exists, ordinary pip prefers stable releases; preview testing can
-request an explicit version or use `--pre`. Verify that the plain public install
-resolves to the intended release before announcing it. Statistics and MCP are
-base dependencies; release CI must install without extras.
-PyPI files cannot be overwritten; a failed published artifact needs a new version.
-
-References: [PyPA publishing guide](https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/),
-[PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/).
+[Publishing workflow](https://github.com/IDK2-HC/decision-layer/blob/main/.github/workflows/publish.yml) ·
+[PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/)

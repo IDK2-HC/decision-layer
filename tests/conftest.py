@@ -36,3 +36,27 @@ def query_methods(monkeypatch):
     for method in METHODS:
         registry.register(deepcopy(method))
     return registry
+
+
+@pytest.fixture
+def isolated_plain(monkeypatch):
+    """Execute reviewed synthetic methods via the worker protocol without Docker or network."""
+    from decision_layer.methods import isolation, plain
+    from decision_layer.methods.isolated_worker import one_job
+
+    async def ready():
+        return None
+
+    async def worker(source, tables, options, *, check=False, timeout):
+        result = one_job(
+            {"source": source, "tables": tables, "options": options,
+             "timeout": timeout, "mode": "check" if check else "run"}
+        )
+        if not result["ok"]:
+            isolation._refuse(result["code"])
+        return result
+
+    monkeypatch.setattr(plain, "ensure_isolation_ready", ready)
+    monkeypatch.setattr(plain, "execute_isolated", worker)
+    monkeypatch.setattr(isolation, "execute_isolated", worker)
+    return worker

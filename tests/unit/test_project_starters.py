@@ -36,11 +36,11 @@ def test_default_project_owns_all_discovered_definitions(project):
     assert {m.name for m in target.manifests()} == EXPECTED
     for name in EXPECTED:
         method = target.get(name)
-        assert method.manifest.version == ("2.2.0" if method.manifest.implementation == "skill" else "2.1.0")
+        assert method.manifest.version == "2.2.0"
         assert Path(method.definition_path).is_relative_to(project.methods_dir)
         assert Path(method.definition_path).is_file()
         assert target.get(name, method.manifest.version) is method
-    assert registry.get("stats.regression_adjustment").manifest.version == "2.1.0"
+    assert registry.get("stats.regression_adjustment").manifest.version == "2.2.0"
 
 
 
@@ -71,7 +71,7 @@ def test_legacy_config_keeps_package_defaults(tmp_path):
     target = registry.copy()
     Project.find(project.root).load(target)
     assert {m.name for m in target.manifests()} == EXPECTED
-    assert target.get("stats.regression_adjustment").manifest.version == "2.1.0"
+    assert target.get("stats.regression_adjustment").manifest.version == "2.2.0"
 
 
 def test_project_files_survive_reinitialization(project):
@@ -89,20 +89,38 @@ def test_generated_calculation_tests_run_without_cube(project, capfd):
 
 
 @pytest.mark.parametrize(
-    "method", ["stats.regression_adjustment", "stats.binary_matching"]
+    ("method", "case", "refusal"),
+    [
+        ("stats.regression_adjustment", "known", None),
+        ("stats.regression_adjustment", "sample", "MINIMUM_ROWS"),
+        ("stats.regression_adjustment", "collinear", "COLLINEAR_PREDICTORS"),
+        ("stats.binary_matching", "known", None),
+        ("stats.binary_matching", "group_size", "INSUFFICIENT_GROUP_SIZE"),
+        ("stats.binary_matching", "overlap", "INSUFFICIENT_OVERLAP"),
+        ("stats.binary_matching", "balance", "COVARIATE_IMBALANCE"),
+    ],
 )
-async def test_starter_executes_through_mcp_rest_and_spawned_worker(
-    project, tmp_path, monkeypatch, method
+async def test_starter_executes_through_mcp_rest_and_isolated_worker(
+    project, tmp_path, monkeypatch, isolated_plain, method, case, refusal
 ):
     from decision_layer.api.app import create_app
     from decision_layer.mcp import server
 
     x = np.tile(np.linspace(-1, 1, 100), 2)
     treatment = np.repeat([0, 1], 100)
-    rows = [
-        [float(3 * x[i] + 2 * treatment[i]), int(treatment[i]), float(x[i]), str(i)]
-        for i in range(200)
-    ]
+    outcome = 3 * x + 2 * treatment
+    selected = range(200)
+    if case == "sample":
+        selected = range(50)
+    elif case == "collinear":
+        x = treatment
+    elif case == "group_size":
+        selected = range(129)
+    elif case == "overlap":
+        x = x + 1000 * treatment
+    elif case == "balance":
+        x = np.concatenate([np.linspace(-1, 1, 100), np.linspace(-0.5, 1.5, 100)])
+    rows = [[float(outcome[i]), int(treatment[i]), float(x[i]), str(i)] for i in selected]
     query = DatasetSpec(
         grain="entity",
         measures=[M],
@@ -132,7 +150,7 @@ async def test_starter_executes_through_mcp_rest_and_spawned_worker(
         methods = (await server.list_methods())["methods"]
         assert {item["name"] for item in methods} == EXPECTED
         manifest = await server.get_method(method)
-        assert manifest["version"] == "2.1.0"
+        assert manifest["version"] == "2.2.0"
         assert "entity_id" in manifest["roles"]
         run = client.post(
             "/runs",
@@ -154,14 +172,22 @@ async def test_starter_executes_through_mcp_rest_and_spawned_worker(
             purpose="Apply the registered calculation",
             goal_ids=[],
         )
-        assert result["status"] == "success", result
         saved = client.get(f"/runs/{run['id']}").json()["steps"][0]
-        assert saved["result"]["primary"]["data"]["value"] == pytest.approx(2)
-        assert saved["result"]["primary"]["data"]["causal_claim"] == "not_established"
+        if refusal:
+            assert result["status"] == "refused", result
+            assert not saved["result"]["provides"]
+            assert any(check["code"] == refusal and check["status"] == "fail"
+                       for check in saved["result"]["validation"]), saved["result"]
+        else:
+            assert result["status"] == "success", result
+            assert saved["result"]["primary"]["data"]["value"] == pytest.approx(2)
+            assert saved["result"]["primary"]["data"]["causal_claim"] == "not_established"
+            expected = ["matched_comparison"] if method == "stats.binary_matching" else []
+            assert saved["result"]["provides"] == expected
         assert saved["code"]["available"]
-        helpers = [file for file in saved["code"]["files"] if file["name"].endswith(".checks")]
-        assert helpers and "def check_data(" in helpers[0]["content"]
-        assert saved["result"]["provenance"]["method"].endswith("@2.1.0")
+        files = {file["name"]: file["content"] for file in saved["code"]["files"]}
+        assert "def analyze(data):" in files["method.py"] and "version: 2.2.0" in files["SKILL.md"]
+        assert saved["result"]["provenance"]["method"].endswith("@2.2.0")
         assert len(provider.calls) == 1
 
 
@@ -177,13 +203,15 @@ def test_init_uses_a_folder_containing_only_a_virtual_environment(tmp_path):
     assert marker.read_text() == "keep environment"
 
 
-async def test_managed_registration_can_resolve_project_check_helpers(project, tmp_path):
+async def test_managed_registration_preserves_project_table_contract(project, tmp_path, isolated_plain):
     from decision_layer.methods.assets import MethodAssets, DraftRequest
     from decision_layer.methods.source import capture_source
     target = configured_registry(Settings(project_dir=str(project.root)))
     name = "stats.regression_adjustment"
     source = capture_source(target.get(name))
     assets = MethodAssets(tmp_path / "assets", target)
-    draft = assets.save(name, DraftRequest(base_version="2.1.0", version="2.2.0", content=source.editor_content), "test")
+    draft = assets.save(name, DraftRequest(base_version="2.2.0", version="2.2.1", content=source.editor_content), "test")
     checked = await assets.check(name, draft["revision"])
     assert checked["validation"]["status"] == "pass", checked
+    assert checked["validation"]["manifest"]["data_inputs"]["data"]["entity"] == "entity_id"
+    assert checked["validation"]["manifest"]["requires_capabilities"] == ["entity_grain_queries"]

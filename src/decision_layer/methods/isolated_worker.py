@@ -18,6 +18,7 @@ from decision_layer.isolated_protocol import (
     encode,
     failure,
     json_tree,
+    method_refusal,
     read_worker_input,
     validate_request,
 )
@@ -116,6 +117,11 @@ def one_job(request):
         with warnings.catch_warnings(record=True) as observed:
             warnings.simplefilter("always")
             result = function(*arguments.args, **arguments.kwargs)
+    except ValueError as exc:
+        refusal = method_refusal(dict(zip(("code", "message"), exc.args))) if len(exc.args) == 2 else None
+        if refusal is None:
+            return failure("ANALYSIS_FAILED")
+        result = {"refusal": refusal}
     except Exception:
         return failure("ANALYSIS_FAILED")
     try:

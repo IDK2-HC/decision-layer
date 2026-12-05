@@ -7,62 +7,8 @@ or credentials are passed into calculation functions.
 from __future__ import annotations
 
 import math
-import inspect
 from ...core.models import ValidationResult
-from ..base import MethodOutput
 from ..output import Estimate, Table
-
-
-def run_checks(checks, arguments, *, option_checks=False, column_args=None):
-    """Stop at the first failed check; programming errors still propagate."""
-    code = "PYTHON_OPTION_CHECK" if option_checks else "PYTHON_CHECK"
-    passed_message = (
-        "Executed option check passed" if option_checks else "Executed check passed"
-    )
-    failed_message = (
-        "Executed option check failed" if option_checks else "Executed check failed"
-    )
-    type_error = (
-        "Option checks must return None/bool"
-        if option_checks
-        else "Checks must return None/bool or raise ValueError/AssertionError"
-    )
-    validation = []
-    for check in checks:
-        try:
-            inputs = dict(arguments)
-            if column_args:
-                parameters = inspect.signature(check).parameters
-                inputs.update(
-                    {
-                        name: value
-                        for name, value in column_args.items()
-                        if name in parameters
-                    }
-                )
-            returned = check(**inputs)
-            if returned is not None and returned is not True and returned is not False:
-                raise TypeError(type_error)
-            passed = returned is not False
-            message = passed_message if passed else failed_message
-        except (ValueError, AssertionError) as exc:
-            passed = False
-            message = str(exc) if option_checks else str(exc) or failed_message
-        validation.append(
-            ValidationResult(
-                validator=f"{check.__module__}.{check.__qualname__}",
-                code=code,
-                status="pass" if passed else "fail",
-                message=message,
-            )
-        )
-        if not passed:
-            break
-    return validation
-
-
-def _check_options(checks, options):
-    return run_checks(checks, options, option_checks=True)
 
 
 def prepare_inputs(rows_by_name, inputs, resolved=None, *, materialize=True):
@@ -200,24 +146,4 @@ def adapt_result(value, output):
         result = Table([value] if isinstance(value, dict) else value)
     if output != "auto" and result.artifact_type != output:
         raise ValueError("Python output does not match the registered output adapter")
-    return result
-
-
-def _execute_python(
-    fn, rows_by_name, inputs, options, checks, output, adapt, resolved=None
-):
-    data, column_args, validation = prepare_inputs(rows_by_name, inputs, resolved)
-    if any(item.status == "fail" for item in validation):
-        return MethodOutput(validation=validation)
-    validation.extend(run_checks(checks, data, column_args=column_args))
-    if any(item.status == "fail" for item in validation):
-        return MethodOutput(validation=validation)
-    value = fn(**data, **column_args, **options)
-    if adapt:
-        value = adapt(value)
-    result = adapt_result(value, output)
-    result.validation = [*validation, *result.validation]
-    result.warnings.append(
-        "Input checks do not establish source completeness, metric equivalence or causal identification."
-    )
     return result

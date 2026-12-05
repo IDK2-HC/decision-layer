@@ -38,6 +38,8 @@ def test_default_tools_are_the_core_workflow(monkeypatch):
         "get_my_permissions", "start_analysis", "list_my_runs", "get_run", "set_run_scope",
         "run_step", "complete_run", "run_skill_query", "get_skill_query", "finish_skill_step",
     }
+    assert not hasattr(s, "report_analysis_blocked")
+    assert not hasattr(s, "review_run_conclusion")
     assert "list_methods" in s.INSTRUCTIONS and "simple arithmetic" in s.INSTRUCTIONS    # relaxed by default (ADR-032)
     assert "verbatim" in s.INSTRUCTIONS and "Do not shorten" in s.INSTRUCTIONS
     step = next(t for t in asyncio.run(s.mcp.list_tools()) if t.name == "run_step")
@@ -75,51 +77,11 @@ async def test_recipe_candidate_save_and_preview_use_the_canonical_api(monkeypat
     assert calls[2][2]["params"] == {"version": recipe.version}
 
 
-async def test_extended_tools_are_opt_in(monkeypatch):
-    s = load(monkeypatch, DL_MCP_PROFILE="extended")
-    names = [tool.name for tool in await s.mcp.list_tools()]
-    assert names.count("rename_run") == names.count("review_run_conclusion") == 1
-    assert {"report_analysis_blocked", "prepare_method_proposal", "record_semantic_gap",
-            "recheck_semantic_gap", "retry_after_semantic_update", "use_recipe"} <= set(names)
-    assert "report_analysis_blocked" in s.INSTRUCTIONS
-    monkeypatch.delenv("DL_MCP_PROFILE")
-    importlib.reload(s)
-
-
-def test_blocked_tool_uses_atomic_api_and_returns_web_link(monkeypatch):
-    from decision_layer.service import BlockedAnalysisRequest
-    s = load(monkeypatch, DL_WEB_URL="https://analytics.example.com/")
-    async def call(method, path, **kwargs):
-        assert (method, path) == ("POST", "/analyses:blocked")
-        assert kwargs["json"]["question"] == "Business question"
-        return {"id": "run_saved", "status": "completed", "caller": {}, "plan": {"question": "Business question"}, "steps": []}
-    monkeypatch.setattr(s, "_call", call)
-    req = BlockedAnalysisRequest(question="Business question", goals=[AnalysisGoal(id="answer", description="Answer")],
-        conclusion={"answer": "Unavailable", "goal_outcomes": [{"goal_id": "answer", "status": "unsupported", "reason": "No Method", "reason_code": "method_missing"}]})
-    result = asyncio.run(s.report_analysis_blocked(req))
-    assert result["run_url"] == "https://analytics.example.com/runs/run_saved"
-
-
 def test_strict_rule(monkeypatch):
     s = load(monkeypatch, DL_MCP_RULES="strict")
     assert "simple arithmetic" not in s.INSTRUCTIONS and "Never compute" in s.INSTRUCTIONS
     monkeypatch.delenv("DL_MCP_RULES")
     importlib.reload(s)
-
-
-def test_recipe_list_checks_current_connection_before_recommending(monkeypatch):
-    s = load(monkeypatch)
-    async def fake_call(method, path, **kwargs):
-        if path == "/recipes":
-            return [{"name": "previous-source", "version": "1.0.0", "mode": "pipeline", "description": "test",
-                     "routing": {"use_for": [], "do_not_use_for": []},
-                     "semantic_scope": {"primary_metric": "cube://old/sales/revenue"}}]
-        assert method == "POST" and path == "/recipes:validate?live=true"
-        return {"error": {"code": "UNKNOWN_SEMANTIC_OBJECT"}}
-    monkeypatch.setattr(s, "_call", fake_call)
-    result = asyncio.run(s.list_recipes())
-    assert result["recipes"][0]["available"] is False
-    assert result["recipes"][0]["unavailable_reason"]["code"] == "UNKNOWN_SEMANTIC_OBJECT"
 
 
 def test_method_execution_only_appends_to_the_requested_run(monkeypatch):
@@ -334,7 +296,7 @@ async def test_authoring_tools_save_canonical_active_recipe_and_method_sources(m
     from decision_layer.core.models import PlanStep, Recipe, SemanticScope
     from decision_layer.methods.assets import MethodWriteRequest
     from decision_layer.settings import Settings
-    from examples.methods.authoring.sample_data import METRIC, fixture_provider
+    from tests.support.sample_data import METRIC, fixture_provider
 
     server = load(monkeypatch)
     app = create_app(Settings(

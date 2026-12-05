@@ -64,7 +64,7 @@ async def test_natural_compile_freezes_bindings_and_explains_filter_contaminatio
         engine.jobs.shutdown()
 
 
-async def test_protected_skill_blocks_wrong_query_before_cube_attempt(tmp_path, cube_meta):
+async def test_protected_skill_blocks_wrong_query_before_cube_attempt(tmp_path, cube_meta, isolated_plain):
     engine, name = setup(tmp_path, cube_meta)
     for order in engine.provider.orders:
         if order[CAT] == "B":

@@ -7,8 +7,6 @@ from .inputs import DateRange, Dimension, Entity, Equality, Measure, TimeDimensi
 from .authoring import method
 from .output import Estimate, Output, Table, TimeSeries
 from .calculation import InputTable, calculation
-from .python import DataInput, python_method
-from .data_input import Column
 from .skills import SkillMethod, get_authoring_guide
 from .catalog import register_builtins
 

@@ -1,5 +1,0 @@
-FROM python:3.11-slim
-WORKDIR /example
-RUN pip install --no-cache-dir "psycopg[binary]==3.3.6"
-COPY src/decision_layer/demo/assets/journey/*.py src/decision_layer/demo/assets/journey/*.sql ./
-CMD ["python", "load.py"]

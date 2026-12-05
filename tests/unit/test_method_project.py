@@ -16,8 +16,8 @@ from decision_layer.methods import (
 from decision_layer.methods.loading import configured_registry
 from decision_layer.project import PROJECT_FILE, Project, ProjectError
 from decision_layer.settings import Settings
-from examples.methods.authoring.sample_data import DATE, DATES, DIMENSION, METRIC
-from examples.methods.authoring.plain_python import practice_session
+from tests.support.sample_data import DATE, DATES, DIMENSION, METRIC
+from tests.support.plain import practice_session
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def test_recipe_file_scaffold_and_check_share_canonical_contract(project, capsys
     assert main(['check', '--project', str(project.root)]) == 0
     assert '1 drafts' in capsys.readouterr().out
     from decision_layer.api.app import create_app
-    from examples.methods.authoring.sample_data import fixture_provider
+    from tests.support.sample_data import fixture_provider
     settings = Settings(project_dir=str(project.root), database_url='memory',
         recipes_dir=str(project.root / 'recipes'), allow_service_credentials=True,
         cube_api_secret='test-secret-at-least-32-characters')
@@ -65,7 +65,7 @@ def test_recipe_file_scaffold_and_check_share_canonical_contract(project, capsys
     assert 'review.yaml' in capsys.readouterr().err
 
 
-async def test_scaffold_lists_and_runs_through_local_registry(project):
+async def test_scaffold_lists_and_runs_through_local_registry(project, isolated_plain):
     session = await practice_session()
     loaded = session.load_project(str(project.root))
     name = project.config.name + ".rank"
@@ -80,29 +80,21 @@ async def test_scaffold_lists_and_runs_through_local_registry(project):
         builtins.get(name)
 
 
-async def test_rest_mcp_and_spawned_worker_use_project_definitions(
-    project, tmp_path, monkeypatch
+async def test_rest_mcp_and_isolated_worker_use_project_definitions(
+    project, tmp_path, monkeypatch, isolated_plain
 ):
     from decision_layer.api.app import create_app
     from decision_layer.mcp import server
     from tests.unit.test_method_assets import data_provider
 
-    rank = project.methods_dir / "rank" / "method.py"
-    (rank.parent / "calculation.py").write_text(
-        "def rank_data(data, descending):\n"
-        '    return data.assign(rank=data["value"].rank(method="min", ascending=not descending))\n'
-    )
-    rank.write_text(
-        rank.read_text()
-        .replace(
-            "def analyze(data, descending=True):",
-            "from .calculation import rank_data\n\ndef analyze(data, descending=True):",
-        )
-        .replace(
-            '    return data.assign(rank=data["value"].rank(method="min", ascending=not descending))',
-            "    return rank_data(data, descending)",
-        )
-    )
+    fixture = data_provider()
+    run_fixture = fixture.execute
+
+    async def execute(spec, credentials, *, with_sql=False):
+        dataset = await run_fixture(spec, credentials, with_sql=with_sql)
+        dataset.provenance[0].retrieval_complete = True
+        return dataset
+    fixture.execute = execute
 
     settings = Settings(
         project_dir=str(project.root),
@@ -113,7 +105,7 @@ async def test_rest_mcp_and_spawned_worker_use_project_definitions(
         recipes_dir=str(tmp_path / "recipes"),
     )
     name = project.config.name + ".rank"
-    with AgentTestClient(create_app(settings, data_provider())) as client:
+    with AgentTestClient(create_app(settings, fixture)) as client:
 
         async def call(verb, path, **kwargs):
             response = client.request(verb, path, **kwargs)
@@ -180,7 +172,7 @@ def test_invalid_entries_fail_with_source_and_no_partial_registration(project, p
             )
         )
     elif problem == "missing_export":
-        rank.write_text(rank.read_text().replace("METHOD =", "OTHER ="))
+        rank.write_text(rank.read_text().replace("def analyze(", "def other("))
     elif problem == "syntax":
         rank.write_text("def broken(:\n")
     elif problem == "unknown_tool":
@@ -222,9 +214,9 @@ def test_project_bundles_advisory_skill_with_one_python_method(project):
     assert method.source_snapshot.files[-1].sha256 == method.guide.sha256
 
     (root / "SKILL.md").write_text(guide_text.replace("version: 1.0.0", "version: 2.0.0"))
-    with pytest.raises(ProjectError, match="name and version must match"):
-        project.load(registry)
-    assert registry.get(name) is method
+    updated = MethodRegistry()
+    project.load(updated)
+    assert updated.get(name).guide.version == "2.0.0"
     assert method.guide.version == "1.0.0"
 
 
@@ -295,36 +287,33 @@ def test_cli_serve_selects_the_project_for_the_same_api_factory(
     assert "*.md" in captured["reload_includes"]
 
 
-def test_flat_projects_with_the_same_name_keep_imports_separate(tmp_path):
+def test_flat_projects_keep_local_source_separate_without_importing(tmp_path):
     methods = []
+    from decision_layer.methods.isolated_worker import one_job
+
     for folder, value in (("one", 17), ("two", 29)):
         project = init_project(tmp_path / folder, "same_team", empty=True)
         assert project.methods_dir == project.root / "methods"
         assert (project.root / "recipes").is_dir()
         assert not (project.root / "same_team").exists()
         path = new_method(project, "python", "rank")
-        (path.parent / "helper.py").write_text(f"VALUE = {value}\n")
+        marker = tmp_path / f"{folder}-host-import"
         path.write_text(
-            path.read_text()
-            .replace(
-                "def analyze(data, descending=True):",
-                "from .helper import VALUE\n\ndef analyze(data, descending=True):",
-            )
-            .replace(
-                'return data.assign(rank=data["value"].rank(method="min", ascending=not descending))',
-                "return data.assign(rank=VALUE)",
-            )
+            f"open({str(marker)!r}, 'w').close()\n"
+            f"def analyze(data):\n    return data.assign(rank={value})\n"
         )
         registry = MethodRegistry()
         project.load(registry)
+        assert not marker.exists()
         methods.append(registry.get("same_team.rank"))
-    import pandas as pd
 
-    frame = pd.DataFrame({"value": [1], "group": ["A"]})
-    assert [method.fn(frame)["rank"].iloc[0] for method in methods] == [17, 29]
+    results = [one_job({"source": method.source, "mode": "run", "timeout": 1,
+                        "tables": {"data": [{"value": 1, "group": "A"}]}, "options": {}})
+               for method in methods]
+    assert [result["result"][0]["rank"] for result in results] == [17, 29]
 
 
-async def test_legacy_project_still_loads_and_runs(tmp_path):
+async def test_legacy_project_still_loads_and_runs(tmp_path, isolated_plain):
     from tests.support.projects import legacy_project
 
     project = legacy_project(tmp_path / "old", "legacy_" + uuid4().hex, empty=True)
@@ -338,3 +327,16 @@ async def test_legacy_project_still_loads_and_runs(tmp_path):
         scope=Scope(DATES, DATE),
     )
     assert [row["rank"] for row in trial.result.primary.data] == [1, 2, 2]
+
+
+def test_old_release_history_does_not_block_upgraded_active_methods(project, caplog):
+    history = project.root / "release_history" / "old-rank"
+    history.mkdir(parents=True)
+    code = history / "method.py"
+    code.write_text("from decision_layer.methods import python_method\nMETHOD = python_method(None)\n")
+    registry = MethodRegistry()
+    project.load(registry)
+    name = project.config.name + ".rank"
+    assert registry.get(name).manifest.version == "1.0.0"
+    assert "removed Python SDK" in caplog.text
+    assert "python_method" in code.read_text()

@@ -1,5 +1,7 @@
 # Connect AI tools
 
+Decision Layer exposes 20 MCP tools.
+
 For a **shared deployment**, connect to its HTTPS `/mcp` URL with OAuth:
 
 ```bash
@@ -21,7 +23,7 @@ revoke them. PATs remain an optional alternative for clients with bearer headers
 MCP tokens are separate from Cube query tokens. The steps below describe local
 stdio connections.
 
-For [group-bound spaces](authentik-spaces.md), `get_my_permissions` returns the
+For shared deployments, `get_my_permissions` returns the
 signed-in account's spaces and roles. `get_recipe(from_run=run_id)` reads an editable
 candidate. `save_recipe(recipe=...)` activates it in a space the caller manages.
 The console's account preview never changes
@@ -115,7 +117,6 @@ If you change the demo port or project, copy the launcher’s updated values.
 | `DL_API_URL` | Local Decision Layer origin for the stdio client |
 | `DL_LOCAL_MCP_TOKEN_FILE` | Private token file created by the demo launcher |
 | `DL_LOCALE` | Server message language. Use `ko` for Korean |
-| `DL_MCP_PROFILE` | Server tool profile. The default exposes 20 tools. Operators may enable maintenance tools with `extended`. |
 
 ## Troubleshoot
 

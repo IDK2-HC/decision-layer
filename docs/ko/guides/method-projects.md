@@ -1,22 +1,21 @@
-# 프로젝트와 SDK 호환성
+# Method 프로젝트
 
-새 Web·Codex 작성은 [Method에서 Recipe까지](authoring.md)를 따라 진행합니다.
+프로젝트를 만들면 Method와 Recipe를 버전 관리할 수 있습니다.
 
 ```bash
 decision-layer init my_team
 cd my_team
-python -m pip install -e '.[test]'
+decision-layer new python rank
 decision-layer check
 decision-layer test
-decision-layer serve --reload
 ```
 
-기존 Python 프로젝트와 스타터는 [Method API](../reference/method-contract.md)의 등록 방식을 계속 사용할 수 있습니다. 일반 Python 형식을 파일로 배포할 때는 검사한 릴리스 메타데이터를 작성 파일과 함께 배포합니다. Web 편집은 서버의 별도 버전을 만들며, 설치된 Git 파일은 별도 관리합니다.
+Python Method 디렉터리에는 `SKILL.md`와 `method.py`가 들어갑니다.
+Skill에는 `SKILL.md`를 사용합니다. `decision-layer.yaml`은 프로젝트를 식별하고,
+`recipes/`에는 재사용할 절차가 있습니다.
+[Python 예제](../tutorials/write-your-method.md)에서 시작해
+[Recipe](authoring.md)로 실행을 구성하세요.
 
-## Skill 작성
-
-[통합 작성 가이드](authoring.md)를 확인하세요.
-
-## Recipe 작성
-
-[통합 작성 가이드](authoring.md)를 확인하세요.
+프로젝트 원본과 서버가 관리하는 Method 버전은 별도로 관리됩니다.
+MCP로 서버 버전을 갱신하기 전에 변경할 원본을 검토하세요.
+패키지를 업그레이드해도 기존 프로젝트 파일은 보존됩니다.

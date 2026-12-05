@@ -26,13 +26,7 @@ from ..core.models import (
 from ..core.titles import RunTitle
 from ..core.periods import PeriodChoice
 from ..methods.assets import MethodWriteRequest
-from ..service import (
-    BlockedAnalysisRequest,
-    RemediationCreateRequest,
-    RemediationRetryRequest,
-    RunConclusionReview,
-    ScopeIn,
-)
+from ..service import ScopeIn
 
 from .presentation import (
     _running,
@@ -56,12 +50,10 @@ from .instructions import DOCS, SECTIONS
 # Deployment / experiment knobs (ADR-032):
 #   DL_MCP_METHODS   comma list of Methods to expose (default: all)
 #   DL_MCP_RECIPES   "off" disables Recipe execution and authoring
-#   DL_MCP_PROFILE   "extended" also exposes maintenance and remediation tools
 #   DL_MCP_RULES     "relaxed" (default, ADR-032): simple arithmetic allowed, judgements only from results;
 #                           "strict": numbers only as returned
 METHODS = {m.strip() for m in env("DL_MCP_METHODS", "").split(",") if m.strip()}
 RECIPES = env("DL_MCP_RECIPES", "on").lower() != "off"
-EXTENDED = env("DL_MCP_PROFILE", "default").lower() == "extended"
 RULES = env("DL_MCP_RULES", "relaxed").lower()
 
 
@@ -104,10 +96,6 @@ def instructions() -> str:
                 "Recipe execution is disabled in this client profile. Use find_recipes to review candidates and record skipped recipe_review reasons before starting with registered Methods."
             )
         )
-    if EXTENDED:
-        parts.append(
-            "Extended profile: use report_analysis_blocked for a blocked investigation that needs a Run or semantic improvement proposal. For existing Runs, use recorded evidence and leave unknown references unset."
-        )
     parts.append(
         "Skill Method query stages are agent-executed. Start them with run_step, or start a Recipe that pauses at its first Skill. When needs_input.reason_code is AGENT_EXECUTION_REQUIRED, read its core_guide (shared execution protocol) and guide (analysis procedure), and use run_skill_query then finish_skill_step; do not ask the user to execute tools. get_run includes the active Skill, bound inputs and per-query logs. Finish resumes the next Recipe step automatically, including Python calculations. Never start another step while a Skill is active. Export observed selections by query_id/row/dimension; preserve selected_group.evidence.filters for subsequent populations. Reading prose is not validation; only actual query checks are verified. get_method provides authoring, cube-query and analysis-core references. Use list_methods for the installed Methods; removed names and versions cannot be executed."
     )
@@ -131,8 +119,6 @@ mcp = MCPServer(name="decision-layer", instructions=INSTRUCTIONS)
 WAIT_SECONDS = 45  # per call; get_run(wait=True) can continue waiting
 
 
-def extended_tool(**kwargs: Any):
-    return mcp.tool(**kwargs) if EXTENDED else (lambda func: func)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
@@ -321,10 +307,6 @@ class MCPAnalysisGoal(AnalysisGoal):
         return value
 
 
-class MCPRemediationRetryRequest(RemediationRetryRequest):
-    goals: list[MCPAnalysisGoal] = Field(default_factory=list, max_length=12)
-
-
 def _not_exposed(name: str) -> dict:
     return {
         "error": {
@@ -357,52 +339,6 @@ async def find_recipes(
     )
 
 
-@extended_tool(description=_(DOCS["list_recipes"]))
-async def list_recipes() -> dict:
-    rs = await _call("GET", "/recipes")
-    if isinstance(rs, dict):
-        return rs
-    available = []
-    for recipe in rs:
-        check = await _call("POST", "/recipes:validate?live=true", json=recipe)
-        available.append(
-            {
-                "available": check.get("valid") is True,
-                "unavailable_reason": check.get("error"),
-            }
-        )
-    return {
-        "recipes": [
-            {
-                "name": r["name"],
-                "version": r["version"],
-                "mode": r["mode"],
-                "title": r.get("title") or "",
-                "description": r["description"],
-                "description_role": "source_question"
-                if r.get("origin_runs")
-                else "procedure",
-                "objective": r["routing"].get("objective")
-                or ("" if r.get("origin_runs") else r["description"]),
-                "source_question": r.get("source_question")
-                or (r["description"] if r.get("origin_runs") else None),
-                **(
-                    {"reuse": await _call("GET", f"/recipes/{r['name']}/reuse")}
-                    if availability["available"]
-                    else {}
-                ),
-                "use_for": r["routing"]["use_for"],
-                "do_not_use_for": r["routing"]["do_not_use_for"],
-                "primary_metric": r["semantic_scope"]["primary_metric"],
-                "inputs": r.get("inputs", {}),
-                **availability,
-            }
-            for r, availability in zip(rs, available)
-        ],
-        "guidance": "Availability checks references only, not relevance, joins or result validity. Use find_recipes for candidates, compare their objective with the question, and never rewrite provider references automatically.",
-    }
-
-
 def _author(author: ExecutionAuthor | None, ctx: Context | None) -> dict | None:
     data = author.model_dump(mode="json", exclude_none=True) if author else {}
     if ctx is not None:
@@ -414,34 +350,6 @@ def _author(author: ExecutionAuthor | None, ctx: Context | None) -> dict | None:
                 client_source="protocol",
             )
     return data or None
-
-
-@extended_tool(
-    description=_(
-        "Use one pipeline Recipe inside an existing open Run. Supply the recorded goals it covers and a selection reason. Earlier query scope is preserved; conflicting shared filters require a new Run."
-    )
-)
-async def use_recipe(
-    run_id: str,
-    recipe: str,
-    selection: RecipeSelection,
-    inputs: dict[str, Any] | None = None,
-) -> dict:
-    if not RECIPES:
-        return _recipe_disabled()
-    return _running_or(
-        await _call(
-            "POST",
-            f"/runs/{run_id}:use-recipe",
-            json={
-                "recipe": recipe,
-                "selection": selection.model_dump(mode="json"),
-                "inputs": inputs or {},
-            },
-            params={"wait": WAIT_SECONDS},
-        ),
-        _compact_run,
-    )
 
 
 @mcp.tool(description=_(DOCS["start_analysis"]))
@@ -677,98 +585,6 @@ async def complete_run(
     )
 
 
-@extended_tool(
-    description=_(
-        "Prepare a GitHub Method proposal draft only when the user requests it. Requires a recorded method_missing goal. Supply explicitly public, anonymized text. Returns a review link; it does not submit an issue."
-    )
-)
-async def prepare_method_proposal(
-    run_id: str, goal_id: str, title: str, public_question: str, expected_result: str
-) -> dict:
-    return await _call(
-        "POST",
-        f"/runs/{run_id}/method-proposal",
-        json={
-            "goal_id": goal_id,
-            "title": title,
-            "public_question": public_question,
-            "expected_result": expected_result,
-        },
-    )
-
-
-@extended_tool(description=_(DOCS["share_run"]))
-async def share_run(run_id: str, subjects: list[str]) -> dict:
-    return _compact_run(
-        await _call("POST", f"/runs/{run_id}:share", json={"subjects": subjects})
-    )
-
-
-@extended_tool(
-    description="Record a proposed semantic-model improvement for a recorded Run goal. Include inspected API evidence and a short actionable proposal. When possible provide model_drafts with provider, title, YAML, basis and unresolved details. Use only API-confirmed information; never assume access to local files or warehouse columns. Use placeholders for unknown columns, model names, joins or grain and list them in unresolved. YAML is an unverified external-edit draft, never applied or executed here. Never invent refs; leave unknown requirement refs null. This does not change the semantic model or approve the proposal."
-)
-async def record_semantic_gap(run_id: str, proposal: RemediationCreateRequest) -> dict:
-    return _compact_run(
-        await _call(
-            "POST",
-            f"/runs/{run_id}/remediations",
-            json=proposal.model_dump(mode="json"),
-        )
-    )
-
-
-@extended_tool(
-    description="Record an analysis that cannot answer all requested goals before replying to the user. No user instruction to create a Run or approve logging is needed. One call saves the original question, classified outcomes, evidence-based semantic proposals and conclusion and returns its Run link. For semantic gaps include concise actions and optional model_drafts (provider, title, YAML, basis, unresolved). Derive drafts only from inspected APIs, never local files or assumed warehouse columns. Mark unknown columns, model names, joins and grain with placeholders and unresolved details. Drafts are unverified, never executable here. Use an existing run_id for partial analyses. New records cannot claim supported answers without executed evidence. Missing definitions are caller-reported proposals, not verified facts. No queries, substitute analysis, model edits, approval or public issue submission occur."
-)
-async def report_analysis_blocked(
-    request: BlockedAnalysisRequest,
-    author: ExecutionAuthor | None = None,
-    ctx: Context = None,
-) -> dict:
-    body = request.model_dump(mode="json", exclude_unset=True)
-    body["author"] = _author(author or request.author, ctx)
-    return _compact_run(await _call("POST", "/analyses:blocked", json=body))
-
-
-@extended_tool(
-    description="Refresh catalog metadata and check an owner-confirmed semantic improvement. Use its current revision from get_run. A metadata pass is not an analysis result or evidence of causal validity."
-)
-async def recheck_semantic_gap(
-    run_id: str, remediation_id: str, base_revision: int
-) -> dict:
-    return _compact_run(
-        await _call(
-            "POST",
-            f"/runs/{run_id}/remediations/{remediation_id}:check",
-            json={"base_revision": base_revision},
-        )
-    )
-
-
-@extended_tool(
-    description="Start a linked new Run after owner review and a fresh catalog check. Keep the original question and goals. Select and review Recipes normally; without a Recipe, replan Methods using current data, never replay old literal selections. Existing scope is preserved unless explicitly changed. Previous conclusions remain unchanged."
-)
-async def retry_after_semantic_update(
-    run_id: str, remediation_id: str, request: MCPRemediationRetryRequest
-) -> dict:
-    if not RECIPES and request.recipe:
-        return {
-            "error": {
-                "code": "RECIPE_NOT_EXPOSED",
-                "message": "Recipes are not available in this MCP profile.",
-            }
-        }
-    return _running_or(
-        await _call(
-            "POST",
-            f"/runs/{run_id}/remediations/{remediation_id}:retry",
-            json=request.model_dump(mode="json", exclude_unset=True),
-            params={"wait": WAIT_SECONDS},
-        ),
-        _compact_run,
-    )
-
-
 @mcp.tool(description=_(DOCS["get_run"]))
 async def get_run(run_id: str, wait: bool = False) -> dict:
     deadline = time.monotonic() + WAIT_SECONDS
@@ -790,26 +606,6 @@ async def get_my_permissions() -> dict:
     return await _call("GET", "/me/permissions")
 
 
-@extended_tool(description="Read a team's deployed Skills. Earlier Note snapshots stay in historical Runs; new analyses use deployed tool files.")
-async def get_team_context(space: str) -> dict:
-    return await _call("GET", f"/spaces/{space}/context")
-
-
-@extended_tool(description="List deployed common and team analysis instructions and Python functions. Tool definitions are maintained in Git project files; the server has no tool proposal, review or publication workflow.")
-async def get_tool_workspace() -> dict:
-    return await _call("GET", "/tools")
-
-
-@extended_tool(description=_("Rename your own analysis record without changing its original question or results. Use title_revision from get_run as base_revision. Supply a concise title in the user's language."))
-async def rename_run(run_id: str, title: RunTitle, base_revision: int) -> dict:
-    return _compact_run(await _call("PATCH", f"/runs/{run_id}/title", json={"title": title, "base_revision": base_revision}))
-
-@extended_tool(description=_("Correct a completed Run conclusion using recorded step evidence. Preserve the earlier conclusion and record the correction reason. Use conclusion_revision from get_run as base_revision."))
-async def review_run_conclusion(run_id: str, review: RunConclusionReview, ctx: Context | None = None) -> dict:
-    body = review.model_dump(mode="json")
-    body["author"] = _author(review.author, ctx)
-    return _compact_run(await _call("POST", f"/runs/{run_id}/conclusion-reviews", json=body))
-
 def main() -> None:
     from .stdio import run_stdio
 
@@ -822,9 +618,6 @@ def main() -> None:
 if not RECIPES:
     for tool in ("get_recipe", "save_recipe", "preview_recipe", "archive_recipe"):
         mcp.remove_tool(tool)
-    if EXTENDED:
-        for tool in ("list_recipes", "use_recipe"):
-            mcp.remove_tool(tool)
 
 
 if __name__ == "__main__":

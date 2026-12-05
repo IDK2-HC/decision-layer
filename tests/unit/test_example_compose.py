@@ -1,47 +1,70 @@
-"""Check example isolation without starting containers or downloading data."""
+"""Render the installed demo's Compose configuration without starting containers."""
 
+from importlib.resources import files
 import json
-from pathlib import Path
+import re
 import shutil
-import subprocess
 
 import pytest
 
+from decision_layer.demo.container_runtime import ContainerRuntime, LocalEngine
+from decision_layer.demo import runtime
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "complete-journey"
 
-
-def compose_config(*args: str) -> dict:
+def test_packaged_demo_isolates_the_worker_and_preserves_project_state(
+    tmp_path, capfd, monkeypatch
+):
     if not shutil.which("docker"):
-        pytest.skip("Docker Compose is required to render example configuration")
-    result = subprocess.run(
-        ["docker", "compose", *args, "config", "--format", "json"],
-        cwd=EXAMPLE,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
+        pytest.skip("Docker Compose is required to render demo configuration")
+
+    root = tmp_path / "demo"
+    runtime.prepare(root)
+    context = tmp_path / "build-context"
+    context.mkdir()
+    assets = files("decision_layer.demo") / "assets" / "runtime"
+    (context / "compose.yaml").write_bytes((assets / "compose.yaml").read_bytes())
+    engine = LocalEngine("default", "/var/run/docker.sock")
+    containers = ContainerRuntime(root, engine, context, 18000)
+    monkeypatch.setattr("os.getuid", lambda: 1000)
+    monkeypatch.setattr("os.getgid", lambda: 1000)
+    capfd.readouterr()
+    runtime.compose(
+        root,
+        14100,
+        "--profile",
+        "build",
+        "config",
+        "--format",
+        "json",
+        containers=containers,
     )
-    return json.loads(result.stdout)
+    config = json.loads(capfd.readouterr().out)
 
+    assert re.fullmatch(r"decision-layer-demo-[0-9a-f]{12}", config["name"])
+    services = config["services"]
+    assert set(services) == {"postgres", "cube", "worker", "broker", "app"}
+    assert services["worker"]["build"]["target"] == "worker"
+    assert services["postgres"]["volumes"][0]["type"] == "volume"
+    assert services["broker"]["network_mode"] == "none"
+    assert services["broker"]["read_only"] is True
+    docker_bind, broker_isolation = services["broker"]["volumes"]
+    assert docker_bind["target"] == "/var/run/docker.sock"
+    assert docker_bind.get("bind", {}).get("create_host_path", False) is False
 
-def test_local_example_uses_cube_and_preserves_state():
-    cube = compose_config()
-    assert cube["name"] == "decision-layer-cube"
-    assert set(cube["services"]) == {"postgres", "import", "cube", "api", "web"}
-    api = cube["services"]["api"]
-    token = "/run/dl/mcp-token"
-    assert api["environment"]["DL_SOURCE_PROVIDER"] == "cube"
-    assert api["environment"]["DL_LOCAL_MCP_TOKEN_FILE"] == token
-    assert "decision_layer.console:create_gateway" in api["command"]
-    mounts = {mount["target"]: mount for mount in api["volumes"]}
-    assert set(mounts) == {"/recipes", "/data", "/opt/decision-layer/examples", token}
-    assert mounts[token]["type"] == "bind" and mounts[token]["read_only"] is True
-    assert mounts[token].get("bind", {}).get("create_host_path", False) is False
-    assert mounts["/opt/decision-layer/examples"]["read_only"] is True
-    assert mounts["/data"]["type"] == "volume"
-    assert Path(mounts["/recipes"]["source"]).name == "recipes"
-
-
-def test_documented_project_name_matches_default():
-    assert compose_config("-p", "decision-layer-cube")["name"] == "decision-layer-cube"
+    app = services["app"]
+    assert (
+        app["environment"]["DL_DATABASE_URL"]
+        == "sqlite:////project/.decision-layer/runs.db"
+    )
+    assert app["environment"]["DL_RECIPES_DIR"] == "/project/recipes"
+    assert (
+        app["environment"]["DL_LOCAL_MCP_TOKEN_FILE"]
+        == "/project/.decision-layer/mcp-token"
+    )
+    assert app["environment"]["DL_ISOLATION_SOCKET"] == "/run/dl-isolation/worker.sock"
+    assert app["ports"][0]["host_ip"] == "127.0.0.1"
+    mounts = {mount["target"]: mount for mount in app["volumes"]}
+    assert set(mounts) == {"/project", "/run/dl-isolation"}
+    assert mounts["/project"]["source"] == str(root)
+    assert mounts["/run/dl-isolation"]["source"] == broker_isolation["source"]
+    assert mounts["/run/dl-isolation"]["read_only"] is True

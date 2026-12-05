@@ -3,10 +3,12 @@
 import pytest
 
 from decision_layer.core.models import (
-    CallerInfo, DatasetSpec, Filter, MethodManifest, ParamSpec, PlanStep, Recipe,
-    ResultPort, SelectionOutput, TimeScope,
+    CallerInfo, DataInput, DatasetSpec, Filter, MethodManifest, ParamSpec, PlanStep, Recipe,
+    ResultPort, RoleSpec, TimeScope,
 )
-from decision_layer.methods import Column, DataInput, InvalidBinding, Output, python_method, registry
+from decision_layer.methods import InvalidBinding, registry
+from decision_layer.methods.plain import ResultLayout
+from tests.support.plain import make_method
 from decision_layer.methods.base import Method
 from decision_layer.methods.output import Table
 from decision_layer.methods.skills import SkillMethod
@@ -24,20 +26,18 @@ class CompleteQueryProvider(FakeProvider):
         return result
 
 
-def ranked_products(data):
+RANK_SOURCE = """def analyze(data):
     items = data.sort_values("amount", ascending=False)
-    result = Table(items.to_dict("records"))
-    result.selections["increases"] = SelectionOutput(
-        complete=True, rank_by="amount", direction="desc",
-        candidates=[{"path": [{"member": data.attrs["semantic_refs"]["product"], "value": row.product}], "score": row.amount}
-                    for row in items.itertuples(index=False)],
-    )
-    return result
+    return {
+        "rows": items,
+        "ranking": [{"group": row.product, "change": row.amount} for row in items.itertuples(index=False)],
+    }
+"""
 
-
-def customer_drivers(data):
+DRIVERS_SOURCE = """def analyze(data):
     best = data.sort_values("amount", ascending=False).drop_duplicates(subset=["product"])
-    return Table(best[["product", "customer"]].to_dict("records"), keys={"product": "product", "customer": "customer"})
+    return {"rows": best[["product", "customer"]]}
+"""
 
 
 class PairReview(Method):
@@ -76,23 +76,27 @@ Look up the candidate products, then compare their complete groups across the tw
 
 def setup(tmp_path, cube_meta):
     own = registry.copy()
-    amount = Column(source="measure", dtype="number")
-    product = Column(source="dimension")
-    own.register(python_method(
-        ranked_products, name="test.rank_meeting_products", version="1.0.0",
+    amount = RoleSpec(kind="measure", data_type="number")
+    product = RoleSpec(kind="dimension")
+    rank = make_method(
+        "test.rank_meeting_products", RANK_SOURCE,
         inputs={"data": DataInput(columns={"amount": amount, "product": product})},
-        selection_outputs=["increases"],
-    ))
+        layout=ResultLayout(title="Rank products", keys={"product": "product"},
+                            ranked_output="increases", ranking_role="product", ranking_input="data"),
+    )
+    rank.plain_authoring = False
+    own.register(rank)
     own.register(SkillMethod(QUALIFY))
-    trace = python_method(
-        customer_drivers, name="test.trace_drivers", version="1.0.0",
-        inputs={"data": DataInput(columns={"amount": amount, "product": product, "customer": Column(source="dimension")},
-                                   filters_parameter="filters")},
-        outputs={"drivers": Output(keys=["product", "customer"], label="Customer drivers")},
+    trace = make_method(
+        "test.trace_drivers", DRIVERS_SOURCE,
+        inputs={"data": DataInput(columns={"amount": amount, "product": product, "customer": RoleSpec(kind="dimension")},
+                                  filters_parameter="filters")},
+        layout=ResultLayout(title="Customer drivers", keys={"product": "product", "customer": "customer"}),
     )
     trace.manifest.parameters["filters"].result_port = "qualified_products"
     trace.manifest.parameters["filters"].semantic_role = "product"
     trace.manifest.result_ports["drivers"] = ResultPort(path="primary.data", label="Customer drivers", type="table")
+    trace.plain_authoring = False
     own.register(trace)
     own.register(PairReview())
     recipe = Recipe(name="test-mixed-meeting", version="1.0.0", description="Qualified groups and customer review",
@@ -110,7 +114,7 @@ def setup(tmp_path, cube_meta):
     return RunEngine(CompleteQueryProvider(cube_meta), store, MemoryRunStore(), registry=own), recipe.name
 
 
-async def test_mixed_pipeline_hands_verified_candidate_rows_and_pairs_forward(tmp_path, cube_meta):
+async def test_mixed_pipeline_hands_verified_candidate_rows_and_pairs_forward(tmp_path, cube_meta, isolated_plain):
     from decision_layer.core.models import AgentSelectionChoice
 
     engine, recipe = setup(tmp_path, cube_meta)

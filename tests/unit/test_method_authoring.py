@@ -12,7 +12,7 @@ from decision_layer.methods import (
 from decision_layer.core.models import DatasetSpec, SemanticCatalog, SemanticObject, TimeScope
 from decision_layer.core.periods import ExecutionPolicy
 from decision_layer.testing import FixtureProvider, QueryFixture
-from examples.methods.authoring.sample_data import METRIC, DIMENSION, DATE, DATES, fixture_provider
+from tests.support.sample_data import METRIC, DIMENSION, DATE, DATES, fixture_provider
 
 
 @method("example.authored", version="1.0.0")

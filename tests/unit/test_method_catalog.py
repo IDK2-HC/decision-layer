@@ -6,15 +6,13 @@ from fastapi.testclient import TestClient
 from decision_layer.core.errors import UnknownSemanticObject
 from decision_layer.dev import MethodSession
 from decision_layer.methods import (
-    DataInput,
     Scope,
     Table,
     method,
-    python_method,
     register_builtins,
 )
 from decision_layer.testing import FixtureProvider
-from examples.methods.authoring.sample_data import (
+from tests.support.sample_data import (
     fixture_provider,
     METRIC,
     DIMENSION,
@@ -72,23 +70,19 @@ def test_api_lists_and_describes_methods_without_a_source_query(
 async def test_listed_method_still_refuses_missing_requirements_before_query(
     requirement, monkeypatch
 ):
-    def calculate(data):
-        raise AssertionError("Unavailable Method must not reach calculation")
-
     provider = FixtureProvider(fixture_provider().catalog, [])
     if requirement == "provider":
         capabilities = provider.capabilities().model_copy(
             update={"aggregate_queries": False}
         )
         monkeypatch.setattr(provider, "capabilities", lambda: capabilities)
-    registered = python_method(
-        calculate,
-        name="test.requirements",
-        version="1.0.0",
-        inputs={"data": DataInput(measures=["value"], format="records")},
-        requires_packages={"decision-layer-nonexistent-test-package": ">=1"}
-        if requirement == "package"
-        else {},
+    from decision_layer.core.models import DataInput, RoleSpec
+    from tests.support.plain import make_method
+
+    registered = make_method(
+        "test.requirements", "def analyze(data):\n    raise AssertionError('Must not execute')\n",
+        inputs={"data": DataInput(columns={"value": RoleSpec(kind="measure")})},
+        requires_packages={"decision-layer-nonexistent-test-package": ">=1"} if requirement == "package" else None,
     )
     session = await MethodSession.fixture(provider)
     session.register(registered)
@@ -133,7 +127,7 @@ def test_invalid_dependency_and_ambiguous_optional_type_fail_early():
 
 
 async def test_private_input_is_also_refused_at_execution_without_queries():
-    from examples.methods.authoring.sample_data import DATE, DATES
+    from tests.support.sample_data import DATE, DATES
     from decision_layer.methods import Scope
     from tests.unit.test_method_authoring import grouped
 
@@ -161,7 +155,11 @@ def test_current_builtins_share_exact_project_starters():
         assert current.manifest.version == "2.2.0"
         assert current.source_text == starter.source_text
         assert current.guide.sha256 == starter.guide.sha256
-    from decision_layer.starters.methods.ols.method import METHOD as regression
-    from decision_layer.starters.methods.matching.method import METHOD as matching
-    assert target.get(regression.manifest.name) is regression
-    assert target.get(matching.manifest.name) is matching
+    from decision_layer.methods.plain import PlainPythonMethod
+
+    for directory, name in [("ols", "stats.regression_adjustment"), ("matching", "stats.binary_matching")]:
+        path = files("decision_layer") / "starters" / "methods" / directory
+        current = target.get(name)
+        assert isinstance(current, PlainPythonMethod)
+        assert current.source == path.joinpath("method.py").read_text()
+        assert current.skill_markdown == path.joinpath("SKILL.md").read_text()

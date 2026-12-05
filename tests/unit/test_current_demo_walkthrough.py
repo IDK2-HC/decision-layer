@@ -1,6 +1,6 @@
-"""An existing synthetic demo executes only the current query Skills."""
+"""Exercise a tied Skill selection through the authenticated MCP transport."""
 
-import asyncio
+import json
 
 import httpx
 import httpx2
@@ -16,85 +16,64 @@ from decision_layer.core.models import (
     SemanticObject,
     TimeScope,
 )
-from decision_layer.demo.legacy_replay import (
-    DATE,
-    DEPARTMENT,
-    METRIC,
-    REGION,
-    walkthrough,
-)
 from decision_layer.settings import Settings
 from decision_layer.testing import FixtureProvider, QueryFixture
 
 
-def test_synthetic_walkthrough_uses_recorded_skills_and_waits_on_tie(
+async def test_tied_skill_uses_an_explicit_choice_for_the_next_query(
     tmp_path, monkeypatch
 ):
+    prefix = "cube://quickstart/sales/"
+    metric, department, region, date = [
+        prefix + name for name in ("revenue", "department", "region", "sold_at")
+    ]
+    dates = ("2026-03-01", "2026-03-31")
     catalog = SemanticCatalog(
         provider="cube",
         instance="quickstart",
         objects=[
             SemanticObject(
-                ref=METRIC,
+                ref=metric,
                 kind="measure",
                 data_type="number",
                 title="Value",
                 metric_kind="additive",
-                dimension_refs=[DEPARTMENT, REGION, DATE],
-                time_dimension=DATE,
+                dimension_refs=[department, region, date],
+                time_dimension=date,
             ),
             SemanticObject(
-                ref=DEPARTMENT, kind="dimension", data_type="string", title="Department"
+                ref=department, kind="dimension", data_type="string", title="Department"
             ),
             SemanticObject(
-                ref=REGION, kind="dimension", data_type="string", title="Region"
+                ref=region, kind="dimension", data_type="string", title="Region"
             ),
             SemanticObject(
-                ref=DATE, kind="time_dimension", data_type="time", title="Date"
+                ref=date, kind="time_dimension", data_type="time", title="Date"
             ),
         ],
     )
-    queries = []
-    for dates, department, value, regional in [
-        (("2026-01-01", "2026-01-31"), "Home", 6200, 3720),
-        (("2026-02-01", "2026-02-28"), "Grocery", 6720, 4032),
-    ]:
-        for dimension, rows, filters in [
-            (DEPARTMENT, [[value, department], [1000, "Other"]], []),
-            (
-                REGION,
-                [[regional, "North"], [1000, "South"]],
-                [Filter(member=DEPARTMENT, operator="equals", values=[department])],
-            ),
-        ]:
-            queries.append(
-                QueryFixture(
-                    DatasetSpec(
-                        grain="aggregate",
-                        measures=[METRIC],
-                        dimensions=[dimension],
-                        time=TimeScope(dimension=DATE, date_range=dates),
-                        filters=filters,
-                        order=[(METRIC, "desc"), (dimension, "asc")],
-                        limit_rows=1000,
-                    ),
-                    rows,
-                )
-            )
-    queries.append(
-        QueryFixture(
-            DatasetSpec(
-                grain="aggregate",
-                measures=[METRIC],
-                dimensions=[DEPARTMENT],
-                time=TimeScope(dimension=DATE, date_range=("2026-03-01", "2026-03-31")),
-                order=[(METRIC, "desc"), (DEPARTMENT, "asc")],
-                limit_rows=1000,
-            ),
-            [[1000, "Grocery"], [1000, "Home"]],
+
+    def spec(dimension, filters=()):
+        return DatasetSpec(
+            grain="aggregate",
+            measures=[metric],
+            dimensions=[dimension],
+            time=TimeScope(dimension=date, date_range=dates),
+            filters=list(filters),
+            order=[(metric, "desc"), (dimension, "asc")],
+            limit_rows=1000,
         )
+
+    chosen_filter = Filter(member=department, operator="equals", values=["Home"])
+    department_query = spec(department)
+    region_query = spec(region, [chosen_filter])
+    provider = FixtureProvider(
+        catalog,
+        [
+            QueryFixture(department_query, [[1000, "Grocery"], [1000, "Home"]]),
+            QueryFixture(region_query, [[610, "North"], [390, "South"]]),
+        ],
     )
-    provider = FixtureProvider(catalog, queries)
     token = "fixture-local-agent-token-long-enough"
     token_path = tmp_path / "mcp-token"
     token_path.write_text(token)
@@ -111,33 +90,140 @@ def test_synthetic_walkthrough_uses_recorded_skills_and_waits_on_tie(
     )
     gateway = console.create_gateway(settings)
 
-    async def verify():
-        async with (
-            gateway.router.lifespan_context(gateway),
-            httpx.AsyncClient(
-                base_url="http://testserver", transport=httpx.ASGITransport(app=gateway)
-            ) as api,
-            httpx2.AsyncClient(
-                headers={"Authorization": f"Bearer {token}"},
-                transport=httpx2.ASGITransport(app=gateway),
-            ) as http,
-            streamable_http_client("http://testserver/mcp", http_client=http) as (
-                read,
-                write,
-            ),
-            ClientSession(read, write) as client,
-        ):
-            assert (
-                await api.post("/runs", json={"question": "No agent context"})
-            ).status_code == 403
-            await client.initialize()
-            return await walkthrough(client, api)
+    async with (
+        gateway.router.lifespan_context(gateway),
+        httpx.AsyncClient(
+            base_url="http://testserver", transport=httpx.ASGITransport(app=gateway)
+        ) as api,
+        httpx2.AsyncClient(
+            headers={"Authorization": f"Bearer {token}"},
+            transport=httpx2.ASGITransport(app=gateway),
+        ) as http,
+        streamable_http_client("http://testserver/mcp", http_client=http) as (
+            read,
+            write,
+        ),
+        ClientSession(read, write) as client,
+    ):
 
-    evidence = asyncio.run(verify())
-    for key in ("january", "february"):
-        assert all(
-            record["step"]["method"] == "analysis.drilldown"
-            for record in evidence[key]["steps"]
+        async def call(tool, **args):
+            response = await client.call_tool(tool, args)
+            assert not response.is_error
+            payload = response.structured_content or json.loads(
+                response.content[0].text
+            )
+            assert not payload.get("error"), payload
+            return payload
+
+        async def query(step, query_spec):
+            await call(
+                "run_skill_query",
+                run_id=run_id,
+                step_id=step,
+                query_id="groups",
+                purpose="Read observed revenue by group.",
+                spec=query_spec.model_dump(mode="json"),
+            )
+            await call("get_run", run_id=run_id, wait=True)
+            return await call(
+                "get_skill_query", run_id=run_id, step_id=step, query_id="groups"
+            )
+
+        async def open_skill(step, dimension, params=None):
+            await call(
+                "run_step",
+                run_id=run_id,
+                step_id=step,
+                method="analysis.drilldown",
+                purpose=f"Inspect {step}.",
+                goal_ids=["leaders"],
+                bindings={"metric": metric, "dimensions": [dimension]},
+                params=params or {},
+            )
+
+        assert (
+            await api.post("/runs", json={"question": "No agent context"})
+        ).status_code == 403
+        await client.initialize()
+        run = await call(
+            "start_analysis",
+            question="Which department and region lead?",
+            date_range=list(dates),
+            time_dimension=date,
+            goals=[
+                {
+                    "id": "leaders",
+                    "description": "Find leading groups",
+                    "semantic_refs": [metric],
+                }
+            ],
         )
-    assert evidence["march"]["active_skill_step"] == "departments"
+        run_id = run["run_id"]
+        await open_skill("departments", department)
+        groups = (await query("departments", department_query))["result"]["primary"][
+            "data"
+        ]
+        assert [(row[department], row[metric]) for row in groups] == [
+            ("Grocery", 1000),
+            ("Home", 1000),
+        ]
+        pending = await call("get_run", run_id=run_id)
+        assert (
+            pending["status"] == "open"
+            and pending["active_skill_step"] == "departments"
+        )
+        assert len(pending["steps"]) == 1
+        await call(
+            "finish_skill_step",
+            run_id=run_id,
+            step_id="departments",
+            reason="The user selected Home after seeing the tie.",
+            selection={
+                "query_id": "groups",
+                "row": 1,
+                "dimension": department,
+                "reason": "Explicit choice after observing a tie.",
+            },
+        )
+        await open_skill(
+            "regions",
+            region,
+            {
+                "filters": "$steps.departments.selections.selected_group.evidence.filters",
+            },
+        )
+        regional = (await query("regions", region_query))["result"]["primary"]["data"]
+        assert regional[0][region] == "North"
+        await call(
+            "finish_skill_step",
+            run_id=run_id,
+            step_id="regions",
+            reason="Compared the two recorded regions.",
+        )
+        await call(
+            "complete_run",
+            run_id=run_id,
+            conclusion={
+                "answer": "The departments tied. North leads within the chosen department.",
+                "findings": [
+                    {
+                        "text": "Read the tie and the regional comparison.",
+                        "step_indices": [0, 1],
+                    }
+                ],
+                "goal_outcomes": [
+                    {
+                        "goal_id": "leaders",
+                        "status": "supported",
+                        "step_indices": [0, 1],
+                    }
+                ],
+            },
+        )
+        stored = (await api.get(f"/runs/{run_id}")).json()
+        assert stored["status"] == "completed" and len(stored["query_attempts"]) == 2
+        assert stored["steps"][1]["step"]["params"]["filters"] == [
+            chosen_filter.model_dump(mode="json")
+        ]
+
     provider.assert_consumed()

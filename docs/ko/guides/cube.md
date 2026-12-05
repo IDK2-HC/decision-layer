@@ -36,4 +36,4 @@ decision-layer serve
 - **401 또는 403**: 토큰의 유효기간과 권한을 확인합니다.
 - **지표나 변수가 없음**: Cube 모델 정의와 접근 권한을 확인합니다.
 
-연결을 마쳤다면 [Recipe를 만들거나](recipes.md) [AI 도구를 연결](mcp.md)해 분석하세요.
+연결을 마쳤다면 [Recipe를 만들거나](authoring.md) [AI 도구를 연결](mcp.md)해 분석하세요.

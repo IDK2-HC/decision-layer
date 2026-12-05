@@ -1,5 +1,6 @@
 """Run a published, ordinary Python function through the governed query path."""
 
+import ast
 from datetime import date, timedelta
 from hashlib import sha256
 import json
@@ -7,13 +8,14 @@ from keyword import iskeyword
 import time
 from typing import Literal
 
+from packaging.specifiers import SpecifierSet
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_core import to_jsonable_python
 
 from ..core.models import (
     Artifact, ArtifactColumn, DataInput, DatasetSpec, Filter, MethodManifest, MethodSource,
     ParamSpec, RoleSpec, SelectionCandidate, SelectionCondition, SelectionOutput,
-    SourceFile, TimeScope,
+    SourceFile, TimeScope, ValidationResult,
 )
 from ..core.periods import checked_range
 from ..i18n import _
@@ -23,7 +25,8 @@ from .data import MethodData
 from .function.execution import adapt_result, prepare_inputs
 from .function.inputs import query_inputs
 from .isolation import ensure_isolation_ready, execute_isolated
-from .skills import python_skill_guide
+from .skills import python_skill_guide, python_skill_header
+from ..isolated_protocol import method_refusal
 
 
 class PairInput(BaseModel):
@@ -87,9 +90,10 @@ def _input_roles(inputs, options, *, prior=None):
         if not name.isidentifier() or iskeyword(name):
             raise ValueError(f"Input table {name!r} must match a Python argument.")
         previous = prior.data_inputs.get(name) if prior else None
-        if spec.format != "dataframe" or spec.column_args or ((spec.measures or spec.dimensions or spec.entity)
-                                                             and spec != previous):
-            raise ValueError(f"Input {name!r} must use named measure or dimension columns.")
+        if (spec.format != "dataframe" or spec.column_args
+                or ((spec.measures or spec.dimensions or (spec.entity and spec.entity not in spec.columns))
+                    and spec != previous)):
+            raise ValueError(f"Input {name!r} must declare named columns including its entity key, if any.")
         current = dict(spec.columns)
         if previous is not None:
             current.update({role: prior.roles[role] for role in (*spec.measures, *spec.dimensions, spec.entity)
@@ -115,7 +119,7 @@ def _input_roles(inputs, options, *, prior=None):
     return roles, parameters
 
 
-def create_registration(source, *, name, version, label, description, parameters, data_inputs=None):
+def create_registration(source, *, name, version, label, description, parameters, data_inputs=None, header=None):
     """Keep the single-table shortcut and register explicit tables by ordinary argument name."""
     tables, options = _plain_arguments(parameters)
     if data_inputs is None:
@@ -134,25 +138,37 @@ def create_registration(source, *, name, version, label, description, parameters
         roles, query_parameters = _input_roles(data_inputs, options)
         origin = "author_input_mapping"
 
+    capabilities = list(dict.fromkeys(
+        "entity_grain_queries" if spec.entity else "aggregate_queries" for spec in data_inputs.values()
+    ))
+    packages = header.requires_packages if header else {}
+    for package, constraint in packages.items():
+        if not package or not package[0].isalnum() or not all(c.isascii() and (c.isalnum() or c in "._-") for c in package):
+            raise ValueError("Dependencies require package names and version constraints.")
+        SpecifierSet(constraint)
     manifest = MethodManifest(
-        name=name, version=version, label=label, description=description, kind="query",
+        name=name, version=version, label=label, description=description,
+        kind=header.kind if header else "query",
         execution="dataframe", roles=roles, parameters=query_parameters,
-        outputs=["table", "estimate"],
-        requires_period=True, requires_capabilities=["aggregate_queries"],
-        data_inputs=data_inputs,
+        outputs=header.outputs if header else ["table", "estimate"],
+        provides=header.provides if header else [],
+        requires_packages=packages,
+        requires_period=True, requires_capabilities=capabilities, data_inputs=data_inputs,
     )
     return PlainRegistration(manifest=manifest, source_sha256=digest(source), options=list(options),
                              catalog_dates=len(tables) > 1, input_origin=origin)
 
 
-def revise_registration(base, source, version, signature, data_inputs=None):
+def revise_registration(base, source, version, signature, data_inputs=None, *, header=None):
     current = base.manifest
+    if header is not None:
+        current = current.model_copy(update={"label": header.label or current.label, "description": header.description})
     if base.input_origin != "compiled_registration" and not base.layout and not base.pairs:
         declared = data_inputs
         if declared is None and base.input_origin == "author_input_mapping":
             declared = current.data_inputs
         return create_registration(source, name=current.name, version=version, label=current.label,
-                                   description=current.description, parameters=signature, data_inputs=declared)
+                                   description=current.description, parameters=signature, data_inputs=declared, header=header)
     if data_inputs is None or data_inputs == current.data_inputs:
         check_signature(base, signature)
         return base.model_copy(update={"manifest": current.model_copy(update={"version": version}),
@@ -174,7 +190,7 @@ def revise_registration(base, source, version, signature, data_inputs=None):
         return base.model_copy(update={"manifest": updated, "source_sha256": digest(source),
                                        "input_origin": "author_input_mapping"})
     return create_registration(source, name=current.name, version=version, label=current.label,
-                               description=current.description, parameters=signature, data_inputs=data_inputs)
+                               description=current.description, parameters=signature, data_inputs=data_inputs, header=header)
 
 
 def check_signature(registration, signature):
@@ -182,6 +198,68 @@ def check_signature(registration, signature):
     actual = {entry["name"] for entry in signature}
     if actual != expected:
         raise ValueError("The analyze arguments differ from the checked table and option names.")
+
+
+class LegacyRegistration(ValueError):
+    pass
+
+
+def source_signature(source: str) -> list[dict]:
+    """Read a project Method's signature without importing its code on the host."""
+    tree = ast.parse(source)
+    compile(tree, "method.py", "exec")
+    if any(
+        (isinstance(node, ast.ImportFrom)
+         and node.module in {"decision_layer.methods", "decision_layer.methods.python", "decision_layer.methods.data_input"}
+         and any(alias.name in {"python_method", "DataInput", "Column"} for alias in node.names))
+        or (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in {"METHOD", "METHODS"})
+        for node in ast.walk(tree)
+    ):
+        raise LegacyRegistration("Migrate this Python Method to SKILL.md and an ordinary analyze function.")
+    definitions = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and node.name == "analyze"]
+    if len(definitions) != 1 or not isinstance(definitions[0], ast.FunctionDef) or definitions[0].decorator_list:
+        raise ValueError("Define one ordinary synchronous analyze function in method.py.")
+    args = definitions[0].args
+    if args.posonlyargs or args.vararg or args.kwarg:
+        raise ValueError("Use named table and option arguments in analyze.")
+    defaults = [None] * (len(args.args) - len(args.defaults)) + args.defaults
+    signature = []
+    for argument, default in zip(args.args + args.kwonlyargs, defaults + args.kw_defaults):
+        entry = {"name": argument.arg, "required": default is None}
+        if default is not None:
+            try:
+                entry["default"] = ast.literal_eval(default)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError("Give optional arguments a string, number, or boolean default.") from exc
+        signature.append(entry)
+    return signature
+
+
+def register_source(source, guide, *, signature=None, base=None, data_inputs=None):
+    """Compile the same source pair for a project or a reviewed MCP publication."""
+    header, _body = python_skill_header(guide)
+    declared = header.data_inputs
+    if declared is not None and data_inputs is not None and declared != data_inputs:
+        raise ValueError("Declare matching inputs in SKILL.md or the compatible data_inputs field.")
+    static_signature = source_signature(source)
+    if signature is None:
+        signature = static_signature
+    elif any(
+        registered.get(key) != parsed.get(key)
+        for registered, parsed in zip(signature, static_signature, strict=True)
+        for key in ("name", "required", "default")
+    ):
+        raise ValueError("The isolated signature must match the analyze function declared in method.py.")
+    inputs = declared if declared is not None else data_inputs
+    if base is not None:
+        if base.manifest.name != header.name:
+            raise ValueError("Bundled SKILL.md name must match the active Method.")
+        return revise_registration(base, source, header.version, signature, inputs, header=header)
+    return create_registration(
+        source, name=header.name, version=header.version, label=header.label or header.name,
+        description=header.description, parameters=signature, data_inputs=inputs, header=header,
+    )
 
 
 class PlainPythonMethod(Method):
@@ -196,7 +274,9 @@ class PlainPythonMethod(Method):
         self.registration = registration
         self.source = source
         self.skill_markdown = guide
-        self.guide = python_skill_guide(guide, self.manifest.name, self.manifest.version)
+        self.guide = python_skill_guide(
+            guide, self.manifest.name, self.manifest.version, manifest=self.manifest
+        )
         self.source_snapshot = MethodSource(
             name=self.manifest.name, version=self.manifest.version, origin=origin,
             authoring_content=source, editor_content=source,
@@ -234,8 +314,18 @@ class PlainPythonMethod(Method):
                                         timeout=remaining)
         value = packet["result"]
         layout = self.registration.layout
-        result = (_result(value, layout, bindings, resolved, rows) if layout
-                  else adapt_result(value, "auto"))
+        if isinstance(value, dict) and set(value) == {"refusal"}:
+            refusal = method_refusal(value["refusal"])
+            if refusal is None:
+                raise Refused("The Python analysis returned an invalid refusal.")
+            result = MethodOutput(validation=[ValidationResult(
+                validator="python.analyze", status="fail", **refusal
+            )])
+        else:
+            output = self.manifest.outputs
+            mode = output[0] if len(output) == 1 and output[0] == "estimate" else "auto"
+            result = (_result(value, layout, bindings, resolved, rows) if layout
+                      else adapt_result(value, mode))
         result.warnings.extend(packet.get("warnings") or [])
         if self.registration.pairs:
             parameter = self.registration.pairs.parameter

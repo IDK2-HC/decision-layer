@@ -4,13 +4,13 @@ from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.dev import MethodSession
-from decision_layer.methods import DataInput, InvalidBinding, Scope, python_method, registry, SkillMethod
+from decision_layer.methods import InvalidBinding, Scope, registry, SkillMethod
 from decision_layer.methods.loading import configured_registry
 from decision_layer.settings import Settings
 from decision_layer.core.models import DatasetSpec, TimeScope
 from decision_layer.testing import FixtureProvider, QueryFixture
-from examples.methods.authoring.sample_data import METRIC, DIMENSION, DATE, DATES, fixture_provider
-from examples.methods.authoring.plain_python import METHODS, rank_groups
+from tests.support.sample_data import METRIC, DIMENSION, DATE, DATES, fixture_provider
+from tests.support.plain import METHODS, make_method, rank_groups
 from tests.support.runs import SCOPE
 
 BASELINE = ("2026-08-01", "2026-08-31")
@@ -31,7 +31,7 @@ async def trial(method, provider=None, **params):
     return (await session.run(method, value=METRIC, group=DIMENSION, scope=Scope(DATES, DATE), **params)).result
 
 
-async def test_plain_function_matches_direct_pandas_and_records_implementation():
+async def test_plain_function_matches_direct_pandas_and_records_implementation(isolated_plain):
     import pandas as pd
     result = await trial(METHODS[0])
     assert result.status == "success"
@@ -40,40 +40,22 @@ async def test_plain_function_matches_direct_pandas_and_records_implementation()
     assert result.provenance.queries and all(v.status == "pass" for v in result.validation)
 
 
-async def test_multiple_inputs_use_explicit_periods_and_executable_cross_input_check():
+async def test_multiple_inputs_use_explicit_periods_and_executable_cross_input_check(isolated_plain):
     result = await trial(METHODS[1], baseline=BASELINE)
     assert [row['change'] for row in result.primary.data] == [20, -5, 0]
     assert len(result.provenance.queries) == 2
-    assert result.validation[-1].code == 'PYTHON_CHECK'
+    assert all(check.status == 'pass' for check in result.validation)
     refused = await trial(METHODS[1], data_provider(prior=[[1,"X"]]), baseline=BASELINE)
     assert refused.status == 'refused' and refused.primary is None
-    assert refused.validation[-1].status == 'fail'
+    assert (refused.validation[-1].code, refused.validation[-1].status) == ('MISMATCHED_GROUPS', 'fail')
 
 
 @pytest.mark.parametrize('rows,code', [([], 'MINIMUM_ROWS'), ([[None,'A']], 'FINITE_MEASURES'), ([[1,'A'],[2,'A']], 'UNIQUE_GRAIN')])
-async def test_bad_data_stops_before_python(rows, code):
-    def never(data):
-        raise AssertionError('Calculation must not execute')
-    result = await trial(python_method(never, name='test.stop', version='1.0.0',
-        inputs={'data': DataInput(measures=['value'], dimensions=['group'])}), data_provider(rows))
-    assert result.status == 'refused' and result.primary is None
-    assert any(v.code == code and v.status == 'fail' for v in result.validation)
-
-
-async def test_python_runs_in_server_worker():
-    import time
-    from decision_layer.methods.context import ExecutionContext
-    from decision_layer.methods.python import _execute_python
-    from decision_layer.core.periods import ExecutionPolicy
-    from decision_layer.semantic.credentials import AnonymousServiceCredentials
-    async def persist(): pass
-    ctx = ExecutionContext(data_provider(), AnonymousServiceCredentials(), data_provider().catalog,
-        execution_policy=ExecutionPolicy(), persist_attempts=persist)
-    ctx._started = time.monotonic()
-    method = METHODS[0]
-    out = await ctx.compute(_execute_python, method.fn, {'data':[{'value':3,'group':'A'}]}, method.inputs,
-        {'descending':True}, method.checks, method.output, method.adapt)
-    assert out.primary.data[0]['rank'] == 1
+async def test_bad_data_stops_before_python(rows, code, isolated_plain):
+    method = make_method("test.stop", "def analyze(data):\n    raise AssertionError('Must not execute')\n")
+    result = await trial(method, data_provider(rows))
+    assert result.status == "refused" and result.primary is None
+    assert any(v.code == code and v.status == "fail" for v in result.validation)
 
 
 def test_skill_discovery_snapshots_and_non_execution(provider):
@@ -96,7 +78,7 @@ def test_skill_discovery_snapshots_and_non_execution(provider):
 def test_operator_modules_and_skills_are_isolated_and_duplicates_fail(tmp_path):
     text='---\nname: team.lookup\nversion: 1.0.0\ndescription: Read values\nsuggested_methods: [analysis.metric_lookup]\n---\nUse the registered tool.\n'
     (tmp_path/'SKILL.md').write_text(text)
-    settings=Settings(method_modules=('examples.methods.authoring.plain_python',), skills_dir=str(tmp_path))
+    settings=Settings(method_modules=('tests.support.plain',), skills_dir=str(tmp_path))
     own=configured_registry(settings)
     assert own.get('workshop.rank') and own.get('team.lookup')
     with pytest.raises(InvalidBinding): registry.get('workshop.rank')
@@ -119,18 +101,18 @@ async def test_mcp_loads_guide_and_forwards_snapshot_selection(monkeypatch):
 
 
 
-def test_custom_python_method_api_and_recipe_ownership(provider, tmp_path):
+def test_custom_python_method_api_and_recipe_ownership(provider, tmp_path, isolated_plain):
     from tests.support.semantic import RR
     settings=Settings(database_url='memory', allow_service_credentials=True,
         cube_api_secret='test-secret-at-least-32-characters', cube_service_groups=('ecommerce',),
-        method_modules=('examples.methods.authoring.plain_python',), recipes_dir=str(tmp_path))
+        method_modules=('tests.support.plain',), recipes_dir=str(tmp_path))
     with AgentTestClient(create_app(settings, provider)) as client:
         assert client.get('/methods/workshop.rank').status_code == 200
         # The native alias 'value' can become a reusable Recipe primary metric.
         from tests.support.semantic import CAT
         run=client.post('/runs',json={'question':'Rank groups','scope':SCOPE}).json()
         response=client.post(f"/runs/{run['id']}/steps",json={
-            'method':'workshop.rank','bindings':{'value':RR,'group':CAT}})
+            'method':'workshop.rank','bindings':{'value':RR,'group':CAT}, 'purpose':'Rank return rate by category'})
         assert response.status_code == 200, response.text
         assert response.json()['status'] == 'success', response.text
         assert client.post(f"/runs/{run['id']}:complete", json={"summary":"Ranked observed groups"}).status_code == 200
@@ -139,6 +121,9 @@ def test_custom_python_method_api_and_recipe_ownership(provider, tmp_path):
         candidate = proposed.json()['recipe']
         assert candidate['semantic_scope']['primary_metric'] == RR
         assert client.post('/recipes:validate', json=candidate).status_code == 200
+        assert candidate['steps'][0]['purpose'] is None
+        candidate['steps'][0]['purpose'] = 'Rank @ecom_order.return_rate by @ecom_product.category_nm.'
+        candidate['steps'][0]['purpose_context'] = 'procedure'
         saved = client.put(f"/recipes/{candidate['name']}", json={'recipe': candidate})
         assert saved.status_code == 200, saved.text
         assert client.get(f"/recipes/{candidate['name']}/edit").json() == saved.json()

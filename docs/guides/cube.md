@@ -36,4 +36,4 @@ See [.env.example](https://github.com/IDK2-HC/decision-layer/blob/main/.env.exam
 - **401 or 403**: check token expiry and permissions.
 - **Missing metric or variable**: check Cube model definitions and access.
 
-Continue by [creating a Recipe](recipes.md) or [connecting an AI client](mcp.md).
+Continue by [creating a Recipe](authoring.md) or [connecting an AI client](mcp.md).

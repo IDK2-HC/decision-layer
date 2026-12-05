@@ -84,17 +84,3 @@ def test_every_original_table_column_has_a_semantic_member():
         key = next(d for d in models[name]["dimensions"] if d.get("primary_key"))
         assert key["public"] is False
         assert "row_number" not in models[name]["sql"].lower()
-
-
-def test_dbt_example_needs_no_decision_layer_annotations():
-    models = ROOT / "examples/complete-journey/dbt/models"
-    for path in models.glob("*.yml"):
-        definitions = yaml.safe_load(path.read_text())
-        for metric in definitions.get("metrics", []):
-            assert "decision_layer" not in metric.get("config", {}).get("meta", {})
-    transaction = yaml.safe_load((models / "transactions.yml").read_text())
-    rate = next(m for m in transaction["metrics"] if m["name"] == "coupon_line_rate")
-    assert (
-        rate["type_params"]["expr"]
-        == "100.0 * coupon_lines / nullif(transaction_count, 0)"
-    )

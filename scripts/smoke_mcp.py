@@ -45,7 +45,6 @@ def payload(result, *, allow_error=False):
 async def installed_session(api_url=None, token_file=None):
     environment = {
         "DL_LOCALE": "en",
-        "DL_MCP_PROFILE": "default",
         "DL_MCP_RECIPES": "on",
     }
     if api_url:

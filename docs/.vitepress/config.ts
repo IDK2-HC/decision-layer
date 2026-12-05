@@ -1,5 +1,4 @@
 import { defineConfig } from 'vitepress'
-import { notebookDownloads } from './notebooks.mjs'
 
 const github = 'https://github.com/IDK2-HC/decision-layer'
 
@@ -20,8 +19,8 @@ function sidebar(locale: '' | 'ko') {
     ] },
     { text: ko ? 'Method 확장하기' : 'Extend Methods', items: [
       item('Connect a Python function', 'Python Method 만들기', '/tutorials/write-your-method'),
-      item('Project and SDK compatibility', '프로젝트·SDK 호환성', '/guides/method-projects'),
-      item('Method API', 'Method API', '/reference/method-contract')
+      item('Method projects', 'Method 프로젝트', '/guides/method-projects'),
+      item('Input contract', '입력 계약', '/reference/method-contract')
     ] },
     { text: ko ? '제품 개발' : 'Product development', collapsed: true, items: [
       item('Development and tests', '개발 환경과 테스트', '/guides/development'),
@@ -31,20 +30,16 @@ function sidebar(locale: '' | 'ko') {
 }
 
 export default defineConfig({
-  vite: { plugins: [notebookDownloads()] },
   title: 'Decision Layer',
   description: 'Connect governed metrics to reusable analysis procedures.',
   lang: 'en-US',
   ignoreDeadLinks: 'localhostLinks',
   srcExclude: [
     'README.md', 'GETTING_STARTED.md', 'MVP_PLAN.md', 'REFERENCES.md',
-    'PRODUCT_CONTEXT.md', 'DECISIONS.md', 'DECISIONS.legacy.md', 'PRD.md',
+    'PRODUCT_CONTEXT.md', 'DECISIONS.md', 'PRD.md',
     'PRODUCT_UX_IMPLEMENTATION_PLAN.ko.md', 'PRODUCT_UX_MILESTONES.ko.md',
     'SOURCE_CONNECTION_DESIGN.ko.md', 'internal/**', 'design/**', 'research/**',
-    'assets/README.md',
-    'launch/**', 'guides/dbt.md', 'ko/guides/dbt.md',
-    'guides/evaluation.md', 'ko/guides/evaluation.md',
-    'guides/benchmark-pilot.md', 'guides/contribute-examples.md'
+    'assets/README.md'
   ],
   themeConfig: {
     siteTitle: 'Decision Layer',

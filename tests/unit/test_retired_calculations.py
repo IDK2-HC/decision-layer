@@ -199,17 +199,3 @@ async def test_historical_results_and_source_are_readable_without_installing_met
     assert restored.steps[0].code.files[0].content == source
     with pytest.raises(InvalidBinding):
         registry.get("query.aggregate", "1.0.0")
-
-
-async def test_current_campaign_example_uses_only_current_skills():
-    from examples.recipes.skill_chain import campaign_recipe
-    from examples.recipes.skill_chain_demo import demonstrate
-
-    assert {s.method for s in campaign_recipe().steps} <= CURRENT
-    run = await demonstrate()
-    assert run.status == "completed"
-    assert [s.step.method for s in run.steps] == [
-        "analysis.drilldown",
-        "analysis.metric_lookup",
-    ]
-    assert len(run.query_attempts) == 3

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "decision-layer"
-version = "0.1.0a18"
+version = "0.1.0a19"
 description = "Governed analysis methods, recipes and runs on top of a semantic layer (Cube first)"
 readme = "README.md"
 license = "Apache-2.0"
@@ -34,12 +34,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Compatibility names: statistics and MCP are now installed by default.
-mcp = []
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
-stats = []
-dowhy = ["dowhy==0.13", "numpy>=1.26,<2", "pandas>=2.2,<3", "scikit-learn>=1.2,<1.7"]
-econml = ["econml==0.16.0", "numpy>=1.26,<2", "pandas>=2.2,<3"]
 
 [project.scripts]
 decision-layer = "decision_layer.cli:main"

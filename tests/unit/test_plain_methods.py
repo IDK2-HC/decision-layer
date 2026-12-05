@@ -2,7 +2,6 @@ from pathlib import Path
 
 import pytest
 
-from decision_layer.methods import assets as assets_module
 from decision_layer.methods.assets import CreateRequest, DraftRequest, MethodAssets, RevisionRequest
 from decision_layer.methods.registry import MethodRegistry
 from decision_layer.methods.templates import plain_guide
@@ -22,12 +21,6 @@ async def test_plain_draft_checks_in_worker_and_never_imports_on_publish_or_rest
                                 {"name": "descending", "required": False, "default": True}]}
 
     monkeypatch.setattr(isolation, "execute_isolated", check)
-    original_import = assets_module.import_method
-
-    def guard_import(*args):
-        pytest.fail("A plain draft was imported by the app")
-
-    monkeypatch.setattr(assets_module, "import_method", guard_import)
     store = MethodAssets(tmp_path, MethodRegistry())
     draft = store.create(CreateRequest(
         implementation="python", authoring="plain", name="workshop.safe_rank",
@@ -43,7 +36,6 @@ async def test_plain_draft_checks_in_worker_and_never_imports_on_publish_or_rest
     assert method.manifest.parameters["descending"].default is True
     assert calls == [(source, {}, {}, True)] and not marker.exists()
     assert not list((tmp_path / "dl_method_assets").glob("a_*.py"))
-    monkeypatch.setattr(assets_module, "import_method", original_import)
 
 
 async def test_plain_check_without_isolation_cannot_publish(tmp_path, monkeypatch):
@@ -116,3 +108,70 @@ async def test_plain_multitable_draft_publishes_and_runs_declared_periods(tmp_pa
         assert resolved["current"]["semantic_refs"] == {"value": AMOUNT}
     finally:
         engine.jobs.shutdown()
+
+
+async def test_legacy_publication_can_be_replaced_without_importing_it(tmp_path, isolated_plain):
+    import json
+
+    from decision_layer.methods.assets import AssetConflict, MethodWriteRequest
+
+    name = "workshop.old"
+    old_code = "raise RuntimeError('a stored SDK module must never import')"
+    legacy = {"name": name, "version": "0.1.0", "implementation": "python",
+              "content": old_code, "space": "team-old"}
+    (tmp_path / "published.json").write_text(json.dumps([legacy]))
+    store = MethodAssets(tmp_path, MethodRegistry())
+    assert not store.registry.manifests()
+    assert store.history(name) == [legacy]
+    bundle = {
+        "implementation": "python", "version": "0.2.0", "reviewed": True,
+        "content": "def analyze(data):\n    return data\n",
+        "skill_markdown": plain_guide(name, "Rank", "Rank values.").replace("0.1.0", "0.2.0"),
+        "space": "team-old",
+    }
+    with pytest.raises(AssetConflict, match="Reload before saving"):
+        await store.write_source(name, MethodWriteRequest(**bundle), "author")
+    with pytest.raises(AssetConflict, match="retain its implementation and team"):
+        await store.write_source(
+            name, MethodWriteRequest(**{**bundle, "base_version": "0.1.0", "space": "another-team"}), "author"
+        )
+    entry = await store.write_source(
+        name, MethodWriteRequest(**bundle, base_version="0.1.0"), "author"
+    )
+    assert store.history(name)[0] == legacy
+    assert entry["version"] == "0.2.0"
+    restored = MethodAssets(tmp_path, MethodRegistry())
+    assert restored.registry.get(name).manifest.space == "team-old"
+
+
+async def test_managed_frontmatter_is_the_input_source(tmp_path, isolated_plain):
+    from decision_layer.core.models import DataInput, RoleSpec
+    from decision_layer.methods.assets import AssetError, MethodWriteRequest
+
+    name = "workshop.by_entity"
+    guide = """---
+name: workshop.by_entity
+version: 0.1.0
+description: Inspect one row per entity.
+data_inputs:
+  data:
+    entity: unit_id
+    minimum_rows: 3
+    columns:
+      unit_id: {kind: entity}
+      score: {kind: measure, data_type: number}
+---
+Inspect one row per entity.
+"""
+    source = "def analyze(data):\n    return data\n"
+    store = MethodAssets(tmp_path, MethodRegistry())
+    request = MethodWriteRequest(implementation="python", version="0.1.0", reviewed=True,
+                                 content=source, skill_markdown=guide)
+    disagreement = request.model_copy(update={"data_inputs": {
+        "data": DataInput(columns={"value": RoleSpec(kind="measure")})
+    }})
+    with pytest.raises(AssetError, match="matching inputs"):
+        await store.write_source(name, disagreement, "author")
+    entry = await store.write_source(name, request, "author")
+    assert entry["validation"]["manifest"]["requires_capabilities"] == ["entity_grain_queries"]
+    assert store.registry.get(name).manifest.data_inputs["data"].minimum_rows == 3

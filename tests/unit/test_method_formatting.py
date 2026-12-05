@@ -57,16 +57,8 @@ def test_focused_builtin_sources_use_the_shared_style_without_rewriting_evidence
         source = registry.get(name).source_snapshot
         assert source.editor_content == format_python(source.editor_content)
         assert source.authoring_content == source.editor_content
-        registration = [
-            node.value for node in ast.parse(source.editor_content).body
-            if isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == "METHODS" for target in node.targets
-            )
-        ]
-        assert len(registration) == 1 and isinstance(registration[0], ast.List)
-        assert len(registration[0].elts) == 1
-        registered = registration[0].elts[0]
-        assert isinstance(registered, ast.Call) and isinstance(registered.func, ast.Name)
-        assert registered.func.id == "python_method"
+        parsed = ast.parse(source.editor_content)
+        assert any(isinstance(node, ast.FunctionDef) and node.name == "analyze" for node in parsed.body)
+        assert {file.name for file in source.files} == {"method.py", "SKILL.md"}
         path = Path("src/decision_layer/starters/methods") / ("ols" if "regression" in name else "matching") / "method.py"
         assert source.files[0].content == path.read_text()

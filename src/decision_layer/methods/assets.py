@@ -1,14 +1,11 @@
 """Versioned Method source and compatibility with managed drafts."""
-import asyncio
 from copy import copy
 from datetime import datetime, timezone
-from hashlib import sha256
-import importlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
-import sys
 import threading
 from uuid import uuid4
 from typing import Literal
@@ -16,8 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..core.errors import DecisionLayerError
 from ..core.models import DataInput
 from ..i18n import _
-from .base import Method
-from .skills import SkillMethod, attach_python_skill, python_skill_guide, revised_python_skill
+from .skills import SkillMethod, python_skill_guide, revised_python_skill
 
 
 class AssetError(DecisionLayerError):
@@ -88,21 +84,6 @@ def _declared_inputs(plain: bool, data_inputs: dict[str, DataInput] | None) -> d
     return {"data_inputs": {name: spec.model_dump(mode="json") for name, spec in data_inputs.items()}}
 
 
-def import_method(module_name, name, version):
-    module = importlib.import_module(module_name)
-    items = getattr(module, "METHODS", (getattr(module, "METHOD", None),))
-    if not isinstance(items, (list, tuple)) or len(items) != 1 or not isinstance(items[0], Method):
-        raise ValueError("Export one registered Method as METHOD or in METHODS")
-    method = copy(items[0])
-    if hasattr(method, "source_snapshot"):del method.source_snapshot
-    if method.manifest.name != name or method.manifest.implementation != 'python':
-        raise ValueError('The Python export must keep this Method name and implementation')
-    method.manifest = method.manifest.model_copy(deep=True, update={'version': version})
-    from .registry import MethodRegistry
-    trial = MethodRegistry();trial.register(method)
-    return method
-
-
 class MethodAssets:
     def __init__(self, root, registry, *, activate_publications=True):
         self.root = Path(root).resolve() if root else None
@@ -121,24 +102,22 @@ class MethodAssets:
                 ):
                     raise AssetError("Invalid Method retirement map")
                 self.retired = retired
-            package = self.root / 'dl_method_assets'
-            package.mkdir(exist_ok=True)
-            (package / '__init__.py').touch(exist_ok=True)
-            if 'dl_method_assets' in sys.modules:
-                paths = sys.modules['dl_method_assets'].__path__
-                if str(package) not in paths:paths.append(str(package))
-            if str(self.root) not in sys.path:
-                sys.path.insert(0, str(self.root))
             history = self.history()
             for entry in sorted(history, key=lambda item: tuple(map(int, item["version"].split(".")))):
                 self._remember_published_draft(entry)
+                if entry["implementation"] == "python" and entry.get("authoring") != "plain":
+                    logging.getLogger(__name__).warning(
+                        "Managed Method %s v%s needs migration to SKILL.md and analyze before execution.",
+                        entry["name"], entry["version"],
+                    )
+                    continue
                 method = self.load(entry)
                 current = self.registry._methods.get(method.manifest.name)
                 if current and current.manifest.version == method.manifest.version:
                     raise AssetConflict('Installed and UI assets share a version. Review the source ownership and publish a distinct version before startup.')
                 activate = activate_publications and (current is None or tuple(map(int,method.manifest.version.split('.'))) >= tuple(map(int,current.manifest.version.split('.'))))
                 self.registry.register(method, activate=activate)
-            registered = {name for name, _ in self.registry._versions}
+            registered = {name for name, _ in self.registry._versions} | {entry["name"] for entry in history}
             if (set(self.retired) | set(self.retired.values())) - registered:
                 raise AssetError("Method retirement requires installed Methods and replacements")
             archive_path = self.root / "archived.json"
@@ -175,6 +154,11 @@ class MethodAssets:
         values = json.loads(path.read_text()) if path and path.exists() else []
         return [v for v in values if name is None or v['name'] == name]
 
+    def _legacy_publication(self, name):
+        candidates = [entry for entry in self.history(name)
+                      if entry["implementation"] == "python" and entry.get("authoring") != "plain"]
+        return max(candidates, key=lambda entry: tuple(map(int, entry["version"].split("."))), default=None)
+
     def drafts(self):
         directory = self.root / 'drafts' if self.root else None
         return [value for path in sorted(directory.glob("*.json"))
@@ -188,7 +172,7 @@ class MethodAssets:
         from .templates import starting_file
         with self.lock:
             previous = self.draft(req.name)
-            plain = req.authoring == 'plain' and req.implementation == 'python'
+            plain = req.implementation == 'python'
             content = req.content
             guide = req.skill_markdown
             if plain:
@@ -210,7 +194,8 @@ class MethodAssets:
                 }.items()
             ):
                 return previous
-            if req.name in self.registry._methods or self.registry.is_archived(req.name) or previous:
+            if (req.name in self.registry._methods or self.registry.is_archived(req.name) or previous
+                    or self._legacy_publication(req.name)):
                 raise AssetConflict(_('A Method with this name already exists.'))
             value = {'name':req.name,'base_version':None,'version':'0.1.0',
                 'content':content, **bundle, **tables,
@@ -261,10 +246,7 @@ class MethodAssets:
             if current and tuple(map(int,req.version.split('.'))) <= tuple(map(int,current.version.split('.'))):
                 raise AssetError('Choose a version newer than the current published version')
             implementation = current.implementation if current else previous['implementation']
-            plain = implementation == 'python' and (
-                req.authoring == 'plain' or (previous or {}).get('authoring') == 'plain'
-                or getattr(installed, 'plain_authoring', False)
-            )
+            plain = implementation == 'python'
             skill_markdown = req.skill_markdown
             if "skill_markdown" not in req.model_fields_set:
                 skill_markdown = previous.get("skill_markdown") if previous else getattr(installed, "skill_markdown", None)
@@ -296,21 +278,6 @@ class MethodAssets:
             raise AssetConflict('The published asset changed. Rebase this draft explicitly.')
         return value
 
-    def _module(self, value):
-        # Version is managed registration metadata, appended visibly to the installed module.
-        content = value['content'] + '\n\n' + (
-            'METHODS = globals().get("METHODS", [globals().get("METHOD")])\n'
-            'for _dl_registered_method in METHODS:\n'
-            f'    _dl_registered_method.manifest = _dl_registered_method.manifest.model_copy(update={{"version": {value["version"]!r}}})\n')
-        compile(content, '<method draft>', 'exec')
-        digest = sha256(content.encode()).hexdigest()
-        module = 'dl_method_assets.a_' + digest
-        path = self.root / 'dl_method_assets' / ('a_' + digest + '.py')
-        if path.exists() and path.read_text() != content:
-            raise AssetConflict('Immutable code file does not match its hash')
-        if not path.exists():path.write_text(content)
-        return module
-
     async def check(self, name, revision):
         with self.lock:
             value = self._same(name, revision).copy()
@@ -335,10 +302,11 @@ class MethodAssets:
             elif value.get('authoring') == 'plain':
                 from .context import Refused
                 from .isolation import execute_isolated
-                from .plain import create_registration, revise_registration
+                from .plain import register_source, source_signature
 
                 if not value.get('skill_markdown'):
-                    raise ValueError('A plain Python Method requires its SKILL.md guide.')
+                    raise ValueError('A Python Method requires its SKILL.md guide.')
+                source_signature(value['content'])
                 guide = python_skill_guide(value['skill_markdown'], name, value['version'])
                 for suggested in guide.suggested_methods:
                     if suggested != name:
@@ -351,37 +319,13 @@ class MethodAssets:
                 base = getattr(active, 'registration', None)
                 raw = value.get('data_inputs')
                 data_inputs = {name: DataInput.model_validate(spec) for name, spec in raw.items()} if raw else None
-                if base is not None:
-                    metadata = {key: value[key] for key in ("label", "description") if value.get(key)}
-                    base = base.model_copy(update={"manifest": base.manifest.model_copy(update=metadata)})
-                    registration = revise_registration(base, value['content'], value['version'], signature, data_inputs)
-                else:
-                    registration = create_registration(
-                        value['content'], name=name, version=value['version'],
-                        label=value.get('label') or name, description=value.get('description') or guide.markdown[:300],
-                        parameters=signature, data_inputs=data_inputs,
-                    )
-                manifest, module = registration.manifest.model_dump(mode='json'), None
+                registration = register_source(
+                    value["content"], value["skill_markdown"], signature=signature,
+                    base=base, data_inputs=data_inputs,
+                )
+                manifest, module = registration.manifest.model_dump(mode="json"), None
             else:
-                if skill_markdown := value.get("skill_markdown"):
-                    guide = python_skill_guide(skill_markdown, name, value["version"])
-                    for suggested in guide.suggested_methods:
-                        if suggested != name:
-                            self.registry.plannable(suggested)
-                module = self._module(value)
-                from ..project import project_import_roots
-                env = {k:v for k,v in os.environ.items() if k in {'PATH','LANG','LC_ALL','TMPDIR','TMP','TEMP','MPLCONFIGDIR'}}
-                env['PYTHONPATH'] = os.pathsep.join(dict.fromkeys([str(self.root),*sys.path]))
-                process = await asyncio.create_subprocess_exec(sys.executable, '-m', 'decision_layer.methods.asset_worker',
-                    module, name, value['version'], json.dumps(project_import_roots()), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env)
-                try:
-                    stdout, stderr = await asyncio.wait_for(process.communicate(), 15)
-                except asyncio.TimeoutError:
-                    process.kill();await process.wait()
-                    raise ValueError('Python registration exceeded the 15 second limit')
-                if process.returncode:
-                    raise ValueError('Python import/registration failed: ' + stderr.decode(errors='replace')[-700:])
-                manifest = json.loads(stdout.decode().split('DL_ASSET_MANIFEST:')[-1])
+                raise ValueError("Migrate this Python Method to SKILL.md and analyze before checking it.")
             report = {'status':'pass','scope':'syntax_and_registration_only','analytical_quality_verified':False,
                       'manifest':manifest,'module':module}
             if registration:
@@ -396,11 +340,15 @@ class MethodAssets:
             raise AssetConflict("This Method is archived or retired.")
         current = self.registry._methods.get(name)
         draft = self.draft(name)
-        if req.base_version != (current.manifest.version if current else None):
-            raise AssetConflict("The published Method changed. Reload before saving.")
+        previous = self._legacy_publication(name) if current is None else None
+        version = current.manifest.version if current else previous["version"] if previous else None
+        if req.base_version != version:
+            raise AssetConflict("The published Method changed. Reload before saving.", current_version=version)
+        if previous and (req.implementation != "python" or req.space != previous.get("space")):
+            raise AssetConflict("A migrated Python Method must retain its implementation and team.")
         if req.revision != (draft["revision"] if draft else None):
             raise AssetConflict("A saved draft changed. Reload before saving.")
-        return current, draft
+        return current, draft, previous
 
     async def write_source(self, name, req, actor, actor_name=None):
         if req.implementation == "python" and not req.reviewed:
@@ -408,16 +356,16 @@ class MethodAssets:
         if len(req.content.encode()) > 150_000:
             raise AssetError("Source exceeds the 150 KB limit")
         with self.lock:
-            current, draft = self._source_base(name, req)
+            current, draft, previous = self._source_base(name, req)
             manifest = current.manifest if current else None
-            if current and tuple(map(int, req.version.split("."))) <= tuple(map(int, manifest.version.split("."))):
+            if req.base_version and tuple(map(int, req.version.split("."))) <= tuple(map(int, req.base_version.split("."))):
                 raise AssetConflict("Choose a version newer than the current published version.")
             if not current and not draft and not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", name):
                 raise AssetError("Use a Method name such as common.weekly_change.")
             base_kind = manifest.implementation if manifest else (draft or {}).get("implementation")
             if base_kind and base_kind != req.implementation:
                 raise AssetConflict("An existing Method cannot change implementation.")
-            space = manifest.space if manifest else draft["space"] if draft else req.space
+            space = manifest.space if manifest else previous.get("space") if previous else draft["space"] if draft else req.space
             if "space" in req.model_fields_set and space != req.space:
                 raise AssetConflict("An existing Method cannot change spaces.")
             plain = req.implementation == "python"
@@ -487,27 +435,7 @@ class MethodAssets:
             if (registration.manifest.name, registration.manifest.version) != (entry['name'], entry['version']):
                 raise AssetError('Checked registration does not match the published Method identity.')
             return PlainPythonMethod(entry['content'], entry['skill_markdown'], registration, origin='managed')
-        # Never accept arbitrary module names from a request or edited metadata path.
-        if not re.fullmatch(r'dl_method_assets\.a_[0-9a-f]{64}', entry['module']):
-            raise AssetError('Invalid managed module')
-        path = self.root / 'dl_method_assets' / (entry['module'].split('.')[-1] + '.py')
-        content = path.read_text()
-        if sha256(content.encode()).hexdigest() != entry['module'].rsplit('_',1)[-1]:
-            raise AssetError('Published source does not match its immutable hash')
-        method = import_method(entry['module'], entry['name'], entry['version'])
-        if skill_markdown := entry.get("skill_markdown"):
-            attach_python_skill(method, skill_markdown)
-        from .source import capture_source
-        method.source_snapshot = capture_source(method)
-        method.source_snapshot.origin = 'managed'
-        method.source_snapshot.available = True
-        from ..core.models import SourceFile
-        files = method.source_snapshot.files
-        if not files or files[0].name != entry['module']:
-            method.source_snapshot.files = [SourceFile(name=entry['module'], content=content,
-                sha256=sha256(content.encode()).hexdigest()), *files]
-        method.source_snapshot.editor_content = method.source_snapshot.authoring_content or entry['content']
-        return method
+        raise AssetError("Migrate this stored Python Method to SKILL.md and analyze before executing it.")
 
     def publish(self, name, req, actor, actor_name=None):
         if not req.reviewed:

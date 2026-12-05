@@ -1,4 +1,5 @@
 import asyncio
+import json
 from dataclasses import replace
 
 import httpx
@@ -6,8 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from decision_layer.api.app import create_app
-from decision_layer.methods import assets, isolation
+from decision_layer.methods import isolation
 from decision_layer.methods.assets import AssetConflict, MethodAssets, MethodWriteRequest
+from decision_layer.methods.isolated_worker import one_job
 from decision_layer.methods.registry import MethodRegistry
 from decision_layer.methods.templates import plain_guide
 from tests.unit.test_method_asset_editor import app
@@ -53,16 +55,38 @@ def test_versioned_skill_create_update_and_archive_preserve_source_after_restart
         assert client.get(f"/methods/{NAME}/guide", params={"version": "1.0.0"}).status_code == 200
 
 
-@pytest.mark.parametrize(("implementation", "authoring", "can_write"),
-                         [("skill", None, True), ("python", "plain", True), ("python", None, False)])
-def test_source_handoff_access_for_legacy_drafts(tmp_path, provider, implementation, authoring, can_write):
+@pytest.mark.parametrize("implementation", ["skill", "python"])
+def test_source_handoff_access_for_new_drafts(tmp_path, provider, implementation):
     with TestClient(app(tmp_path, provider)) as client:
-        draft = client.post("/methods", json={"name": NAME, "implementation": implementation, "authoring": authoring,
+        draft = client.post("/methods", json={"name": NAME, "implementation": implementation,
                                               "label": "Compare", "description": "Compare closed weeks."})
         assert draft.status_code == 201, draft.text
         source = client.get(SOURCE).json()
         assert source["version"] is None and source["draft"]["revision"] == draft.json()["revision"]
-        assert source["permissions"]["write"] is can_write
+        assert source["authoring"] == ("plain" if implementation == "python" else None)
+        assert source["permissions"]["write"] is True
+
+
+def test_stored_sdk_draft_remains_readable_and_requires_migration(tmp_path, provider):
+    legacy = {
+        "name": NAME, "version": "0.1.0", "base_version": None, "revision": "legacy-revision",
+        "actor": "author", "space": None, "label": "Compare", "description": "Compare closed weeks.",
+        "implementation": "python", "content": "from decision_layer import python_method\n",
+        "validation": None,
+    }
+    stored = tmp_path / "assets" / "drafts" / f"{NAME}.json"
+    stored.parent.mkdir(parents=True)
+    stored.write_text(json.dumps(legacy), encoding="utf-8")
+    with TestClient(app(tmp_path, provider)) as client:
+        response = client.get(SOURCE)
+        assert response.status_code == 200, response.text
+        source = response.json()
+        assert source["version"] is source["authoring"] is None
+        assert source["draft"] == legacy and source["permissions"]["write"] is False
+        checked = client.post(f"/methods/{NAME}/draft:check", json={"revision": legacy["revision"], "reviewed": True})
+        assert checked.status_code == 200, checked.text
+        assert checked.json()["validation"]["status"] == "fail"
+        assert "Migrate" in checked.json()["validation"]["message"]
 
 
 def test_python_source_write_checks_exact_reviewed_source_and_preserves_compatibility_draft(tmp_path, provider, monkeypatch):
@@ -71,14 +95,12 @@ def test_python_source_write_checks_exact_reviewed_source_and_preserves_compatib
     async def worker(source, tables, options, *, check, timeout):
         checked.append(source)
         assert tables == options == {} and check
-        return {"parameters": [{"name": "data", "required": True}]}
-
-    def refuse_import(*args):
-        pytest.fail("Plain Python must not be imported by the API.")
+        result = one_job({"mode": "check", "source": source, "tables": tables, "options": options, "timeout": timeout})
+        assert result["ok"], result
+        return result
 
     monkeypatch.setattr(isolation, "execute_isolated", worker)
-    monkeypatch.setattr(assets, "import_method", refuse_import)
-    code = "def analyze(data):\n    return data"
+    code = 'assert __name__ == "dl_user_method"\n\ndef analyze(data):\n    return data'
     guide = plain_guide(NAME, "Compare", "Compare sales.")
     requested = {"implementation": "python", "version": "0.1.0", "content": code, "skill_markdown": guide}
     with TestClient(app(tmp_path, provider)) as client:

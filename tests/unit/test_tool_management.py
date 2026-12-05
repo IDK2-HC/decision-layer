@@ -128,13 +128,12 @@ def test_project_group_names_resolve_to_existing_teams_and_fail_closed(setup, tm
         asyncio.run(reader.restore())
 
 
-def test_team_python_file_executes_through_the_canonical_engine(setup):
-    from decision_layer.methods import python_method,DataInput,Column
-    from examples.methods.authoring.plain_python import rank_groups
+def test_team_python_file_executes_through_the_canonical_engine(setup, isolated_plain):
+    from tests.support.plain import make_method
     from tests.support.semantic import AMOUNT,CAT,DT,Q3
     client, login, directory, space = setup
     create_sales(client)
-    method=python_method(rank_groups,name='marketing.rank',version='1.0.0',inputs={'data':DataInput(columns={'value':Column(source='measure'),'group':Column(source='dimension')})})
+    method=make_method("marketing.rank")
     method.definition_group=GROUPS[1];method.definition_path='/operator/project/methods/rank/method.py'
     lib=client.app.state.team_library;lib.registry.register(method);lib.installed[method.manifest.name]=method
     asyncio.run(lib.restore());login(2)
