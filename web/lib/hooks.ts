@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, getSourceCallerToken, SemanticObject } from "./api";
 import { useLocale } from "./i18n";
 
-export function useApi<T>(path: string | null) {
+export function useApi<T>(path: string | null, callerToken?: string) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | Error | null>(null);
   const [loading, setLoading] = useState(false);
@@ -15,21 +15,22 @@ export function useApi<T>(path: string | null) {
     if (!path) return;
     setLoading(true);
     setError(null);
-    api<T>(path)
+    api<T>(path, callerToken === undefined ? undefined : { callerToken })
       .then(setData)
       .catch(setError)
       .finally(() => setLoading(false));
-  }, [path, locale]);
+  }, [path, locale, callerToken]);
 
   useEffect(reload, [reload]);
   return { data, error, loading, reload };
 }
 
 const catalogCache = new Map<string, Promise<SemanticObject[]>>();
+const emptyCatalog: SemanticObject[] = [];
 
 /** The caller's semantic catalog, fetched once per page load. */
 export function useCatalog() {
-  const [objects, setObjects] = useState<SemanticObject[]>([]);
+  const [loadedObjects, setObjects] = useState<SemanticObject[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const reload = useCallback(() => {
     const callerToken = getSourceCallerToken();
@@ -49,6 +50,7 @@ export function useCatalog() {
       setError(e);
     });
   }, []);
+  const objects = loadedObjects ?? emptyCatalog;
   const byRef = new Map(objects.map((o) => [o.ref, o]));
-  return { objects, byRef, error, reload };
+  return { objects, byRef, loaded: loadedObjects !== null, error, reload };
 }

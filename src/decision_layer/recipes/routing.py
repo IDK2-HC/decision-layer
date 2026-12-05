@@ -25,7 +25,12 @@ def reuse_contract(recipe: Recipe, registry=registry) -> dict:
     return {"period": {"binding": "runtime", "default": recipe.default_scope.model_dump(mode="json")
                        if recipe.default_scope else None, "fixed_method_periods": fixed_periods},
             "required_filters": [item.model_dump(mode="json") for item in recipe.semantic_scope.required_filters],
-            "procedure": procedure, "allowed_methods": recipe.allowed_methods}
+            "procedure": procedure, "allowed_methods": recipe.allowed_methods,
+            **({"synthesis": recipe.synthesis.model_dump()} if recipe.synthesis else {}),
+            **({"answer": recipe.answer.model_dump(exclude_none=True)} if recipe.answer else {}),
+            **({"periods": recipe.periods} if recipe.periods else {}),
+            **({"selections": {name: ref.model_dump(exclude_none=True) for name, ref in recipe.selections.items()}} if recipe.selections else {}),
+            **({"result_links": [link.model_dump(exclude_none=True) for link in recipe.result_links]} if recipe.result_links else {})}
 
 
 def semantic_refs(value):
@@ -51,11 +56,14 @@ def compatibility(recipe: Recipe, goals: list[AnalysisGoal], inputs: dict, regis
     else:
         provided = set().union(*(set(manifest.provides) for manifest in methods))
     available_refs = semantic_refs(recipe.model_dump(mode="json"))
+    # Fields a step leaves to the AI are named with @ in its instruction (ADR-154); they count too.
+    from .wiring import recipe_mentions, short
+    mentioned = recipe_mentions(recipe)
     measures = {recipe.semantic_scope.primary_metric, *recipe.semantic_scope.related_metrics}
     conflicts, covered = [], []
     for goal in goals:
         # Metric scope and explicit dimensions must match; text similarity cannot override them.
-        if not set(goal.semantic_refs) <= available_refs or not set(goal.required_capabilities) <= provided:
+        if not all(ref in available_refs or short(ref) in mentioned for ref in goal.semantic_refs) or not set(goal.required_capabilities) <= provided:
             conflicts.append({"goal_id": goal.id, "code": "RECIPE_SCOPE_MISMATCH"})
         else:
             covered.append(goal.id)
@@ -73,7 +81,7 @@ def compatibility(recipe: Recipe, goals: list[AnalysisGoal], inputs: dict, regis
             "semantic_meaning_verified": False}
 
 
-async def search_recipes(store, provider, credentials, question, goals, inputs, limit):
+async def search_recipes(store, provider, credentials, question, goals, inputs, limit, *, visible_recipe=None):
     catalog = await provider.discover(credentials)
     visible = {obj.ref for obj in catalog.objects if obj.public}
     requested = {ref for goal in goals for ref in goal.semantic_refs}
@@ -82,7 +90,10 @@ async def search_recipes(store, provider, credentials, question, goals, inputs, 
     tokens = set(re.findall(r"\w+", question.casefold()))
     candidates = []
     for recipe in store.list():
-        if not semantic_refs(recipe.model_dump(mode="json")) <= visible:
+        if visible_recipe is not None and not visible_recipe(recipe):
+            continue
+        from .wiring import recipe_mentions, short
+        if not semantic_refs(recipe.model_dump(mode="json")) <= visible or not recipe_mentions(recipe) <= {short(ref) for ref in visible}:
             continue
         references = ([(name, None) for name in recipe.allowed_methods]
                       if recipe.mode == "investigation"
@@ -97,12 +108,20 @@ async def search_recipes(store, provider, credentials, question, goals, inputs, 
         check = compatibility(recipe, goals, inputs, registry=store.registry)
         if goals and not check["covered_goal_ids"]:
             continue
-        text = " ".join([recipe.name, recipe.description, recipe.routing.objective, *recipe.routing.use_for])
+        # The question is matched against what the Recipe says it is for and what its steps do.
+        labels = []
+        for step in recipe.steps:
+            try:
+                labels.append(store.registry.get(step.method, step.method_version).manifest.label)
+            except InvalidBinding:
+                pass
+        text = " ".join([recipe.name, recipe.title, recipe.description, recipe.routing.objective, *recipe.routing.use_for,
+                         *(step.purpose or "" for step in recipe.steps), *labels])
+        # Like an agent choosing among skills: every visible, compatible Recipe is offered with its
+        # description, and word overlap only orders them. The agent decides relevance (ADR-165).
         overlap = len(tokens & set(re.findall(r"\w+", text.casefold())))
-        if not goals and not overlap:
-            continue
         candidates.append((len(check["covered_goal_ids"]), overlap, {**check,
-            "name": recipe.name, "version": recipe.version,
+            "name": recipe.name, "version": recipe.version, "title": recipe.title,
             "objective": recipe.routing.objective or ("" if recipe.origin_runs else recipe.description),
             "source_question": recipe.source_question or (recipe.description if recipe.origin_runs else None),
             "reuse": reuse_contract(recipe, registry=store.registry),
@@ -111,4 +130,5 @@ async def search_recipes(store, provider, credentials, question, goals, inputs, 
             "input_schema": {key: spec.model_dump(mode="json") for key, spec in recipe.inputs.items()}}))
     candidates.sort(key=lambda item: (-item[0], -item[1], item[2]["name"]))
     return {"candidates": [item[2] for item in candidates[:limit]],
-            "guidance": "Compare the executable reuse.procedure and objective with the question. source_question and source_purpose are historical context, not fixed dates or filters. A runtime period may change unless fixed_method_periods constrain a step. An unspecified objective is not a reason by itself to skip a compatible procedure. Candidates do not prove natural-language relevance; never force an unrelated Recipe. When starting without a Recipe, record a skipped recipe_review with a concrete reason for each returned candidate. Partial candidates only cover the listed goals."}
+            "total": len(candidates),
+            "guidance": "These are all Recipes you may run, closest wording first; read each description and procedure and choose by meaning, not by shared words. Compare the executable reuse.procedure and objective with the question. source_question and source_purpose are historical context, not fixed dates or filters. A runtime period may change unless fixed_method_periods constrain a step. An unspecified objective is not a reason by itself to skip a compatible procedure. Candidates do not prove natural-language relevance; never force an unrelated Recipe. When starting without a Recipe, record a skipped recipe_review with a concrete reason for each returned candidate. Partial candidates only cover the listed goals."}

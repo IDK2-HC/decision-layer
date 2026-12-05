@@ -1,7 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "../fixtures/offline-console";
 
 // Run the same checks against Next or the console bundled in the Python wheel.
-const prefix = process.env.DL_TEST_UI_PREFIX || "";
+const prefix = (process.env.PLAYWRIGHT_UI_PREFIX ?? process.env.DL_TEST_UI_PREFIX
+  ?? new URL(process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:5210").pathname).replace(/\/$/, "");
 const stamp = "2026-02-01T00:00:00Z";
 const metric = { ref: "cube://shop/customers/revenue", kind: "measure", title: "Revenue", data_type: "number", public: true };
 const python = { name: "stats.regression_adjustment", version: "2.0.0", kind: "stats", implementation: "python", execution: "dataframe",  description: "Analyze observed relationships.",
@@ -9,16 +11,30 @@ const python = { name: "stats.regression_adjustment", version: "2.0.0", kind: "s
 const skill = { ...python, name: "analysis.drilldown", implementation: "skill", agent_executable: true, data_inputs: {} };
 const guide = { name: skill.name, version: "2.0.0", sha256: "a".repeat(64), enforcement: "advisory", markdown: "# Review groups\nQuery the governed metric.", suggested_methods: [] };
 const source = "def analyze(data):\n    return data\n";
+const methods = [skill, python];
+const tools = methods.map(method => ({
+  name: method.name, title: method.name, version: method.version,
+  implementation: method.implementation, manifest: method,
+}));
+const skillMarkdown = `---\nname: ${python.name}\nversion: ${python.version}\n---\n# Read the regression result\n`;
+const pythonSource = {
+  implementation: "python", version: python.version, content: source, skill_markdown: skillMarkdown,
+  code: { available: true, version: python.version, origin: "managed", authoring_content: source,
+    files: [{ name: "method.py", content: source, sha256: "a".repeat(64) }] },
+  permissions: { write: true }, history: [], space: "analysis",
+};
+
 
 async function setup(page: Page) {
   await page.addInitScript(() => localStorage.setItem("decision-layer.locale", "en"));
   await page.route("**/api/**", route => {
     const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, "");
-    const payload = path === "/methods" ? [skill, python]
+    const payload = path === "/tools" ? { tools, scopes: [] }
+      : path === "/methods" ? methods
       : path === `/methods/${python.name}` ? python
       : path === `/methods/${skill.name}` ? skill
       : path.endsWith("/guide") ? guide
-      : path.endsWith("/source") ? { implementation: "python", version: "2.0.0", content: source, code: { available: true, authoring_content: source, files: [] }, permissions: { edit: true, publish: true }, history: [] }
+      : path === `/methods/${python.name}/source` ? pythonSource
       : path === "/me" ? { subject: "alice" }
       : path === "/project" ? { name: "my_team", path: "/projects/my_team" }
       : path === "/sources/current" ? { provider: "cube", instance: "shop", api_url: "http://localhost:4000", auth_method: "none", service_groups: [], editable: true, environment_overrides: {} }
@@ -42,7 +58,7 @@ test("language switching updates libraries, catalog, project navigation and API 
   await expect(page.getByRole("heading", { name: "Methods", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /OLS regression/ })).toContainText("OLS regression");
   await page.getByRole("textbox", { name: "Search Methods", exact: true }).fill("OLS regression");
-  const reloaded = page.waitForRequest(request => request.url().endsWith("/api/methods") && request.headers()["accept-language"] === "ko");
+  const reloaded = page.waitForRequest(request => request.url().endsWith("/api/tools") && request.headers()["accept-language"] === "ko");
   await language(page, "ko");
   await reloaded;
   // Search includes localized fallback labels and is recomputed on locale changes.
@@ -59,7 +75,7 @@ test("language switching updates libraries, catalog, project navigation and API 
   }
   for (const [path, english, korean] of [
     ["/recipes", "Recipes", "분석 절차"], ["/runs", "Runs", "분석 기록"],
-    ["/catalog", "Metric catalog", "지표 탐색"], ["/sources", "Semantic layer connection", "시맨틱 레이어 연결"],
+    ["/catalog", "Cube catalog", "Cube 카탈로그"], ["/sources", "Semantic layer connection", "시맨틱 레이어 연결"],
   ]) {
     await page.goto(`${prefix}${path}`);
     await expect(page.getByRole("heading", { name: english, exact: true }).first()).toBeVisible();
@@ -71,25 +87,48 @@ test("language switching updates libraries, catalog, project navigation and API 
   }
 });
 
-test("Method inputs, source diff and editor localize without losing unsaved code", async ({ page }) => {
+test("Method source, inputs and AI handoff localize without changing source or prompt context", async ({ page }) => {
   await setup(page);
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes("/api/") && request.method() !== "GET") writes.push(request.url());
+  });
+
   await page.goto(`${prefix}/methods/${python.name}`);
-  await expect(page.getByRole("region", { name: "data", exact: true })).toContainText("Minimum 10 rows.");
-  await noKoreanUI(page);
-  await page.getByRole("tab", { name: "Python code", exact: true }).click();
-  await page.getByRole("button", { name: "Edit Python", exact: true }).click();
-  const changed = `${source}# unsaved edit\n`;
-  await page.getByRole("textbox", { name: "Authorable Python code", exact: true }).fill(changed);
+  await expect(page.getByRole("tab", { name: "method.py", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("Authorable analysis code", { exact: true })).toContainText("def analyze(data)");
+  const edit = page.getByRole("button", { name: "Edit in AI", exact: true });
+  await edit.click();
+  const codex = page.getByRole("link", { name: "Open in Codex", exact: true });
+  const prompt = new URL((await codex.getAttribute("href"))!).searchParams.get("prompt");
+  expect(prompt).toContain(`${python.name}@${python.version}`);
+  expect(prompt).toContain(`${new URL(page.url()).origin}/mcp`);
+  expect(prompt).not.toContain(source);
+
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeFocused();
+  await page.getByRole("tab", { name: "SKILL.md", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Read the regression result", exact: true })).toBeVisible();
   await language(page, "ko");
-  const editor = page.getByRole("textbox", { name: "Python 작성 코드", exact: true });
-  await expect(editor).toContainText("# unsaved edit");
-  await page.getByRole("tab", { name: "변경 비교", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "게시 v2.0.0", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "SKILL.md", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "Read the regression result", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "AI에서 수정", exact: true }).click();
+  const koreanCodex = page.getByRole("link", { name: "Codex에서 열기", exact: true });
+  const koreanPrompt = new URL((await koreanCodex.getAttribute("href"))!).searchParams.get("prompt");
+  expect(koreanPrompt).toContain(`${python.name}@${python.version}`);
+  expect(koreanPrompt).toContain(`${new URL(page.url()).origin}/mcp`);
+  expect(koreanPrompt).not.toContain(source);
+
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "입출력", exact: true }).click();
+  const inputs = page.getByRole("region", { name: "data", exact: true });
+  await expect(inputs).toContainText("최소 10행");
   await language(page, "en");
-  await expect(page.getByRole("heading", { name: "Published v2.0.0", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Method input and output", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(inputs).toContainText("Minimum 10 rows.");
+  await expect(edit).toBeVisible();
   await noKoreanUI(page);
-  await page.getByRole("tab", { name: "Edit", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "Authorable Python code", exact: true })).toContainText("# unsaved edit");
+  expect(writes).toEqual([]);
 });
 
 test("Skill query inspection localizes statuses and dialogs while retaining recorded evidence", async ({ page }) => {

@@ -12,6 +12,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify release repository and main ancestry
+        run: |
+          test "$GITHUB_REPOSITORY" = IDK2-HC/decision-layer
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -41,6 +47,8 @@ jobs:
           "$RUNNER_TEMP/package-qa/bin/python" -m pip install "$(realpath dist/*.whl)" pytest
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/package-qa/bin/python" "$GITHUB_WORKSPACE/scripts/smoke_distribution.py"
+      - name: Test the release wheel in a clean Python and Docker environment
+        run: bash scripts/test-release-wheel.sh dist/*.whl
       - uses: actions/upload-artifact@v4
         with:
           name: distributions

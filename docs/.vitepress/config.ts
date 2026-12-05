@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitepress'
 import { notebookDownloads } from './notebooks.mjs'
 
-const github = 'https://github.com/haechangcho/decision-layer'
+const github = 'https://github.com/IDK2-HC/decision-layer'
 
 function sidebar(locale: '' | 'ko') {
   const ko = locale === 'ko'
@@ -15,13 +15,12 @@ function sidebar(locale: '' | 'ko') {
       item('Connect an AI client', 'AI 도구 연결', '/guides/mcp')
     ] },
     { text: ko ? '분석 사용하기' : 'Use Decision Layer', items: [
-      item('Recipes', 'Recipe 만들기', '/guides/recipes'),
+      item('Author Methods and Recipes', 'Method·Recipe 작성', '/guides/authoring'),
       item('Runs and evidence', '실행 기록과 근거', '/guides/runs')
     ] },
     { text: ko ? 'Method 확장하기' : 'Extend Methods', items: [
-      item('Understand Methods', 'Method 이해하기', '/guides/methods'),
       item('Connect a Python function', 'Python Method 만들기', '/tutorials/write-your-method'),
-      item('Register in a project', '프로젝트에 등록하기', '/guides/method-projects'),
+      item('Project and SDK compatibility', '프로젝트·SDK 호환성', '/guides/method-projects'),
       item('Method API', 'Method API', '/reference/method-contract')
     ] },
     { text: ko ? '제품 개발' : 'Product development', collapsed: true, items: [
@@ -39,7 +38,7 @@ export default defineConfig({
   ignoreDeadLinks: 'localhostLinks',
   srcExclude: [
     'README.md', 'GETTING_STARTED.md', 'MVP_PLAN.md', 'REFERENCES.md',
-    'PRODUCT_CONTEXT.md', 'DECISIONS.md', 'PRD.md',
+    'PRODUCT_CONTEXT.md', 'DECISIONS.md', 'DECISIONS.legacy.md', 'PRD.md',
     'PRODUCT_UX_IMPLEMENTATION_PLAN.ko.md', 'PRODUCT_UX_MILESTONES.ko.md',
     'SOURCE_CONNECTION_DESIGN.ko.md', 'internal/**', 'design/**', 'research/**',
     'assets/README.md',

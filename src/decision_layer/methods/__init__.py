@@ -5,7 +5,7 @@ from .context import ExecutionContext, NeedsInput, Refused, Scope
 from .registry import InvalidBinding, MethodRegistry
 from .inputs import DateRange, Dimension, Entity, Equality, Measure, TimeDimension
 from .authoring import method
-from .output import Estimate, Table, TimeSeries
+from .output import Estimate, Output, Table, TimeSeries
 from .calculation import InputTable, calculation
 from .python import DataInput, python_method
 from .data_input import Column

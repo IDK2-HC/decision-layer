@@ -225,7 +225,7 @@ async def test_duplicate_group_is_refused():
 
 
 async def test_entity_ols_through_mcp_rest_and_worker(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
+    from tests.support.agent import AgentTestClient
     from decision_layer.api.app import create_app
     from decision_layer.settings import Settings
     from decision_layer.mcp import server
@@ -257,7 +257,7 @@ async def test_entity_ols_through_mcp_rest_and_worker(tmp_path, monkeypatch):
         method_modules=("tests.unit.test_column_authoring",),
         recipes_dir=str(tmp_path),
     )
-    with TestClient(create_app(settings, provider)) as client:
+    with AgentTestClient(create_app(settings, provider)) as client:
 
         async def call(verb, path, **kwargs):
             response = client.request(verb, path, **kwargs)
@@ -266,7 +266,7 @@ async def test_entity_ols_through_mcp_rest_and_worker(tmp_path, monkeypatch):
 
         monkeypatch.setattr(server, "_call", call)
         monkeypatch.setattr(server, "METHODS", set())
-        manifest = await server.describe_method(OLS.manifest.name)
+        manifest = await server.get_method(OLS.manifest.name)
         assert manifest["roles"]["entity_id"]["kind"] == "entity"
         run = client.post(
             "/runs",

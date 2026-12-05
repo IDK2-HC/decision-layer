@@ -4,7 +4,7 @@ import threading
 import time
 
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.core.errors import ProviderError
@@ -39,7 +39,7 @@ def setup(cube_meta):
     s = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="s", cube_service_groups=("ecommerce",),
                  database_url="memory", recipes_dir=str(REPO_RECIPES), allow_service_credentials=True,
                  request_wait_seconds=0.2)
-    with TestClient(create_app(s, provider)) as c:
+    with AgentTestClient(create_app(s, provider)) as c:
         yield c, provider
 
 
@@ -121,7 +121,7 @@ async def test_recover_marks_interrupted_runs(cube_meta):
     assert (b.status, b.running) == ("open", None)                # an investigation can continue
 
 
-async def test_mcp_wait_for_run(monkeypatch):
+async def test_mcp_get_run_can_wait(monkeypatch):
     from decision_layer.mcp import server
 
     states = iter([
@@ -139,7 +139,7 @@ async def test_mcp_wait_for_run(monkeypatch):
 
     monkeypatch.setattr(server, "_call", fake_call)
     monkeypatch.setattr(server.asyncio, "sleep", no_sleep)
-    result = await server.wait_for_run("r")
+    result = await server.get_run("r", wait=True)
     assert result["status"] == "open" and result["steps"][0]["result"]["status"] == "success"
     assert result["next"] == {"tools": ["run_step", "complete_run"], "run_id": "r"}
 

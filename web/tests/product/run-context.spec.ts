@@ -50,26 +50,20 @@ test("Recipe reuse shows the current goal rather than historical dates and avoid
   } }));
   await page.goto("/runs/context-run");
   await expect(page.locator("#run-step-detail > p").first()).toContainText("이번 기간 최고 집단을 나머지 집단과 비교");
-  await expect(page.getByRole("region", { name: "Recipe 등록" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Recipe로 등록", exact: true })).toHaveCount(0);
-  const actions = page.locator('footer[aria-label="실행 기록 작업"]');
-  await expect(actions.getByRole("link", { name: "Recipe 보기", exact: true })).toBeVisible();
-  const spacing = await actions.evaluate(element => {
-    const [recipe, share] = [...element.children].map(child => child.getBoundingClientRect());
-    return { gap: share.left - recipe.right, height: share.height };
-  });
-  expect(spacing.gap).toBeGreaterThanOrEqual(12);
-  expect(spacing.height).toBeGreaterThanOrEqual(40);
-  await actions.getByRole("button", { name: "공유 설정", exact: true }).click();
+  await expect(page.getByRole("link", { name: "이 Run으로 Recipe 만들기" })).toHaveCount(0);
+  const header = page.locator('header[aria-label="질문과 실행 정보"]');
+  await expect(header.getByRole("link", { name: /comparison/ })).toHaveAttribute("href", /\/recipes\/comparison$/);
+  await header.getByRole("button", { name: "분석 기록 작업" }).click();
+  await page.getByRole("button", { name: "공유 설정", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "공유 설정", exact: true })).toBeVisible();
 });
 
-test("exploration still offers one-click registration", async ({ page }) => {
+test("exploration offers an editor prefilled from the executed steps", async ({ page }) => {
   await page.route("**/api/runs/context-run", route => route.fulfill({ json: { ...run,
     plan: { ...run.plan, recipe: null }, recipe_snapshot: null,
   } }));
   await page.goto("/runs/context-run");
-  await expect(page.getByRole("button", { name: "Recipe로 등록", exact: true })).toBeEnabled();
+  await expect(page.getByRole("link", { name: "이 Run으로 Recipe 만들기" })).toHaveAttribute("href", /\/recipes\/new\?from_run=context-run&step=0$/);
 });
 
 test("additional exploration can be saved without replacing the used Recipe", async ({ page }) => {
@@ -79,6 +73,5 @@ test("additional exploration can be saved without replacing the used Recipe", as
       { ...run.steps[0], step: { ...step, id: "followup", purpose_context: "procedure" } }],
   } }));
   await page.goto("/runs/context-run");
-  await expect(page.getByRole("heading", { name: "추가 분석을 포함해 새 Recipe로 저장" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Recipe로 등록", exact: true })).toBeEnabled();
+  await expect(page.getByRole("link", { name: "이 Run으로 Recipe 만들기" })).toHaveAttribute("href", /\/recipes\/new\?from_run=context-run&step=0&step=1$/);
 });

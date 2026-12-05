@@ -42,10 +42,7 @@ decision-layer demo
 
 On Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1`.
 
-The demo prepares PostgreSQL, Cube, sample data, and the Decision Layer admin UI. It executes a scripted walkthrough and saves its analysis records. No company data or LLM API key is needed for this walkthrough. The first startup downloads images and the dataset, so allow several minutes.
-
-- **[Recipes](http://127.0.0.1:8000/ui/recipes):** inspect the saved analysis procedure.
-- **[Runs](http://127.0.0.1:8000/ui/runs):** open the January and February analyses and inspect their results and queries.
+The demo loads Complete Journey into PostgreSQL and starts Cube, Web, and the isolated Python worker. Allow time for the initial image and data downloads. Open the seeded four-step campaign tutorial from the Recipe list.
 
 Press `Ctrl+C` to stop. Run `decision-layer demo` from the same directory to restart with your data and records preserved.
 
@@ -55,42 +52,14 @@ Press `Ctrl+C` to stop. Run `decision-layer demo` from the same directory to res
 
 Use Claude Code, Codex, or another MCP client to ask your own questions. Model access is configured in your AI client.
 
-Keep the demo running. In another terminal, activate the **same virtual environment**, then register the MCP adapter with your client.
-
-<details>
-<summary><strong>Claude Code</strong></summary>
-
-```bash
-claude mcp add --scope user \
-  --env DL_API_URL=http://127.0.0.1:8000 \
-  --env DL_WEB_URL=http://127.0.0.1:8000/ui \
-  --transport stdio decision-layer -- "$(command -v decision-layer-mcp)"
-```
-
-</details>
-
-<details>
-<summary><strong>Codex</strong></summary>
-
-```bash
-codex mcp add decision-layer \
-  --env DL_API_URL=http://127.0.0.1:8000 \
-  --env DL_WEB_URL=http://127.0.0.1:8000/ui \
-  -- "$(command -v decision-layer-mcp)"
-```
-
-</details>
-
-Restart the AI client. Ask it to show the available metrics and analysis methods, then try the sample question above. Open the Run link in its answer to inspect the execution.
-
-[Claude Desktop, connection settings, and troubleshooting →](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/mcp.md)
+Use the MCP connection command printed by the running demo. Ask your Agent to run the tutorial for **campaign 8 in January–June 2001** and compare the subsequent receipts of the two household groups after adjusting for prior shopping. Open the Run link to inspect the selection, handoffs, queries, and OLS result.
 
 ## Why use Decision Layer?
 
 - **Put your team's analytical know-how to work.** Specify the metrics to examine, comparison periods, investigation steps, and rules for choosing what to inspect next.
 - **Reuse reviewed Python calculations.** Register your existing analysis or model inference code as a Method. Agents select the inputs and call the registered implementation.
 - **Make the analysis inspectable.** Runs retain the applied inputs, Method and Recipe versions, query attempts, results, and validation. Queries that fail remain part of the record.
-- **Use the same analysis across interfaces.** Web, Python, REST, and MCP share the execution model. Your team can maintain one implementation for people, apps, and agents.
+- **Reuse a single definition.** Web compiles and saves Recipes. Agents execute through MCP, and Web shows recorded evidence.
 
 A semantic layer defines what a metric means and who can query it. Decision Layer adds how your team investigates it. Metric formulas, joins, and data-access rules stay in the semantic layer.
 
@@ -98,7 +67,7 @@ A semantic layer defines what a metric means and who can query it. Decision Laye
 
 ```mermaid
 flowchart LR
-    A["AI agent / app"] <-->|"MCP or REST"| B["Decision Layer<br/>Methods · Recipes · Runs"]
+    A["AI agent"] <-->|"MCP"| B["Decision Layer<br/>Methods · Recipes · Runs"]
     B <-->|"Governed queries"| C["Semantic layer<br/>Cube"]
     C <--> D["Your database / warehouse"]
 ```
@@ -115,74 +84,7 @@ Skills can supply analytical guidance, and Decision Layer can expose a saved Rec
 
 ## Add your own analysis
 
-In another terminal, activate the same virtual environment and create a project for your team's definitions. The demo can keep running:
-
-```bash
-decision-layer init my_team
-cd my_team
-decision-layer new python rank_groups
-```
-
-Replace `methods/rank_groups/method.py` with a calculation and its data requirements:
-
-```python
-from decision_layer.methods import Column, DataInput, python_method
-
-
-def rank_groups(data, descending=True):
-    """Rank observed groups by a selected metric, retaining ties."""
-    return data.assign(
-        rank=data["value"].rank(method="min", ascending=not descending)
-    )
-
-
-METHOD = python_method(
-    rank_groups,
-    name="my_team.rank_groups",
-    version="1.0.0",
-    inputs={
-        "data": DataInput(
-            columns={
-                "value": Column(source="measure"),
-                "group": Column(source="dimension"),
-            }
-        )
-    },
-)
-```
-
-When using this Method, select a measure for `value` and a dimension for `group` from the connected semantic catalog. Decision Layer queries the governed data, calls your function, and records the execution.
-
-```bash
-decision-layer check
-decision-layer list
-```
-
-The new project's Methods are separate from the demo. Start its server on another port so both can stay running:
-
-```bash
-decision-layer serve --reload --port 8001
-```
-
-Open [this project's admin UI](http://127.0.0.1:8001/ui/). To use it through MCP, update the client's `DL_API_URL` to `http://127.0.0.1:8001` and `DL_WEB_URL` to `http://127.0.0.1:8001/ui`. If you prefer the default port 8000, stop the demo before starting `decision-layer serve --reload`.
-
-[Connect Cube](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/cube.md), then choose the Method in the admin UI or ask your connected agent to use it. Review and test changes to the function before using them in a recurring analysis.
-
-Your project keeps editable definitions together:
-
-```text
-my_team/
-├── decision-layer.yaml
-├── methods/
-│   ├── metric_lookup/SKILL.md
-│   ├── drilldown/SKILL.md
-│   └── rank_groups/method.py
-└── recipes/
-```
-
-Keep these files in Git. Use **Register as Recipe** on a completed Run to save a procedure for reuse, or create a Recipe in the admin UI. Connect selected results to later steps explicitly when they should determine the next query.
-
-[Project guide](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/method-projects.md) · [Create a Recipe](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/recipes.md) · [Python authoring workshop](https://github.com/IDK2-HC/decision-layer/tree/main/examples/methods/authoring)
+Describe the procedure and output in `SKILL.md`. For a Python calculation, put `analyze(data)` in `method.py`. Have your Agent save the reviewed sources with `save_method`, then use the Method in a Recipe. Web checks the plan and saves the Recipe. Run it in your Agent and inspect the recorded evidence in Web.
 
 ## Current scope
 

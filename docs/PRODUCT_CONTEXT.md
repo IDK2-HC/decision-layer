@@ -1,5 +1,12 @@
 # Product context
 
+The current hosted product exposes 20 default MCP tools. Web saves and compiles
+Recipes using the catalog and reads persisted Run evidence. Agent execution,
+period decisions, Skill queries and completion share the guarded MCP dispatch.
+Plain Python Methods pair a SKILL.md with an ordinary analyze function and execute
+in the isolated worker. This current contract supersedes older authoring and
+execution descriptions below. See [ADR-174](DECISIONS.md#adr-174--run-execution-is-granted-by-the-mcp-transport).
+
 Decision Layer is an open-source analytics knowledge and execution layer above a
 semantic layer. It makes organizational analytical procedures executable, inspectable,
 versionable and reusable by people and AI agents.

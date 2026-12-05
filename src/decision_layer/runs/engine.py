@@ -16,12 +16,13 @@ shown to a viewer whose own catalog includes every semantic object it used.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
 from ..core.errors import DecisionLayerError
 from ..core.ids import new_id, recipe_ref
 from ..core.models import (
+    AgentSelectionChoice,
     AnalysisGoal,
     AnalysisPlan,
     CallerInfo,
@@ -48,7 +49,7 @@ from ..semantic.provider import Credentials, SemanticProvider
 from ..validation import builtin as v
 from .jobs import JobRunner
 from .policy import remaining_queries
-from .store import RunStore
+from .store import RunStore, UnknownRun
 from ..i18n import _
 
 from .errors import (
@@ -64,6 +65,7 @@ from .policy import DEFAULT_MAX_STEPS, DEFAULT_MAX_QUERIES, enforce_step
 from .access import _owns, _shared_with, owned_run, visible_run
 from .context import create_context
 from .steps import _record, execute_step
+from ..spaces.models import require_space, can_read
 
 
 class RunEngine:
@@ -85,6 +87,7 @@ class RunEngine:
         self.jobs = jobs or JobRunner()
         self.policy = policy or ExecutionPolicy()
         self._scope_locks: dict[str, asyncio.Lock] = {}
+        self.team_library = None
 
     def _prepare_scope(self, run: Run, scope: dict[str, Any]) -> None:
         defaults = (
@@ -92,10 +95,76 @@ class RunEngine:
             if run.recipe_snapshot and run.recipe_snapshot.default_scope
             else None
         )
+        # A question without a period falls back to what the Recipe's tools declare (ADR-164):
+        # tools that compare whole weeks default to the last closed week, whole months to the last month.
+        if not (defaults and (defaults.get("period") or defaults.get("date_range"))):
+            preset = self._declared_period(run.recipe_snapshot)
+            if preset:
+                defaults = {**(defaults or {}), "period": {"mode": "relative", "preset": preset, "timezone": "Asia/Seoul"}}
         try:
             run.plan.scope, run.scope_resolution = resolve_scope(
                 scope, defaults, self.policy
             )
+            recipe = run.recipe_snapshot
+            expressions = _period_expressions(recipe) if recipe and recipe.mode == "pipeline" else []
+            if recipe and (expressions or recipe.evaluation_week):
+                # The question sets the period; steps compute theirs from it (ADR-157).
+                current = run.plan.scope
+                date_ref = recipe.default_scope.time_dimension if recipe.default_scope else None
+                if current.get("time_dimension") not in (None, date_ref):
+                    raise ValueError(_("This procedure uses a separate date field for each dataset. Remove time_dimension from the Run scope."))
+                current["time_dimension"] = date_ref
+                mode = current["period"]["mode"]
+                if mode == "all":
+                    raise ValueError(_("Set an analysis period. If the question has no period, follow the procedure's guidance."))
+                if mode == "range":
+                    from zoneinfo import ZoneInfo
+                    from ..recipes import periods as recipe_periods
+                    first, last = map(date.fromisoformat, current["date_range"])
+                    legacy_unit = recipe.evaluation_week.unit if recipe.evaluation_week and recipe.evaluation_week.history_parameter else None
+                    if legacy_unit and not recipe_periods.aligned(first, last, legacy_unit):
+                        raise ValueError(_("Use one full calendar month as the evaluation period.") if legacy_unit == "month"
+                                         else _("Use a full Monday–Sunday week as the evaluation period."))
+                    unit = legacy_unit or ("week" if recipe_periods.aligned(first, last, "week")
+                                           else "month" if recipe_periods.aligned(first, last, "month") else None)
+                    today = datetime.now(ZoneInfo("Asia/Seoul")).date()
+                    inputs = current.setdefault("inputs", {})
+                    run.scope_resolution["today"] = today.isoformat()
+                    if expressions or not legacy_unit:
+                        resolved = {expr: recipe_periods.resolve(expr, first, last, today=today) for expr in expressions}
+                        past = [start for expr, (start, end) in resolved.items() if end <= last and expr.strip() != "today"]
+                        earliest = min([first, *past])
+                        run.scope_resolution["periods"] = {expr: [a.isoformat(), b.isoformat()] for expr, (a, b) in resolved.items()}
+                        for name, expr in recipe.periods.items():  # Run snapshots taken before ADR-156
+                            inputs[name] = run.scope_resolution["periods"][expr]
+                        run.scope_resolution["lookback_weeks"] = (first - earliest).days // 7
+                    else:
+                        # Legacy weekly Recipes: fixed names filled when declared as hidden inputs.
+                        weeks = recipe.evaluation_week.weeks(recipe.steps)
+                        earliest = first - timedelta(weeks=weeks)
+                        run.scope_resolution["lookback_weeks"] = weeks
+                        derived = {
+                            "week": (first, last),
+                            "previous_week": (first - timedelta(weeks=1), first - timedelta(days=1)),
+                            "history": (earliest, first - timedelta(days=1)),
+                            "next_week": (last + timedelta(days=1), last + timedelta(weeks=1)),
+                            "today": (today, today),
+                        }
+                        for key, (start, end) in derived.items():
+                            if key in recipe.inputs and inputs.get(key) is None:
+                                inputs[key] = [start.isoformat(), end.isoformat()]
+                        run.scope_resolution["derived_inputs"] = {
+                            key: inputs[key] for key in derived if key in recipe.inputs
+                        }
+                    query_range = [earliest.isoformat(), last.isoformat()]
+                    period = PeriodChoice.model_validate({**current["period"], "date_range": query_range})
+                    if issue := self.policy.issue(period):
+                        raise ValueError(issue)
+                    # Key kept for stored Runs; it is the Run's analysis period, whatever its length.
+                    run.scope_resolution["evaluation_week"] = [first.isoformat(), last.isoformat()]
+                    run.scope_resolution["evaluation_unit"] = unit
+                    current["period"] = period.model_dump(mode="json")
+                    current["date_range"] = query_range
         except ValueError as exc:
             raise InvalidBinding(str(exc)) from exc
         run.execution_policy = self.policy
@@ -113,6 +182,11 @@ class RunEngine:
             steps = [PlanStep.model_validate(pending["step"])]
         else:
             steps = []
+        if (steps and run.recipe_snapshot and not run.recipe_snapshot.semantic_scope.primary_metric
+                and not run.plan.scope.get("filters") and not run.plan.scope.get("time_dimension")
+                and all(not self.registry.get(step.method, step.method_version).manifest.roles
+                        and not self.registry.get(step.method, step.method_version).manifest.requires_period for step in steps)):
+            return False
         for step in steps:
             manifest = self.registry.get(step.method, step.method_version).manifest
             fixed = (
@@ -133,7 +207,8 @@ class RunEngine:
                         "This analysis needs a date range. Choose its start and end dates."
                     )
         field, candidates = "period", []
-        if not issue and choice.mode == "range":
+        pipeline = bool(run.recipe_snapshot and run.recipe_snapshot.mode == "pipeline")
+        if not issue and choice.mode == "range" and not (pipeline and not run.plan.scope.get("time_dimension")):
             first = steps[0] if steps else None
             metric = first.bindings.get("metric") if first else None
             if metric == "$scope.primary_metric" or not metric:
@@ -282,6 +357,7 @@ class RunEngine:
         recipe_review: list[RecipeReview] | None = None,
         retry_of: RunRetryLink | None = None,
         guide: str | None = None,
+        space: str | None = None,
         title: str | None = None,
     ) -> Run:
         if origin == "mcp" and not (question and question.strip()):
@@ -298,6 +374,21 @@ class RunEngine:
                 raise InvalidBinding(_("guide must name a registered Skill Method"))
             guidance = [selected.guide.model_copy(deep=True)]
         rec = self.recipes.get(recipe) if recipe else None
+        require_space(caller, rec.space if rec else None)
+        if rec:
+            await self._check_compiled_recipe(rec, creds)
+            from ..recipes.compiler import verify_invocation_filters
+
+            verify_invocation_filters(rec, self.registry, scope.get("filters") or [])
+        guidance.extend(self._recipe_guides(rec, caller))
+        guide_space = self.registry.get(guide).manifest.space if guide else None
+        scopes = {value for value in (space, rec.space if rec else None, guide_space) if value}
+        if len(scopes) > 1:
+            raise InvalidBinding(_("Use one space per analysis."))
+        space = next(iter(scopes), None)
+        require_space(caller, space)
+        team_context = await self.team_library.context(caller, space) if space and self.team_library else {}
+        notes = team_context.get('notes', [])
         goals = goals or []
         if origin == "mcp" and not goals:
             raise AnalysisContractError(
@@ -315,14 +406,13 @@ class RunEngine:
         if rec and origin == "mcp" and not recipe_selection:
             raise AnalysisContractError(
                 _("Record why this Recipe fits and which goals it covers."),
-                next_tool="start_run",
+                next_tool="start_analysis",
             )
         if rec:
             from ..recipes.routing import compatibility, semantic_refs
 
-            await self.provider.resolve(
-                sorted(semantic_refs(rec.model_dump(mode="json"))), creds
-            )
+            if refs := sorted(semantic_refs(rec.model_dump(mode="json"))):
+                await self.provider.resolve(refs, creds)
             selected_ids = (
                 recipe_selection.goal_ids
                 if recipe_selection
@@ -363,6 +453,7 @@ class RunEngine:
                     goals,
                     scope.get("inputs") or {},
                     5,
+                    visible_recipe=lambda r: can_read(caller, r.space),
                 )
             )["candidates"]
             by_ref = {item.recipe: item for item in reviews}
@@ -421,7 +512,10 @@ class RunEngine:
             *(Filter.model_validate(f) for f in scope.get("filters") or []),
         ]
         run = Run(
+            space=space,
             title=title,
+            team_notes=notes,
+            team_notes_omitted=team_context.get('omitted_notes', 0),
             id=new_id("run"),
             caller=caller,
             origin=origin,
@@ -472,6 +566,24 @@ class RunEngine:
         await self._run_job(run.id, pipeline, wait)
         return await self.store.get(run.id)
 
+    def _recipe_guides(self, recipe, caller):
+        if not recipe:
+            return []
+        snapshots = []
+        refs = list(recipe.guides)
+        if recipe.answer and all(ref.name != recipe.answer.method for ref in refs):
+            from ..core.models import GuideReference
+            answer = self.registry.get(recipe.answer.method, recipe.answer.version)
+            refs.append(GuideReference(name=answer.manifest.name, version=answer.manifest.version))
+        for ref in refs:
+            method = self.registry.get(ref.name, ref.version)
+            group = method.manifest.space or getattr(method, "definition_group", None)
+            if method.manifest.implementation != "skill" or (group and group != recipe.space):
+                raise InvalidBinding(_("Choose a Skill available to this Recipe's team."))
+            require_space(caller, group)
+            snapshots.append(method.guide.model_copy(deep=True))
+        return snapshots
+
     async def use_recipe(
         self,
         creds: Credentials,
@@ -488,15 +600,26 @@ class RunEngine:
             if run.status != "open" or run.running or run.recipe_snapshot:
                 raise RunBusy(_("This Run cannot start another Recipe."))
             rec = self.recipes.get(recipe)
+            require_space(caller, rec.space)
+            await self._check_compiled_recipe(rec, creds)
+            from ..recipes.compiler import verify_invocation_filters
+
+            verify_invocation_filters(rec, self.registry, run.plan.scope.get("filters") or [])
+            if run.space and rec.space and run.space != rec.space:
+                raise InvalidBinding(_("Use a Recipe from this analysis space."))
+            if rec.space and not run.space:
+                run.space = rec.space
+                context = await self.team_library.context(caller, rec.space) if self.team_library else {}
+                run.team_notes = context.get('notes', [])
+                run.team_notes_omitted = context.get('omitted_notes', 0)
             if rec.mode != "pipeline":
                 raise InvalidBinding(
                     _("Only a pipeline Recipe can be attached to an existing exploration.")
                 )
             from ..recipes.routing import compatibility, semantic_refs
 
-            await self.provider.resolve(
-                sorted(semantic_refs(rec.model_dump(mode="json"))), creds
-            )
+            if refs := sorted(semantic_refs(rec.model_dump(mode="json"))):
+                await self.provider.resolve(refs, creds)
             if not selection.goal_ids or set(selection.goal_ids) - {
                 goal.id for goal in run.goals
             }:
@@ -524,7 +647,12 @@ class RunEngine:
                 raise InvalidBinding(
                     _("This Recipe requires different shared filters. Start a new Run.")
                 )
+            run.method_guides.extend(self._recipe_guides(rec, caller))
+            if rec.evaluation_week and (run.steps or run.query_attempts or run.validation_queries):
+                raise InvalidBinding(_("Start a new Run to use the evaluation week's comparison window."))
             run.recipe_snapshot = rec.model_copy(deep=True)
+            if rec.evaluation_week:
+                self._prepare_scope(run, run.plan.scope)
             run.recipe_selection = selection
             run.plan.recipe = recipe_ref(rec.name, rec.version)
             run.recipe_review.append(
@@ -589,6 +717,11 @@ class RunEngine:
         wait: float | None = None,
         origin: Literal["python", "api", "web", "mcp"] = "python",
     ) -> Run:
+        require_space(caller, recipe.space)
+        await self._check_compiled_recipe(recipe, creds)
+        from ..recipes.compiler import verify_invocation_filters
+
+        verify_invocation_filters(recipe, self.registry, scope.get("filters") or [])
         if (
             recipe.mode != "pipeline"
             or step_index < 0
@@ -607,11 +740,16 @@ class RunEngine:
             *recipe.semantic_scope.required_filters,
             *(Filter.model_validate(value) for value in scope.get("filters") or []),
         ]
+        context = await self.team_library.context(caller, recipe.space) if recipe.space and self.team_library else {}
         run = Run(
+            space=recipe.space,
+            team_notes=context.get('notes', []),
+            team_notes_omitted=context.get('omitted_notes', 0),
             id=new_id("run"),
             caller=caller,
             origin=origin,
             preview=True,
+            method_guides=self._recipe_guides(recipe, caller),
             recipe_snapshot=recipe,
             plan=AnalysisPlan(
                 scope={
@@ -623,15 +761,12 @@ class RunEngine:
             running=RunningJob(kind="preview", method=recipe.steps[step_index].method),
         )
         self._prepare_scope(run, run.plan.scope)
-        if await self._pause(creds, run, {"kind": "preview", "step_index": step_index}):
-            await self.store.save(run)
-            return run
+        paused = await self._pause(creds, run, {"kind": "preview", "step_index": step_index})
+
         await self.store.save(run)
-        await self._run_job(
-            run.id,
-            lambda current: self._preview_steps(creds, current, step_index),
-            wait,
-        )
+        if paused:
+            return run
+        await self._run_job(run.id, lambda current: self._preview_steps(creds, current, step_index), wait)
         return await self.store.get(run.id)
 
     async def step(
@@ -643,13 +778,14 @@ class RunEngine:
         wait: float | None = None,
         author: ExecutionAuthor | None = None,
         input_maps: dict | None = None,
+        selection_choices: dict[str, AgentSelectionChoice] | None = None,
     ) -> tuple[Run, Result | None]:
         async with self._scope_locks.setdefault(run_id, asyncio.Lock()):
             return await self._step(
-                creds, caller, run_id, step, wait, author, input_maps
+                creds, caller, run_id, step, wait, author, input_maps, selection_choices
             )
 
-    async def _step(self, creds, caller, run_id, step, wait, author, input_maps=None):
+    async def _step(self, creds, caller, run_id, step, wait, author, input_maps=None, selection_choices=None):
         run = await self._owned(run_id, caller)
         if run.active_skill_step:
             raise RunBusy(
@@ -657,7 +793,8 @@ class RunEngine:
                 step_id=run.active_skill_step,
             )
         if input_maps:
-            self._enforce(run, step, check_budget=False, check_step_limit=False)
+            if not run.awaiting_wiring:
+                self._enforce(run, step, check_budget=False, check_step_limit=False)
             from ..methods.invocation import invocation_inputs
 
             step = step.model_copy(
@@ -669,6 +806,15 @@ class RunEngine:
                     )
                 }
             )
+        if run.awaiting_wiring:
+            if step.id == run.awaiting_wiring["step_id"]:
+                return await self._wire(creds, run, step, wait, author, selection_choices or {})
+            raise RunBusy(
+                _("Connect Recipe step {step} first. Its inputs are in awaiting_wiring.", step=run.awaiting_wiring["step_id"]),
+                step_id=run.awaiting_wiring["step_id"],
+            )
+        if selection_choices:
+            raise InvalidBinding(_("This Run is not waiting for a shared selection."))
         if step.id:
             for record in run.steps:
                 if record.step.id == step.id:
@@ -861,7 +1007,7 @@ class RunEngine:
             or run.steps
             and not conclusion.findings
             or any(
-                not finding.text.strip() or not finding.step_indices
+                not finding.text.strip() or not (finding.step_indices or finding.trial_ids)
                 for finding in conclusion.findings
             )
         ):
@@ -886,6 +1032,7 @@ class RunEngine:
             validate_outcomes(run, conclusion)
         if unavailable_without_query:
             run.needs_input, run.pending_execution = None, None
+        run.awaiting_wiring = None  # a Run reported as stopped keeps its record, not its wait
         run.conclusion = (
             conclusion.model_copy(update={"source": "caller"}) if conclusion else None
         )
@@ -919,12 +1066,14 @@ class RunEngine:
                 ),
                 next_tool="start_analysis",
             )
-        self.registry.plannable(
+        method = self.registry.plannable(
             step.method, step.method_version
         )  # unknown names fail before anything is stored
+        require_space(caller, method.manifest.space)
         run = Run(
-            title=title,
             id=new_id("run"),
+            title=title,
+            space=method.manifest.space,
             caller=caller,
             origin=origin,
             author=author,
@@ -992,7 +1141,10 @@ class RunEngine:
 
     # ── access ────────────────────────────────────────────────────────────
     async def get(self, creds: Credentials, caller: CallerInfo, run_id: str) -> Run:
-        return await visible_run(self.store, self.provider, creds, caller, run_id)
+        run = await visible_run(self.store, self.provider, creds, caller, run_id)
+        if run.caller.subject != caller.subject:
+            require_space(caller, run.space or (run.recipe_snapshot.space if run.recipe_snapshot else None))
+        return run
 
     async def list(
         self, caller: CallerInfo, limit: int = 50, recipe: str | None = None
@@ -1053,7 +1205,9 @@ class RunEngine:
         await self.store.delete(run_id)
 
     async def _owned(self, run_id: str, caller: CallerInfo) -> Run:
-        return await owned_run(self.store, run_id, caller)
+        run = await owned_run(self.store, run_id, caller)
+        require_space(caller, run.space or (run.recipe_snapshot.space if run.recipe_snapshot else None))
+        return run
 
     # ── jobs ──────────────────────────────────────────────────────────────
     async def _run_job(self, run_id: str, body, wait: float | None):
@@ -1096,6 +1250,9 @@ class RunEngine:
 
     # ── internals ─────────────────────────────────────────────────────────
     async def _pipeline(self, creds: Credentials, run: Run) -> None:
+        from ..recipes.handoffs import infer_port_handoffs
+        from ..recipes.wiring import infer_ranked_handoff, wiring_request
+
         for index, saved_step in enumerate(run.recipe_snapshot.steps):
             step = saved_step
             aliases = run.recipe_invocation.step_id_map if run.recipe_invocation else {}
@@ -1105,6 +1262,7 @@ class RunEngine:
                         "id": aliases[saved_step.id or f"step_{index + 1}"],
                         "bindings": _recipe_aliases(saved_step.bindings, aliases),
                         "params": _recipe_aliases(saved_step.params, aliases),
+                        "uses": [aliases.get(sid, sid) for sid in saved_step.uses],
                     }
                 )
             if run.skill_preview_limit is not None and index > run.skill_preview_limit:
@@ -1120,6 +1278,13 @@ class RunEngine:
                     continue
                 return
             try:
+                step = infer_port_handoffs(run, step, index, self.registry)
+                step, inferred = infer_ranked_handoff(run, step, index, self.registry)
+                if self._open(run, step, inferred):
+                    # The agent connects this step's open inputs with run_step, then the pipeline resumes (ADR-154).
+                    step = step.model_copy(update={"id": step.id or f"step_{index + 1}"})
+                    run.awaiting_wiring = wiring_request(run, step, index, self.registry, inferred)
+                    return
                 result = await self._execute(creds, run, step, origin="recipe")
             except (
                 DecisionLayerError
@@ -1134,19 +1299,36 @@ class RunEngine:
         else:
             if run.recipe_invocation:
                 run.recipe_invocation.completed = True
-            if run.origin != "mcp" and not run.interactive:
+            if run.preview or (run.origin != "mcp" and not run.interactive):
                 run.status, run.finished_at = "completed", _now()
         run.ensure_conclusion()
 
     async def _preview_steps(
         self, creds: Credentials, run: Run, step_index: int
     ) -> None:
+        from ..recipes.wiring import fixed_parameters, missing_required_filters
+
         run.validation = await self._recipe_validators(creds, run)
-        if any(
+        recipe = run.recipe_snapshot
+        agent_selects = any(ref.select == "agent" for ref in recipe.selections.values())
+        steps = recipe.steps[:step_index + 1]
+        inferred_choices = not recipe.selections and any(
+            (step.uses or (step.purpose or "").strip())
+            and missing_required_filters(step, self.registry.get(step.method, step.method_version).manifest,
+                                         fixed_parameters(recipe, step))
+            for step in steps
+        )
+        planned_ports = any(
+            spec.result_port
+            for step in steps for spec in self.registry.get(step.method, step.method_version).manifest.parameters.values()
+        )
+        if (agent_selects or inferred_choices or planned_ports) and not run.recipe_invocation:
+            run.recipe_invocation = RecipeInvocation(recipe=recipe_ref(recipe.name, recipe.version))
+        if agent_selects or inferred_choices or any(
             self.registry.get(
                 step.method, step.method_version
             ).manifest.agent_executable
-            for step in run.recipe_snapshot.steps[: step_index + 1]
+            for step in steps
         ):
             run.skill_preview_limit = step_index
             await self._pipeline(creds, run)
@@ -1175,6 +1357,72 @@ class RunEngine:
             check_step_limit=check_step_limit,
         )
 
+    def _declared_period(self, recipe) -> str | None:
+        """last_complete_week / last_complete_month when every whole-period table of the Recipe agrees."""
+        if not recipe or recipe.mode != "pipeline":
+            return None
+        units = set()
+        for step in recipe.steps:
+            try:
+                manifest = self.registry.get(step.method, step.method_version).manifest
+            except DecisionLayerError:
+                continue
+            units.update(spec.whole_period for spec in manifest.data_inputs.values() if spec.whole_period)
+        return {"week": "last_complete_week", "month": "last_complete_month"}.get(units.pop()) if len(units) == 1 else None
+
+    def _open(self, run: Run, step: PlanStep, inferred=None) -> bool:
+        from ..recipes.wiring import fixed_parameters, open_inputs, pending_agent_selections
+
+        try:
+            manifest = self.registry.get(step.method, step.method_version).manifest
+        except DecisionLayerError:
+            return False  # an uninstalled Method fails as written
+        return bool(open_inputs(step, manifest, fixed_parameters(run.recipe_snapshot, step))
+                    or pending_agent_selections(run, step, inferred))
+
+    async def _wire(self, creds, run: Run, step: PlanStep, wait, author, selection_choices):
+        """Run the Recipe step the agent connected, then continue the pipeline."""
+        from ..recipes.handoffs import infer_port_handoffs
+        from ..recipes.wiring import infer_ranked_handoff, record_agent_selections, wire
+
+        if run.status != "open":
+            raise RunClosed(_("The run is already {status}", status=run.status), run_id=run.id)
+        if run.running:
+            raise RunBusy(_("The previous step is still running. Request the next step when it has finished"), run_id=run.id)
+        request = run.awaiting_wiring
+        index = request["step_index"]
+        saved = run.recipe_snapshot.steps[index]
+        aliases = run.recipe_invocation.step_id_map if run.recipe_invocation else {}
+        if aliases:
+            saved = saved.model_copy(update={"bindings": _recipe_aliases(saved.bindings, aliases),
+                                             "params": _recipe_aliases(saved.params, aliases),
+                                             "uses": [aliases.get(sid, sid) for sid in saved.uses]})
+        saved = saved.model_copy(update={"id": request["step_id"]})
+        saved = infer_port_handoffs(run, saved, index, self.registry)
+        saved, inferred = infer_ranked_handoff(run, saved, index, self.registry)
+        manifest = self.registry.get(saved.method, saved.method_version).manifest
+        wired = wire(run, request, saved, step, manifest, inferred)
+        self._enforce(run, wired)
+        chosen = record_agent_selections(run, saved, selection_choices, set(request.get("selections", {})), inferred)
+        if chosen:
+            run.recipe_invocation.selection_choices.update(chosen)
+        run.running, run.error = RunningJob(kind="step", method=wired.method), None
+        run.active_step = wired.model_copy(deep=True)
+        await self.store.save(run)
+
+        async def body(current: Run):
+            result = await self._execute(creds, current, wired, origin="recipe", author=author)
+            record = next((r for r in reversed(current.steps) if r.step.id == wired.id), None)
+            if record:
+                record.agent_wired = True
+            current.awaiting_wiring = None
+            if result.status == "success":
+                await self._pipeline(creds, current)
+            return result
+
+        _done, result = await self._run_job(run.id, body, wait)
+        return await self.store.get(run.id), result
+
     async def _execute(
         self,
         creds: Credentials,
@@ -1189,6 +1437,15 @@ class RunEngine:
 
     async def _context(self, creds: Credentials, run: Run) -> ExecutionContext:
         return await create_context(self.provider, self.store, self.policy, creds, run)
+
+    async def _check_compiled_recipe(self, recipe: Recipe, creds: Credentials) -> None:
+        from ..recipes.compiler import natural_recipe, verify_identity
+        from ..recipes.drift import check_catalog
+
+        if natural_recipe(recipe, self.registry):
+            verify_identity(recipe, self.registry)
+            refresh = getattr(self.provider, "refresh_catalog", None) or self.provider.discover
+            check_catalog(recipe, await refresh(creds))
 
     async def _recipe_validators(
         self, creds: Credentials, run: Run
@@ -1231,8 +1488,27 @@ class RunEngine:
         return out
 
 
+def _period_expressions(recipe: Recipe) -> list[str]:
+    found: list[str] = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            if value.get("source") == "period" and isinstance(value.get("expression"), str):
+                found.append(value["expression"])
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for step in recipe.steps:
+        walk(step.params)
+    found += list(recipe.periods.values())
+    return list(dict.fromkeys(found))
+
+
 def _resolved(rec: Recipe | None) -> dict[str, str]:
-    return {"primary_metric": rec.semantic_scope.primary_metric} if rec else {}
+    return {"primary_metric": rec.semantic_scope.primary_metric} if rec and rec.semantic_scope.primary_metric else {}
 
 
 def _recipe_aliases(value, aliases):

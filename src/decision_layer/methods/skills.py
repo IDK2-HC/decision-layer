@@ -8,7 +8,7 @@ import re
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..core.models import MethodGuide, MethodManifest, RoleSpec, ParamSpec
+from ..core.models import MethodGuide, MethodManifest, ResultOutput, ResultPort, RoleSpec, ParamSpec
 from .base import Method
 
 
@@ -17,20 +17,82 @@ class SkillHeader(BaseModel):
     name: str = Field(pattern=r"^[a-z][a-z0-9_.-]*$")
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
     description: str = Field(min_length=1)
+    label: str = Field(default="", max_length=80)
     suggested_methods: list[str] = Field(default_factory=list)
     query_execution: bool = False
+    require_matched_comparison: bool = False
     roles: dict[str, RoleSpec] = Field(default_factory=dict)
     parameters: dict[str, ParamSpec] = Field(default_factory=dict)
+    # What the Skill hands to later steps (ADR-168); finish_skill_step must fill it from query rows.
+    outputs: dict[str, ResultOutput] = Field(default_factory=dict)
+
+
+def _skill_document(text: str) -> tuple[dict, str]:
+    if len(text.encode()) > 100_000:
+        raise ValueError("Skill exceeds the 100 KB limit")
+    match = re.fullmatch(r"---\r?\n(.*?)\r?\n---\r?\n(.*)", text, re.DOTALL)
+    if not match or not match[2].strip():
+        raise ValueError("Skill needs YAML frontmatter and non-empty Markdown")
+    try:
+        header = yaml.safe_load(match[1])
+    except yaml.YAMLError as exc:
+        raise ValueError("Skill frontmatter must contain valid YAML") from exc
+    if not isinstance(header, dict):
+        raise ValueError("Skill frontmatter must be a YAML mapping")
+    return header, match[2]
+
+
+def _skill_guide(text: str, header: SkillHeader, body: str) -> MethodGuide:
+    return MethodGuide(
+        name=header.name, version=header.version, sha256=sha256(text.encode()).hexdigest(),
+        markdown=body.strip(), suggested_methods=header.suggested_methods,
+    )
+
+
+def python_skill_guide(text: str, name: str, version: str) -> MethodGuide:
+    header, body = _skill_document(text)
+    spec = SkillHeader.model_validate(header)
+    if spec.name != name or spec.version != version:
+        raise ValueError("Bundled SKILL.md name and version must match the Python Method")
+    if any((spec.query_execution, spec.require_matched_comparison, spec.roles, spec.parameters, spec.outputs)):
+        raise ValueError("Bundled SKILL.md is advisory. Declare inputs and outputs in Python.")
+    return _skill_guide(text, spec, body)
+
+
+def revised_python_skill(text: str, version: str) -> str:
+    """Advance the header when a client updates only Python in a bundled Method."""
+    try:
+        header, body = _skill_document(text)
+    except ValueError:
+        return text  # Preserve an incomplete draft so its next check can report the error.
+    if header.get("version") == version:
+        return text
+    header["version"] = version
+    return "---\n" + yaml.safe_dump(header, allow_unicode=True, sort_keys=False) + "---\n" + body
+
+
+def attach_python_skill(method: Method, text: str) -> None:
+    method.guide = python_skill_guide(text, method.manifest.name, method.manifest.version)
+    method.skill_markdown = text
+    if hasattr(method, "source_snapshot"):
+        del method.source_snapshot
 
 
 class SkillMethod(Method):
     def __init__(self, text: str):
-        if len(text.encode()) > 100_000:
-            raise ValueError("Skill exceeds the 100 KB limit")
-        match = re.fullmatch(r"---\r?\n(.*?)\r?\n---\r?\n(.*)", text, re.DOTALL)
-        if not match or not match[2].strip():
-            raise ValueError("Skill needs YAML frontmatter and non-empty Markdown")
-        header = SkillHeader.model_validate(yaml.safe_load(match[1]))
+        header, body = _skill_document(text)
+        header = SkillHeader.model_validate(header)
+        if header.outputs and not header.query_execution:
+            raise ValueError("Only query_execution Skills can declare outputs: they are filled from query rows")
+        if header.require_matched_comparison and (
+            not header.query_execution or (
+                "parameters" in header.model_fields_set and (
+                    "comparison" not in header.parameters
+                    or header.parameters["comparison"].type != "date_range"
+                )
+            )
+        ):
+            raise ValueError("Matched comparisons require a query Skill with a comparison date range")
         # Query Skills share execution inputs. Authors only need to write the
         # procedure; explicit declarations (including {}) keep their contract.
         roles = header.roles
@@ -46,21 +108,25 @@ class SkillMethod(Method):
                 }
             if "parameters" not in header.model_fields_set:
                 parameters = {
-                    "filters": ParamSpec(type="filters", default=[]),
+                    "filters": ParamSpec(type="filters", default=[], label="Conditions"),
                     "population": ParamSpec(type="drill_path", default=[], meaning="comparison_population"),
-                    "comparison": ParamSpec(type="date_range"),
+                    "comparison": ParamSpec(type="date_range", label="Comparison period"),
                 }
         self.source_text = text
-        self.guide = MethodGuide(name=header.name, version=header.version,
-            sha256=sha256(text.encode()).hexdigest(), markdown=match[2].strip(),
-            suggested_methods=header.suggested_methods)
+        self.input_origin = ("skill_defaults" if header.query_execution and "roles" not in header.model_fields_set
+                             else "skill_frontmatter")
+        self.guide = _skill_guide(text, header, body)
         self.manifest = MethodManifest(name=header.name, version=header.version,
-            description=header.description, implementation="skill", execution="agent_guided",
+            description=header.description, label=header.label, implementation="skill", execution="agent_guided",
             kind="query", roles=roles, parameters=parameters,
             agent_executable=header.query_execution, requires_period=header.query_execution,
             requires_capabilities=["aggregate_queries"] if header.query_execution else [],
             selection_outputs=["selected_group"] if header.query_execution else [],
-            outputs=["table"] if header.query_execution else [])
+            outputs=["table"] if header.query_execution else [], result_outputs=header.outputs,
+            result_ports={name: ResultPort(path="primary.data" if index == 0 else f"artifacts.{index - 1}.data",
+                                           label=output.label, type="table")
+                          for index, (name, output) in enumerate(header.outputs.items())},
+            require_matched_comparison=header.require_matched_comparison)
 
     @classmethod
     def from_file(cls, path: str | Path):
@@ -101,7 +167,7 @@ def core_skill_guide():
     """Shared tool protocol, snapshotted separately from the analysis procedure."""
     from importlib.resources import files
     text = (files("decision_layer") / "guides" / "analysis-core.md").read_text(encoding="utf-8")
-    return MethodGuide(name="analysis-core", version="1.2.0",
+    return MethodGuide(name="analysis-core", version="1.2.2",
         sha256=sha256(text.encode()).hexdigest(), markdown=text)
 
 

@@ -1,0 +1,8 @@
+.plan { display: grid; gap: 12px; }
+.plan h2, .plan p { margin: 0; }
+.diagnostics, .steps { display: grid; gap: 8px; list-style: none; padding: 0; margin: 8px 0 0; }
+.diagnostics li, .steps li { display: grid; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.diagnostics > li, .steps > li { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.diagnostics blockquote { border-inline-start: 2px solid var(--line); margin: 0; padding-inline-start: 8px; }
+.diagnostics li > button { justify-self: start; }
+.steps span, .plan h2 + p { color: var(--muted); font-size: .875rem; }

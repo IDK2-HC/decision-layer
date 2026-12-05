@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../fixtures/offline-console";
 
 const metric = "cube://test/orders/revenue";
 const category = "cube://test/products/category";
@@ -25,52 +25,49 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/runs/rules-test/recipe-candidate?*", route => route.fulfill({ json: { recipe, source_run_id: "rules-test", selected_steps: [0, 1, 2], review_notes: ["Fixed groups require review"] } }));
 });
 
-test("one click registers a runtime procedure without opening a review popup", async ({ page }, info) => {
-  let requests = 0;
-  await page.route("**/api/runs/rules-test/recipe", async route => {
-    expect(route.request().postDataJSON()).toEqual({});
-    requests++;
-    await route.fulfill({ json: { ...recipe, name: "runtime-rules", status: "draft" } });
+test("Run opens an editable Recipe proposal without persisting anything", async ({ page }, info) => {
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "GET" && request.url().includes("/api/")) writes.push(request.url());
   });
-  await page.goto("/runs/rules-test");
-  await page.getByRole("button", { name: "Recipe로 등록", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Recipe 초안을 저장했습니다" })).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Recipe 초안 검토", exact: true })).toHaveAttribute("href", "/recipes/runtime-rules/edit");
-  await page.screenshot({ path: info.outputPath("recipe-one-click.png"), fullPage: true });
-  expect(requests).toBe(1);
+  await page.goto("runs/rules-test");
+  await page.getByRole("link", { name: "이 Run으로 Recipe 만들기", exact: true }).click();
+  await expect(page).toHaveURL(/\/recipes\/new/);
+  await expect(page.getByRole("heading", { name: "새 분석 절차", exact: true })).toBeVisible();
+  await expect(page.locator('.react-flow__node[data-id^="step:"]')).toHaveCount(3);
+  expect(writes).toEqual([]);
+  await page.screenshot({ path: info.outputPath("recipe-from-run.png"), fullPage: true });
 });
 
-test("editor preserves a selected source and prevents removing its upstream step", async ({ page }, info) => {
-  const dynamic = { ...recipe, status: "published", steps: steps.map((step, i) => i === 1 ? { ...step, params: { drill_path: source("groups", "path") } } : step) };
-  await page.route("**/api/recipes/rule-test/edit", route => route.fulfill({ json: dynamic }));
-  await page.goto("/recipes/rule-test/edit");
-  const nodes = page.locator("[data-workflow-step]");
-  await expect(nodes).toHaveCount(4);
-  await nodes.nth(2).click();
-  await expect(page.getByLabel("분석 범위 설정 방식")).toHaveCount(0);
-  await expect(page.getByText(/1단계에서 찾은 대상 안에서 분석/)).toBeVisible();
-  await nodes.nth(1).click();
-  await page.getByRole("button", { name: "단계 삭제", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "이전 결과를 참조하는 단계" })).toBeVisible();
-  await expect(nodes).toHaveCount(4);
-  await page.screenshot({ path: info.outputPath("recipe-source-editor.png"), fullPage: true });
+test("the natural editor requires reconnecting a receiving instruction before deleting its source", async ({page}) => {
+  const dynamic = { ...recipe, authoring:"natural", steps: steps.map((step, i) => i === 1
+    ? { ...step, purpose: step.purpose + "\n[[step:groups]]", params: {} } : step) };
+  await page.route("**/api/recipes/rule-test/edit", route => route.fulfill({json:dynamic}));
+  await page.goto("recipes/rule-test/edit");
+  const nodes = page.locator('.react-flow__node[data-id^="step:"]');
+  await expect(nodes).toHaveCount(3);
+  await nodes.first().click();
+  await page.getByRole("button", {name:"단계 삭제", exact:true}).click();
+  await expect(page.getByRole("alert")).toContainText("이전 결과를 참조하는 단계");
+  await expect(nodes).toHaveCount(3);
 });
 
-test("nested source summaries describe the selected member and its parent population", async ({ page }) => {
-  const dynamic = { ...recipe, status: "published", steps: steps.map((step, index) => index === 1 ? { ...step, params: { drill_path: source("groups", "path") } } : index === 2 ? { ...step, params: { subject: source("members", "condition"), peers: source("members", "parents") } } : step) };
-  await page.route("**/api/recipes/rule-test/edit", route => route.fulfill({ json: dynamic }));
-  await page.goto("/recipes/rule-test/edit");
-  await page.locator('[data-workflow-step="step:2"]').click();
-  await expect(page.getByText(/2단계에서 이 단계의 정렬 기준으로 선택한 매장 · 실행마다/)).toBeVisible();
-  await expect(page.getByText(/선택한 매장과 같은 부문 · 실행마다/)).toBeVisible();
-  await expect(page.getByLabel("비교 대상 설정 방식")).toHaveCount(0);
+test("a published legacy Recipe still displays links from recorded typed inputs", async ({page}) => {
+  const dynamic = { ...recipe, status:"published", steps: steps.map((step, index) => index === 1
+    ? { ...step, params: { drill_path: source("groups", "path") } } : step) };
+  await page.route("**/api/recipes/rule-test", route => route.fulfill({json:dynamic}));
+  await page.goto("recipes/rule-test");
+  await expect(page.locator('.react-flow__node[data-id^="step:"]')).toHaveCount(3);
+  await expect(page.locator(".react-flow")).toBeVisible();
+  await expect(page.locator('path[id="narrow:0:1:drill_path"]')).toHaveAttribute("d", /^M.+ C/);
+  await expect(page.getByRole("button", {name:"Recipe 편집", exact:true})).toHaveCount(0);
 });
 
 test("the schedule request hands off to the configured local MCP client", async ({ page }) => {
   await page.route("**/api/recipes/rule-test", route => route.fulfill({ json: { ...recipe, status: "published" } }));
   await page.goto("/recipes/rule-test");
-  await page.getByRole("button", { name: "정기 실행 등록" }).click();
+  await page.getByRole("button", { name: "실행", exact: true }).click();
+  await page.getByRole("dialog", { name: "실행", exact: true }).getByRole("button", { name: "정기 실행 등록" }).click();
   const dialog = page.getByRole("dialog", { name: "정기 실행 등록" });
   await dialog.getByLabel("요일").selectOption({ label: "수요일" });
   await dialog.getByLabel("시간", { exact: true }).fill("14:30");
@@ -83,8 +80,8 @@ test("the schedule request hands off to the configured local MCP client", async 
   expect(claude.searchParams.get("q")).toBe(request);
   expect(request).toContain("수요일 14:30");
   expect(request).toContain("rule-test");
-  expect(request).toContain("로컬 Decision Layer MCP");
-  expect(request).not.toMatch(/https?:|share_run/);
+  expect(request).toContain(new URL("/mcp", page.url()).href);
+  expect(request).not.toMatch(/share_run/);
 
   await dialog.getByLabel("실행 주기").selectOption("daily");
   await expect(dialog.getByLabel("요일")).toHaveCount(0);

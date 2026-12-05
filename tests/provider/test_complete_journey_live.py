@@ -10,8 +10,9 @@ from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 API = os.environ.get("DL_JOURNEY_API_URL")
+TOKEN = os.environ.get("DL_LOCAL_MCP_TOKEN_FILE")
 pytestmark = pytest.mark.skipif(
-    not API, reason="Set DL_JOURNEY_API_URL to the Complete Journey API"
+    not API, reason="Set DL_JOURNEY_API_URL to the local Complete Journey API"
 )
 PREFIX = "cube://journey/"
 
@@ -24,10 +25,11 @@ def data(response):
 
 
 async def test_mcp_current_skill_records_departments_and_selection():
+    assert TOKEN, "Set DL_LOCAL_MCP_TOKEN_FILE to the private file mounted by Compose"
     server = StdioServerParameters(
         command=sys.executable,
         args=["-m", "decision_layer.mcp.server"],
-        env={"DL_API_URL": API, "DL_LOCALE": "ko"},
+        env={"DL_API_URL": API, "DL_LOCAL_MCP_TOKEN_FILE": TOKEN},
     )
     metric, dimension, time = map(
         lambda name: PREFIX + name,
@@ -114,7 +116,7 @@ async def test_mcp_current_skill_records_departments_and_selection():
                 )
             )
             if query.get("status") == "running":
-                data(await client.call_tool("wait_for_run", {"run_id": run_id}))
+                data(await client.call_tool("get_run", {"run_id": run_id, "wait": True}))
                 query = data(
                     await client.call_tool(
                         "get_skill_query",

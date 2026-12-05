@@ -9,10 +9,12 @@ description: 회귀 검증과 실제 AI 분석의 품질 평가를 구분합니�
 
 ## 실제 AI 클라이언트로 확인
 
-[샘플](https://github.com/haechangcho/decision-layer/blob/main/examples/complete-journey/README.ko.md)을 실행하고 MCP 어댑터를 설치한 뒤 Claude Code에 로그인하세요. 저장소 루트에서 실행합니다.
+[샘플](https://github.com/IDK2-HC/decision-layer/blob/main/examples/complete-journey/README.ko.md)을 실행하고 MCP 어댑터를 설치한 뒤 Claude Code에 로그인하세요. 저장소 루트에서 실행합니다.
 
 ```bash
-DL_API_URL=http://127.0.0.1:8000 .venv/bin/python evals/run_eval.py \
+DL_API_URL=http://127.0.0.1:8000 \
+DL_LOCAL_MCP_TOKEN_FILE=/absolute/demo/project/.decision-layer/mcp-token \
+.venv/bin/python evals/run_eval.py \
   examples/complete-journey/evals/scenarios.json --repeats 3
 ```
 

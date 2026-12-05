@@ -7,7 +7,7 @@ Python 3.11 이상과 Node.js 22가 필요합니다.
 ## 설치하고 실행하기
 
 ```bash
-git clone https://github.com/haechangcho/decision-layer.git
+git clone https://github.com/IDK2-HC/decision-layer.git
 cd decision-layer
 make setup
 make setup-web
@@ -57,10 +57,10 @@ PLAYWRIGHT_BASE_URL=http://127.0.0.1:5210 npm run test:e2e
 ```
 
 화면 테스트는 API 응답을 대체합니다. 실제 데이터 연결은
-[Complete Journey 예제](https://github.com/haechangcho/decision-layer/tree/main/examples/complete-journey)로 검증하세요.
+[Complete Journey 예제](https://github.com/IDK2-HC/decision-layer/tree/main/examples/complete-journey)로 검증하세요.
 
 ## 변경 제출하기
 
 `make format-methods`로 Method 코드를 정리하고 관련 테스트 결과를 PR에 적습니다.
 화면 변경에는 스크린샷을, 분석 변경에는 입력과 기대 결과를 포함하세요.
-문제 보고와 리뷰 기준은 [CONTRIBUTING.md](https://github.com/haechangcho/decision-layer/blob/main/CONTRIBUTING.md)에 있습니다.
+문제 보고와 리뷰 기준은 [CONTRIBUTING.md](https://github.com/IDK2-HC/decision-layer/blob/main/CONTRIBUTING.md)에 있습니다.

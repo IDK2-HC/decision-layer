@@ -12,6 +12,8 @@ import Recipe from "@/app/recipes/[name]/page";
 import RecipeEdit from "@/app/recipes/[name]/edit/page";
 import Runs from "@/app/runs/page";
 import Run from "@/app/runs/[id]/page";
+import Team from "@/app/team/page";
+import Access from "@/app/access/page";
 import Sources from "@/app/sources/page";
 import Catalog from "@/app/catalog/page";
 import "@/app/globals.css";
@@ -24,10 +26,11 @@ function NotFound() {
 function App() {
   return <SSRProvider><LocaleProvider><BrowserRouter basename="/ui"><div className="app-shell"><Nav context={<ProjectMenu />} /><main id="main-content" className="app-main"><Routes>
     <Route path="/" element={<Navigate to="/recipes" replace />} />
+    <Route path="/design" element={<Navigate to="/recipes" replace />} />
     <Route path="/methods" element={<Methods />} /><Route path="/methods/:name" element={<Method />} />
     <Route path="/recipes" element={<Recipes />} /><Route path="/recipes/:name/edit" element={<RecipeEdit />} /><Route path="/recipes/:name" element={<Recipe />} />
     <Route path="/runs" element={<Runs />} /><Route path="/runs/:id" element={<Run />} />
-    <Route path="/sources" element={<Sources />} /><Route path="/catalog" element={<Catalog />} />
+    <Route path="/team" element={<Team />} /><Route path="/access" element={<Access />} /><Route path="/sources" element={<Sources />} /><Route path="/catalog" element={<Catalog />} />
     <Route path="*" element={<NotFound />} />
   </Routes></main></div></BrowserRouter></LocaleProvider></SSRProvider>;
 }

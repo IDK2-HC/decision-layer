@@ -34,7 +34,6 @@
 .draft pre { background: var(--chip); padding: 18px; border-radius: 6px; overflow: auto; max-height: 340px; font-size: 13px; line-height: 1.7; }
 .unknown { font-size: 13px; color: #62626f; line-height: 1.7; }
 .unknown ul { margin: 4px 0 0; padding-left: 20px; }
-.evidenceButton { background: none; border: none; padding: 8px 0; font-size: 13px; color: #62626f; text-decoration: underline; text-underline-offset: 4px; }
 .evidence { margin-top: 12px; max-width: 850px; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
 .evidence h4 { margin: 12px 0 4px; font-size: 13px; }
 .evidence p { margin: 0; }

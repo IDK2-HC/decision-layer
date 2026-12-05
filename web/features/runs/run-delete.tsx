@@ -1,18 +1,20 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { LoaderCircle, Trash2 } from "lucide-react";
+import { LoaderCircle, Share2, Trash2 } from "lucide-react";
+import { ActionMenu } from "@/components/action-menu";
 import { api, type Run } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { runTitleText } from "./run-title";
 import s from "./run-delete.module.css";
 
-export function RunDelete({ run, onDeleted, compact = false }: { run: Run; onDeleted: () => void; compact?: boolean }) {
+export function RunActions({ run, onDeleted, onShare }: { run: Run; onDeleted: () => void; onShare?: () => void }) {
   const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const label = run.title || run.recipe_snapshot?.description || t("this run");
+  const label = runTitleText(run) || run.recipe_snapshot?.title || t("this run");
 
   function close() {
     if (!busy) dialog.current?.close();
@@ -33,8 +35,13 @@ export function RunDelete({ run, onDeleted, compact = false }: { run: Run; onDel
   }
 
   return <>
-    <button type="button" className={compact ? s.compact : s.trigger} title={t(run.running ? "You can delete it when the analysis finishes" : "Delete run")} aria-label={t("Delete run: {name}", { name: label })}
-      disabled={!!run.running} onClick={() => dialog.current?.showModal()}><Trash2 size={16} />{!compact && t("Delete record")}</button>
+    <ActionMenu label={t("Run actions")}>{closeMenu => <>
+      {onShare && <button type="button" onClick={() => { closeMenu(); onShare(); }}><Share2 size={16} />{t("Sharing settings")}</button>}
+      <button type="button" className={s.delete} title={t(run.running ? "You can delete it when the analysis finishes" : "Delete run")}
+        disabled={!!run.running} onClick={() => { closeMenu(); setError(""); dialog.current?.showModal(); }}>
+        <Trash2 size={16} />{t("Delete record")}
+      </button>
+    </>}</ActionMenu>
     <dialog ref={dialog} className={s.dialog} aria-labelledby={id} aria-describedby={`${id}-description`}
       onCancel={event => { if (busy) event.preventDefault(); }}>
       <h2 id={id}>{t("Delete this run?")}</h2>

@@ -41,15 +41,13 @@ export function RunRemediations({ run, mine, objects, onDone }: { run: Run; mine
 
 function Improvement({ run, item, objects }: { run: Run; item: RunRemediation; objects: SemanticObject[] }) {
   const t = useT();
-  const [evidenceOpen, setEvidenceOpen] = useState(false);
   const retries = item.events.filter(event => event.action === "retry_started");
   return <article className={s.item}>
     <header><h3>{item.requirements.map(required => required.description).join(", ")}</h3></header>
     <p className={s.reason}>{item.reason}</p>
     <div className={s.next}><span>{t("What to change")}</span><p>{item.proposal}</p></div>
+    <div className={s.evidence}><h4>{t("Question to address")}</h4>{run.goals?.filter(goal => [item.goal_id, ...(item.related_goal_ids || [])].includes(goal.id)).map(goal => <p key={goal.id}>{goal.description}</p>)}<h4>{t("What was checked")}</h4><p>{item.evidence}</p></div>
     <ModelDrafts run={run} item={item} objects={objects} />
-    <button type="button" className={s.evidenceButton} aria-expanded={evidenceOpen} onClick={() => setEvidenceOpen(!evidenceOpen)}>{t(evidenceOpen ? "Hide evidence" : "View evidence")}</button>
-    {evidenceOpen && <div className={s.evidence}><h4>{t("Question to address")}</h4>{run.goals?.filter(goal => [item.goal_id, ...(item.related_goal_ids || [])].includes(goal.id)).map(goal => <p key={goal.id}>{goal.description}</p>)}<h4>{t("What was checked")}</h4><p>{item.evidence}</p></div>}
     {retries.map(event => <Link className={s.retry} key={event.run_id} href={`/runs/${event.run_id}`}>{t("View reanalysis")}<ArrowRight size={14} /></Link>)}
   </article>;
 }

@@ -10,6 +10,7 @@ from ..core.errors import DecisionLayerError
 from ..core.models import CallerInfo, MethodManifest, Run
 from ..semantic.credentials import (
     AnonymousServiceCredentials,
+    LoginCredentials,
     RequestCredentials,
     ServiceCredentials,
 )
@@ -61,6 +62,9 @@ async def get_credentials(
         source = await request.app.state.source_manager.effective()
     if isinstance(request.app.state.provider, ConfiguredSemanticProvider):
         request.app.state.provider.bind(source)
+    if settings.shared:
+        # Shared deployments identify people by the application login only (ADR-130).
+        return await request.app.state.login.credentials(request)
     return credentials(
         authorization,
         allow_service=settings.allow_service_credentials,
@@ -71,16 +75,45 @@ async def get_credentials(
 
 
 Creds = Annotated[
-    RequestCredentials | ServiceCredentials | AnonymousServiceCredentials,
+    RequestCredentials | ServiceCredentials | LoginCredentials | AnonymousServiceCredentials,
     Depends(get_credentials),
 ]
 
 
 async def get_caller(request: Request, creds: Creds) -> CallerInfo:
-    return await identify(request.app.state.provider, creds)
+    caller = await identify(request.app.state.provider, creds)
+    if caller.authentication == "login":
+        from ..spaces.models import role_for
+        caller.space_roles = {s.id: role for s in await request.app.state.spaces.list()
+                              if (role := role_for(s, caller.idp_groups))}
+    from ..methods.visibility import METHOD_CALLER
+    token = METHOD_CALLER.set(caller)
+    try:
+        yield caller
+    finally:
+        METHOD_CALLER.reset(token)
 
 
 Caller = Annotated[CallerInfo, Depends(get_caller)]
+
+
+async def get_method_viewer(request: Request):
+    """Local public discovery keeps working; shared discovery uses verified roles."""
+    caller = CallerInfo()
+    if request.app.state.settings.shared:
+        caller = await identify(request.app.state.provider, await request.app.state.login.credentials(request))
+        from ..spaces.models import role_for
+        caller.space_roles = {s.id: role for s in await request.app.state.spaces.list()
+                              if (role := role_for(s, caller.idp_groups))}
+    from ..methods.visibility import METHOD_CALLER
+    token = METHOD_CALLER.set(caller)
+    try:
+        yield caller
+    finally:
+        METHOD_CALLER.reset(token)
+
+
+MethodViewer = Annotated[CallerInfo, Depends(get_method_viewer)]
 
 
 def localized(m: MethodManifest) -> MethodManifest:

@@ -139,8 +139,9 @@ def test_alternative_role_contract_and_recipe_validation():
         MethodManifest.model_validate(manifest)
     original = recipe("test.comparison")
     original.steps[0].bindings = {"metric": "$scope.primary_metric", "conditions": ["cube://local/orders/channel"]}
-    with pytest.raises(RecipeEditError, match="exactly one"):
-        validate_recipe(original)
+    validate_recipe(original)
+    from decision_layer.recipes.wiring import open_inputs
+    assert open_inputs(original.steps[0], registry.get("test.comparison").manifest)
     original.steps[0].bindings["treatment"] = "cube://local/orders/targeted"
     validate_recipe(original)
     original.steps[0].bindings["treatment_measure"] = "cube://local/orders/value"

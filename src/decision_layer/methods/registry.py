@@ -14,11 +14,13 @@ from typing import Any
 
 from .. import __version__
 from ..core.errors import DecisionLayerError
-from ..core.models import MethodManifest, ParamSpec, Provenance, Result
+from ..core.models import MethodManifest, ParamSpec, Provenance, Result, ValidationResult
 from .context import ExecutionContext, NeedsInput, QueryBudgetExceeded, Refused
 from .base import Method
 from .inputs import AnalysisDesign, Equality, parameter_refs
 from ..i18n import _
+from .visibility import METHOD_CALLER
+from ..spaces.models import require_space, can_read
 
 
 class InvalidBinding(DecisionLayerError):
@@ -31,6 +33,7 @@ class MethodRegistry:
         self._methods: dict[str, Method] = {}
         self._versions: dict[tuple[str, str], Method] = {}
         self._builtin_defaults: set[str] = set()
+        self._archived: set[str] = set()
 
     def copy(self, *, include_builtin_methods=True):
         target = MethodRegistry()
@@ -39,6 +42,7 @@ class MethodRegistry:
         target._versions = {key: method for key, method in self._versions.items()
                             if include_builtin_methods or key[0] not in self._builtin_defaults}
         target._builtin_defaults = set(self._builtin_defaults)
+        target._archived = set(self._archived)
         return target
 
     def replace_from(self, staged):
@@ -46,6 +50,14 @@ class MethodRegistry:
         self._methods = dict(staged._methods)
         self._versions = dict(staged._versions)
         self._builtin_defaults = set(staged._builtin_defaults)
+        self._archived = set(staged._archived)
+
+    def archive(self, name: str) -> None:
+        self._methods.pop(name, None)
+        self._archived.add(name)
+
+    def is_archived(self, name: str) -> bool:
+        return name in self._archived
 
     def plannable(self, name, version=None):
         method = self.get(name, version)
@@ -76,19 +88,25 @@ class MethodRegistry:
         return method
 
     def get(self, name: str, version: str | None = None) -> Method:
+        caller = METHOD_CALLER.get()
+        selected = (self._versions.get((name, version)) or self._methods.get(name)) if version is not None else self._methods.get(name)
+        if selected is not None and caller is not None:
+            require_space(caller, selected.manifest.space)
         if version is not None:
             if (name, version) in self._versions:
                 return self._versions[(name, version)]
             if name in self._methods and self._methods[name].manifest.version == version:
                 return self._methods[name]
-            raise InvalidBinding("The recorded Method version is not installed. Review the Recipe before changing its version.", recorded=version)
+            raise InvalidBinding(_("Tool {name} v{version} recorded in this Recipe is no longer installed. Make the step follow the latest tool, then review it.", name=name, version=version), recorded=version)
         if name not in self._methods:
-            raise InvalidBinding(_("Unknown method: {name}", name=name), available=sorted(self._methods))
+            raise InvalidBinding(_("Unknown method: {name}", name=name), available=sorted(m.name for m in self.manifests()))
         return self._methods[name]
 
     def manifests(self) -> list[MethodManifest]:
         """Every currently registered Method is a discovery choice."""
-        return [method.manifest for method in self._methods.values()]
+        caller = METHOD_CALLER.get()
+        return [method.manifest for method in self._methods.values()
+                if caller is None or can_read(caller, method.manifest.space)]
 
     async def run(self, name: str, ctx: ExecutionContext, bindings: dict[str, Any],
                   params: dict[str, Any] | None = None, *, version: str | None = None) -> Result:
@@ -139,7 +157,17 @@ class MethodRegistry:
             return Result(status="needs_input", needs_input={"question": e.question, "field": e.field,
                                                              "candidates": e.candidates},
                           provenance=provenance())
-        except (Refused, QueryBudgetExceeded) as e:
+        except QueryBudgetExceeded as e:
+            return Result(
+                status="refused",
+                warnings=[e.message],
+                validation=[ValidationResult(
+                    validator="run.query_budget@1", status="fail", code=e.code,
+                    message=e.message, details=e.details,
+                )],
+                provenance=provenance(),
+            )
+        except Refused as e:
             return Result(status="refused", warnings=[e.message], provenance=provenance())
         failed = [v for v in out.validation if v.status == "fail"]
         artifacts = [*out.artifacts, *([out.primary] if out.primary is not None else [])]
@@ -195,6 +223,8 @@ class MethodRegistry:
                 if p.default is not None:
                     raise InvalidBinding(_("{name} must be a {type}", name=k, type=p.type))
                 continue
+            if p.type == "table" and (not isinstance(value, list) or not all(isinstance(row, dict) for row in value)):
+                raise InvalidBinding(_("{name} must contain table rows", name=k))
             if p.type == "enum" and value not in (p.enum or []):
                 raise InvalidBinding(_("{name} must be one of {values}", name=k, values=p.enum))
             if p.type == "boolean" and not isinstance(value, bool):

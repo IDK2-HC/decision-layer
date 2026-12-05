@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from ...core.models import Filter
+from ...i18n import _
 from ..context import Refused
 
 
-async def query_inputs(ctx, inputs, roles, bindings, params):
+async def query_inputs(ctx, inputs, roles, bindings, params, *, catalog_dates=False):
     rows, resolved = {}, {}
 
     def bound(name):
@@ -16,6 +19,24 @@ async def query_inputs(ctx, inputs, roles, bindings, params):
         return value[0] if isinstance(value, list) else value
 
     for name, spec in inputs.items():
+        period = params.get(spec.period_parameter) if spec.period_parameter else None
+        if spec.whole_period and period:
+            first, last = (date.fromisoformat(str(day)) for day in period)
+            whole = (
+                (first.weekday() == 0 and last.weekday() == 6)
+                if spec.whole_period == "week"
+                else (first.day == 1 and (last + timedelta(days=1)).day == 1)
+            )
+            if not whole:
+                raise Refused(
+                    _(
+                        "This tool compares Monday to Sunday. Choose a full week for the analysis."
+                    )
+                    if spec.whole_period == "week"
+                    else _(
+                        "This tool compares calendar months. Choose the first through the last day of the month."
+                    )
+                )
         entity_alias = spec.entity if spec.entity in spec.columns else "unit"
         data = await ctx.aggregate(
             measures={n: bound(n) for n in spec.measures},
@@ -37,6 +58,7 @@ async def query_inputs(ctx, inputs, roles, bindings, params):
             else None,
             time_granularity=spec.time_granularity,
             label=f"python:{name}",
+            **({"catalog_time": True} if catalog_dates else {}),
         )
         rows[name] = data.records()
         retrieval_complete = bool(data.dataset.provenance) and all(
@@ -48,6 +70,12 @@ async def query_inputs(ctx, inputs, roles, bindings, params):
             )
         aliases = {alias: ref for pairs in data.roles.values() for alias, ref in pairs}
         resolved[name] = {
+            "period": data.dataset.spec.time.date_range
+            if data.dataset.spec.time
+            else None,
+            "time_dimension": data.dataset.spec.time.dimension
+            if data.dataset.spec.time
+            else None,
             "filters": [
                 item.model_dump(mode="json") for item in data.dataset.spec.filters
             ],

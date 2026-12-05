@@ -1,0 +1,17 @@
+/* Recipe flow editing controls around the shared flow graph. */
+.canvas { display: grid; gap: 8px; min-width: 0 }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 30px }
+.notice { margin: 0; padding: 4px 10px; border-radius: 6px; background: #fff7ed; color: #9a3412; font-size: 12px }
+.add { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer }
+.add:hover { background: var(--hover) }
+.empty { display: grid; place-items: center; align-content: center; gap: 12px; min-height: 136px; padding: 20px; border: 1px dashed var(--line); border-radius: 12px; background: var(--panel); text-align: center }
+.empty p { max-width: 360px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55 }
+.firstTool { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 10px; background: var(--accent, #18181b); color: #fff; font-size: 14px; font-weight: 650; cursor: pointer }
+.firstTool:hover { background: var(--accent-hover, #27272a) }
+.firstTool:disabled { opacity: .45; cursor: not-allowed }
+
+.loadingGraph { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 360px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); background: var(--panel) }
+
+.edgeEdit { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-top: 16px }
+.edgeEdit label { display: grid; gap: 4px; flex: 1; color: var(--muted); font-size: 13px }
+.edgeEdit select { width: 100%; min-height: 36px }

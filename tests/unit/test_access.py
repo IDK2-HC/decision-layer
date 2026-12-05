@@ -1,7 +1,7 @@
 """Run ownership, sharing and authentication (ADR-029)."""
 import jwt
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.settings import Settings
@@ -22,7 +22,7 @@ def client(cube_meta):
     def make(allow_service=False):
         s = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="s", cube_service_groups=("ecommerce",),
                      database_url="memory", recipes_dir=str(REPO_RECIPES), allow_service_credentials=allow_service)
-        return TestClient(create_app(s, FakeProvider(cube_meta)))
+        return AgentTestClient(create_app(s, FakeProvider(cube_meta)))
     return make
 
 

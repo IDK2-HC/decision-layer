@@ -1,13 +1,11 @@
 ---
 title: Install and start
-description: Run the sample and connect your AI client.
+description: Start the bundled sample and run it from your AI client.
 ---
 
 # Install and start
 
-You need **Python 3.11+** and **Docker running**. Start in an empty directory.
-
-## 1. Install and run
+You need **Python 3.11+** and a running **Docker Engine with Compose v2**. In an empty directory, run:
 
 ```bash
 python3 -m venv .venv
@@ -16,40 +14,23 @@ pip install decision-layer
 decision-layer demo
 ```
 
-This prepares sample data and starts the server. The first run takes time to download and load the data.
+The demo downloads the Complete Journey source data, loads it into PostgreSQL, and starts Cube and the isolated Python worker. The terminal prints the local Web URL and MCP connection details. The initial startup prepares the tutorial and leaves the Run list empty.
 
-## 2. Explore the UI and files
+## Run the campaign tutorial
 
-Open [the admin UI](http://127.0.0.1:8000/ui/recipes) to explore the prepared analysis. Review its results and queries in [Runs](http://127.0.0.1:8000/ui/runs).
+Connect your Agent using the local MCP details and use the seeded campaign tutorial. Ask it to compare the later retailer receipts of households on and off the target list for **campaign 8**, adjusting for prior receipts and purchase frequency. Use the tutorial dates **January through June 2001**.
 
-Editable Skills and Python Methods appear in your working directory:
+1. Python ranks campaign candidates. The Agent records the selected campaign and its reason.
+2. A Skill checks the same campaign and records the Cube query.
+3. Isolated Python runs OLS on the confirmed campaign.
+4. A Skill links a summary to the recorded analysis evidence.
 
-```text
-workspace/
-├── decision-layer.yaml
-├── recipes/
-└── methods/
-    ├── metric_lookup/SKILL.md
-    ├── drilldown/SKILL.md
-    ├── ols/method.py
-    └── matching/method.py
-```
+Open the returned Run in Web. Check the selected campaign, both handoffs, query evidence, **2,008 observations** and an adjusted association of about **+32.4658**. The comparison is observational. An optional matching exercise can show insufficient overlap.
 
-- `SKILL.md`: analysis instructions for AI
-- `method.py`: Python calculation function
-- `recipes/`: saved analysis procedures
+## Save and try your own Method
 
-See [Register in a project](method-projects.md) to edit or add Methods.
+Create a `SKILL.md` and a `method.py` containing `analyze(data)`. Ask your Agent to validate and save the reviewed source with `save_method`. Use the Method in a Recipe, save the Recipe, then ask the Agent to execute it. Read the Run evidence in Web. A Recipe compile checks the plan against metadata without running it.
 
-## 3. Connect your AI client
+Press `Ctrl+C` to stop. Run `decision-layer demo` in the same directory to restart with the existing data and records.
 
-Keep the server running and follow [MCP setup](mcp.md).
-
-> For February 2001 in the sample, find the department with the highest retailer receipts and show its receipts by store.
-
-## Stop and restart
-
-Press `Ctrl+C` to stop. Data and execution history are kept.
-Run `decision-layer demo` from the same directory to start again.
-
-For your own data, [connect Cube](cube.md). For the sample's source and structure, see [Sample data](https://github.com/haechangcho/decision-layer/blob/main/examples/complete-journey/README.md).
+For the data source, see [Complete Journey](https://github.com/IDK2-HC/decision-layer/blob/main/examples/complete-journey/README.md).

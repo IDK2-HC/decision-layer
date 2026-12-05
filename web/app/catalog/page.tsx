@@ -1,37 +1,38 @@
 "use client";
-import { InspectorDialog } from "@/components/inspector-dialog";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowRight, Database, Info, Search } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, ArrowRight, CalendarDays, Database, Info, Search, Shapes } from "lucide-react";
 
-import { api, getSourceCallerToken, type SemanticCatalog, type SemanticObject, type SourceReadiness } from "@/lib/api";
+import { cubeCatalogHref, CubeStudioLink } from "@/components/cube-link";
 import { LoadingIndicator } from "@/components/loading-indicator";
+import { api, getSourceCallerToken, type Kind, type SemanticCatalog, type SemanticObject, type SourceReadiness } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import styles from "../catalog.module.css";
 
-type CatalogMetric = SemanticObject & { cube: string; checks?: SourceReadiness["metrics"][number]["checks"] };
+type CatalogField = SemanticObject & { checks?: SourceReadiness["metrics"][number]["checks"] };
+const types = { measure: "Measure", dimension: "Dimension", time_dimension: "Time dimension" } as const;
+const icons = { measure: Activity, dimension: Shapes, time_dimension: CalendarDays };
 
-function getCube(ref: string) {
-  return ref.split("/").at(-2) ?? "Cube";
+function modelRef(ref: string) {
+  return ref.slice(0, ref.lastIndexOf("/"));
 }
 
 export default function CatalogPage() {
+  return <Suspense fallback={<div className={styles.loading}><LoadingIndicator /></div>}><Catalog /></Suspense>;
+}
+
+function Catalog() {
   const t = useT();
-  const [compact, setCompact] = useState(false);
-  const [metrics, setMetrics] = useState<CatalogMetric[]>([]);
-  const [selected, setSelected] = useState<CatalogMetric | null>(null);
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const router = useRouter();
+  const requestedRef = useSearchParams().get("ref");
+  const [fields, setFields] = useState<CatalogField[]>([]);
+  const detail = useRef<HTMLElement>(null);
   const [search, setSearch] = useState("");
+  const [kind, setKind] = useState<Kind | "">("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 1000px)");
-    const sync = () => { setCompact(media.matches); if (!media.matches) setMobileDetailOpen(false); };
-    sync(); media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
 
   async function loadCatalog() {
     setLoading(true);
@@ -42,14 +43,8 @@ export default function CatalogPage() {
         api<SemanticCatalog>("/semantic/catalog", { callerToken }),
         api<SourceReadiness>("/sources/current/readiness", { callerToken }).catch(() => null),
       ]);
-      const checks = new Map((readiness?.metrics ?? []).map((item) => [item.metric.ref, item.checks]));
-      const found = catalog.objects.filter((object) => object.kind === "measure").map((object) => ({
-        ...object,
-        cube: getCube(object.ref),
-        checks: checks.get(object.ref),
-      }));
-      setMetrics(found);
-      setSelected((current) => found.find((metric) => metric.ref === current?.ref) ?? found[0] ?? null);
+      const checks = new Map((readiness?.metrics ?? []).map(item => [item.metric.ref, item.checks]));
+      setFields(catalog.objects.filter(object => object.public !== false).map(object => ({ ...object, checks: checks.get(object.ref) })));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("Could not load the metric catalog."));
     } finally {
@@ -59,65 +54,100 @@ export default function CatalogPage() {
 
   useEffect(() => { void loadCatalog(); }, []);
 
+  const shown = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return fields.filter(field => (!kind || field.kind === kind) &&
+      `${field.title} ${field.ref} ${field.description ?? ""}`.toLowerCase().includes(term));
+  }, [fields, kind, search]);
+  const groups = useMemo(() => {
+    const models = new Map<string, CatalogField[]>();
+    for (const field of shown) {
+      const model = modelRef(field.ref);
+      const members = models.get(model) ?? [];
+      members.push(field);
+      models.set(model, members);
+    }
+    return models;
+  }, [shown]);
+  const selected = shown.find(field => field.ref === requestedRef);
+  const unavailable = requestedRef !== null && !fields.some(field => field.ref === requestedRef);
 
-  const shown = useMemo(() => metrics.filter((metric) => {
-    const haystack = `${metric.title} ${metric.ref} ${metric.description ?? ""} ${metric.cube}`.toLowerCase();
-    return haystack.includes(search.trim().toLowerCase());
-  }), [metrics, search]);
-  const groups = useMemo(() => shown.reduce<Record<string, CatalogMetric[]>>((all, metric) => {
-    (all[metric.cube] ??= []).push(metric);
-    return all;
-  }, {}), [shown]);
+  useEffect(() => {
+    if (!requestedRef || !selected || !window.matchMedia("(max-width: 860px)").matches) return;
+    detail.current?.focus({ preventScroll: true });
+    detail.current?.scrollIntoView({ block: "start" });
+  }, [requestedRef, selected?.ref]);
 
-  function methodHref(metric: CatalogMetric) {
-    const method = "analysis.metric_lookup";
-    return `/recipes/new?method=${method}&metric=${encodeURIComponent(metric.ref)}`;
+  function selectField(ref: string) {
+    router.replace(cubeCatalogHref(ref) ?? `/catalog?ref=${encodeURIComponent(ref)}`);
   }
-
-  const detailContent = selected ? <>          {selected.description && <p className={styles.description}>{selected.description}</p>}
-          <div className={styles.readinessTitle}><Info size={16} /><strong>{t("Confirmed in the model")}</strong></div>
-          {!selected.checks ? <p className={styles.help}>{t("Model details unavailable. Execution will check the required inputs.")}</p> : <ul className={styles.checks}>
-            <li><span>{t("Time dimension")}</span><strong>{selected.checks.time.status === "ready" ? t("Registered") : t("Not confirmed")}</strong></li>
-            {(selected.metric_kind === "ratio" || selected.checks.decomposition.status !== "not_applicable") && <li><span>{t("Numerator / denominator")}</span><strong>{selected.checks.decomposition.status === "ready" ? t("Registered") : t("Not confirmed")}</strong></li>}
-          </ul>}
-          <dl className={styles.technical}>
-            <div><dt>{t("Metric reference")}</dt><dd><code>{selected.ref}</code></dd></div>
-            {selected.ratio_parts?.length ? <div><dt>{t("Numerator / denominator")}</dt><dd>{selected.ratio_parts.map(ref => <code key={ref}>{ref}</code>)}</dd></div> : null}
-            {selected.entity && <div><dt>{t("Analysis unit reference")}</dt><dd><code>{selected.entity}</code></dd></div>}
-          </dl>
-          <Link className={styles.primaryButton} href={methodHref(selected)}>{t("Create Recipe")} <ArrowRight size={16} /></Link>
-</> : <div className={styles.noSelection}>{t("Choose a metric from the list.")}</div>;
 
   return <div className={styles.page}>
     <div className={styles.heading}>
-      <div><h1>{t("Metric catalog")}</h1><p className={styles.intro}>{t("Review the metrics and definitions in the connected semantic layer.")}</p></div>
-      <Link className={styles.sourceLink} href="/sources"><Database size={16} />{t("Data connection settings")}</Link>
+      <div><h1>{t("Cube catalog")}</h1><p className={styles.intro}>{t("Review the fields and definitions in the connected semantic layer.")}</p></div>
+      <div className={styles.headingActions}>
+        <CubeStudioLink className={styles.sourceLink} />
+        <Link className={styles.sourceLink} href="/sources"><Database size={16} />{t("Data connection settings")}</Link>
+      </div>
     </div>
 
     {error ? <section className={styles.empty} role="alert">
       <Info size={22} /><h2>{t("Cannot connect to the catalog")}</h2><p>{error}</p>
       <p>{t("Check the connection address and access permissions, then try again.")}</p>
       <div className={styles.actions}><Link className={styles.primaryButton} href="/sources">{t("Open connection settings")} <ArrowRight size={16} /></Link><button className={styles.secondaryButton} onClick={() => void loadCatalog()}>{t("Retry")}</button></div>
-    </section> : loading ? <div className={styles.loading} role="status"><LoadingIndicator />{t("Loading the metric catalog…")}</div> : metrics.length === 0 ? <section className={styles.empty}>
-      <Database size={24} /><h2>{t("No visible metrics")}</h2><p>{t("Check metric definitions and your access in the semantic model.")}</p>
+    </section> : loading ? <div className={styles.loading} role="status"><LoadingIndicator />{t("Loading the Cube catalog…")}</div> : fields.length === 0 && requestedRef === null ? <section className={styles.empty}>
+      <Database size={24} /><h2>{t("No visible Cube fields")}</h2><p>{t("Check metric definitions and your access in the semantic model.")}</p>
       <Link className={styles.primaryButton} href="/sources">{t("Check connection")} <ArrowRight size={16} /></Link>
-    </section> : <div className={styles.workspace}>
-      <section className={styles.catalog} aria-label={t("Catalog metrics")}>
-        <div className={styles.toolbar}><label className={styles.search}><Search size={17} /><input aria-label={t("Search metrics")} value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Search by name, description or model")} /></label><span className={styles.total}>{t("{count} metrics", { count: shown.length })}</span></div>
-        {Object.entries(groups).map(([cube, items]) => <section className={styles.group} key={cube} aria-label={t("{model} metrics", { model: cube })}>
-          <h2><Database size={15} />{cube}<span>{items.length}</span></h2>
-          {items.map((metric) => {
-            return <button key={metric.ref} className={`${styles.row} ${selected?.ref === metric.ref ? styles.selected : ""}`} onClick={() => { setSelected(metric); if (compact) setMobileDetailOpen(true); }} aria-pressed={selected?.ref === metric.ref}>
-              <span className={styles.metricIcon}><Activity size={17} /></span>
-              <span className={styles.metricCopy}><strong>{metric.title}</strong>{metric.description && <small>{metric.description}</small>}</span>
-            </button>;
-          })}
-        </section>)}
-        {shown.length === 0 && <div className={styles.noResults}><Search size={22} /><strong>{t("No metrics match")}</strong><button onClick={() => setSearch("")}>{t("Reset search")}</button></div>}
-      </section>
-
-      {compact ? <InspectorDialog size="compact" title={selected?.title ?? t("Metric details")} open={mobileDetailOpen} onClose={() => setMobileDetailOpen(false)}><div className={styles.dialogDetail}>{detailContent}</div></InspectorDialog>
-        : <aside className={styles.detail} aria-label={t("Metric details")}>{selected && <><span className={styles.largeIcon}><Activity size={20} /></span><h2>{selected.title}</h2></>}{detailContent}</aside>}
-    </div>}
+    </section> : <section className={styles.catalog} aria-label={t("Cube catalog")}>
+      <div className={styles.toolbar}>
+        <label className={styles.search}><Search size={17} /><input aria-label={t("Search fields")} value={search} onChange={event => setSearch(event.target.value)} placeholder={t("Search by name, description or model")} /></label>
+        <select className={styles.kind} aria-label={t("Field type")} value={kind} onChange={event => setKind(event.target.value as Kind | "")}>
+          <option value="">{t("All field types")}</option>
+          {(Object.keys(types) as Kind[]).map(value => <option key={value} value={value}>{t(types[value])}</option>)}
+        </select>
+        <span className={styles.total}>{t("{count} fields", { count: shown.length })}</span>
+      </div>
+      <div className={styles.metricWorkspace}>
+        {(selected || unavailable) && <section ref={detail} id="metric-detail" tabIndex={-1} className={styles.detail} aria-label={t("Field details")}>
+          {selected ? <><h2 aria-live="polite">{selected.title}</h2><FieldDetail field={selected} /></> : <p role="status">{t("This Cube field is unavailable in your catalog.")}</p>}
+        </section>}
+        <div className={styles.metricList}>{groups.size ? [...groups].map(([model, members]) => {
+          const cube = model.split("/").at(-1);
+          return <section className={styles.group} key={model} aria-label={t("{model} fields", { model: cube ?? model })}>
+            <h2><Database size={15} />{cube}<span>{members.length}</span></h2>
+            {members.map(field => {
+              const Icon = icons[field.kind];
+              return <button type="button" key={field.ref} className={styles.row} aria-pressed={selected?.ref === field.ref} aria-controls={selected || unavailable ? "metric-detail" : undefined} onClick={() => selectField(field.ref)}>
+                <span className={styles.metricIcon}><Icon size={17} /></span>
+                <span className={styles.metricCopy}><strong>{field.title}</strong><small>{[t(types[field.kind]), field.description].filter(Boolean).join(" · ")}</small></span>
+                <ArrowRight size={16} className={styles.metricArrow} aria-hidden="true" />
+              </button>;
+            })}
+          </section>;
+        }) : <div className={styles.noResults}><Search size={22} /><strong>{t("No fields match")}</strong><button onClick={() => { setSearch(""); setKind(""); }}>{t("Reset search")}</button></div>}</div>
+      </div>
+    </section>}
   </div>;
+}
+
+function FieldDetail({ field }: { field: CatalogField }) {
+  const t = useT();
+  const { checks } = field;
+  return <>
+    {field.description && <p className={styles.description}>{field.description}</p>}
+    {checks && <>
+      <div className={styles.readinessTitle}><Info size={16} /><strong>{t("Confirmed in the model")}</strong></div>
+      <ul className={styles.checks}>
+        <li><span>{t("Time dimension")}</span><strong>{t(checks.time.status === "ready" ? "Registered" : "Not confirmed")}</strong></li>
+        {(field.metric_kind === "ratio" || checks.decomposition.status !== "not_applicable") && <li><span>{t("Numerator / denominator")}</span><strong>{t(checks.decomposition.status === "ready" ? "Registered" : "Not confirmed")}</strong></li>}
+      </ul>
+    </>}
+    <dl className={styles.technical}>
+      <div><dt>{t("Field type")}</dt><dd>{t(types[field.kind])}</dd></div>
+      <div><dt>{t("Field reference")}</dt><dd><code>{field.ref}</code></dd></div>
+      {!!field.ratio_parts?.length && <div><dt>{t("Numerator / denominator")}</dt><dd>{field.ratio_parts.map(ref => <code key={ref}>{ref}</code>)}</dd></div>}
+      {field.entity && <div><dt>{t("Analysis unit reference")}</dt><dd><code>{field.entity}</code></dd></div>}
+    </dl>
+    {field.kind === "measure" && <Link className={styles.primaryButton} href={`/recipes/new?method=analysis.metric_lookup&metric=${encodeURIComponent(field.ref)}`}>{t("Create Recipe")} <ArrowRight size={16} /></Link>}
+  </>;
 }

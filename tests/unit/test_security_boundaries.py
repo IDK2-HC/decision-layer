@@ -1,6 +1,6 @@
 import pytest
 from cryptography.fernet import Fernet
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.settings import Settings
@@ -11,9 +11,11 @@ from tests.unit.test_access import bearer
 from tests.unit.test_recipe_authoring import recipe
 
 
-@pytest.mark.parametrize("mode", ["shared", "production", ""])
-def test_unsupported_deployment_fails_closed(mode):
-    with pytest.raises(ValueError, match="Shared deployment requires"):
+@pytest.mark.parametrize("mode,message", [("shared", "Shared deployment requires DL_OIDC_ISSUER"),
+                                          ("production", "Only local, demo and shared"), ("", "Only local, demo and shared")])
+def test_unsupported_deployment_fails_closed(mode, message):
+    # Shared mode starts only with a complete application login (ADR-130).
+    with pytest.raises(ValueError, match=message):
         create_app(Settings(database_url="memory", deployment_mode=mode))
 
 
@@ -25,7 +27,7 @@ def test_unapproved_destination_never_receives_credentials(cube_meta, url):
     async def must_not_discover(credentials):
         raise AssertionError("Unapproved URL reached provider")
     provider.discover = must_not_discover
-    with TestClient(create_app(settings, provider)) as client:
+    with AgentTestClient(create_app(settings, provider)) as client:
         for path, verb in [("/sources/current:test", "POST"), ("/sources/current", "PUT")]:
             response = client.request(verb, path, json={"api_url": url, "auth_method": "api_secret"},
                                       headers={"X-Decision-Layer-Admin-Key": "admin", "Authorization": "Bearer private-token"})
@@ -62,7 +64,7 @@ def test_test_endpoint_does_not_reuse_current_secret_for_another_approved_endpoi
     async def must_not_discover(credentials):
         raise AssertionError("Existing secret escaped to another endpoint")
     provider.discover = must_not_discover
-    with TestClient(create_app(settings, provider)) as client:
+    with AgentTestClient(create_app(settings, provider)) as client:
         response = client.post("/sources/current:test", json={"api_url": "http://two.example/api", "auth_method": "api_secret"},
                                headers={"X-Decision-Layer-Admin-Key": "admin"})
     assert response.status_code == 400
@@ -72,43 +74,42 @@ def test_test_endpoint_does_not_reuse_current_secret_for_another_approved_endpoi
 def test_recipe_roles_archive_restore_and_shared_run_promotion(cube_meta, tmp_path):
     settings = Settings(database_url="memory", recipes_dir=str(tmp_path), recipe_editors=("editor",),
                         recipe_publishers=("publisher",))
-    with TestClient(create_app(settings, FakeProvider(cube_meta))) as client:
+    with AgentTestClient(create_app(settings, FakeProvider(cube_meta))) as client:
         draft = recipe().model_copy(update={"status": "draft"}).model_dump(mode="json")
         body = {"recipe": draft}
-        for subject in ("reader", "service:decision-layer"):
+        for subject in ("reader", "editor", "service:decision-layer"):
             assert client.put("/recipes/orders-test", headers=bearer(subject), json=body).status_code == 403
-        assert client.put("/recipes/orders-test", headers=bearer("editor"), json=body).status_code == 200
-        assert client.get("/recipes:drafts", headers=bearer("reader")).status_code == 403
-        publish = {"base_version": "1.0.0"}
-        assert client.post("/recipes/orders-test/publish", headers=bearer("editor"), json=publish).status_code == 403
-        published = client.post("/recipes/orders-test/publish", headers=bearer("publisher"), json=publish)
-        assert published.status_code == 200 and published.json()["version"] == "1.0.1"
-        assert client.delete("/recipes/orders-test?base_version=1.0.1", headers=bearer("editor")).status_code == 403
-        assert client.delete("/recipes/orders-test?base_version=1.0.1", headers=bearer("publisher")).status_code == 204
+        published = client.put("/recipes/orders-test", headers=bearer("publisher"), json=body)
+        assert client.get("/recipes/orders-test/edit", headers=bearer("editor")).status_code == 403
+        assert published.status_code == 200 and published.json()["version"] == "1.0.0"
+        assert client.delete("/recipes/orders-test?base_version=1.0.0", headers=bearer("editor")).status_code == 403
+        assert client.delete("/recipes/orders-test?base_version=1.0.0", headers=bearer("publisher")).status_code == 204
         assert client.get("/recipes/orders-test", headers=bearer("reader")).status_code == 404
         assert client.post("/recipes/orders-test/restore", headers=bearer("publisher"),
-                           json={"base_version": "1.0.1"}).status_code == 200
+                           json={"base_version": "1.0.0"}).status_code == 200
         run = client.post("/methods/test.series:run", headers=bearer("editor"),
                           json={"bindings": {"metric": RR}, "scope": {"date_range": list(Q3)}}).json()
         run_id = run["run_id"]
         assert client.post(f"/runs/{run_id}:share", headers=bearer("editor"), json={"subjects": ["publisher"]}).status_code == 200
         assert client.get(f"/runs/{run_id}", headers=bearer("publisher")).status_code == 200
         # Even a publisher cannot turn read access into ownership.
-        assert client.post(f"/runs/{run_id}/recipe", headers=bearer("publisher"), json={}).status_code == 404
         assert client.get(f"/runs/{run_id}/recipe-candidate?indices=0", headers=bearer("publisher")).status_code == 404
+        assert client.put("/recipes/orders-test", headers=bearer("publisher"), json={
+            "recipe": {**draft, "origin_runs": [run_id]}, "base_version": "1.0.0",
+        }).status_code == 404
 
 
 @pytest.mark.parametrize("headers", [{"Host": "rebinding.example"}, {"Origin": "https://attacker.example"}, {"Origin": "null"}])
 def test_local_http_rejects_untrusted_host_or_origin(cube_meta, headers):
     settings = Settings(database_url="memory", allow_service_credentials=True, cube_api_secret="local-secret")
-    with TestClient(create_app(settings, FakeProvider(cube_meta))) as client:
+    with AgentTestClient(create_app(settings, FakeProvider(cube_meta))) as client:
         assert client.post("/runs", headers=headers, json={}).status_code == 403
 
 
 def test_provider_subject_cannot_impersonate_local_service_permissions(cube_meta, tmp_path):
     settings = Settings(database_url="memory", recipes_dir=str(tmp_path), allow_service_credentials=True,
                         cube_api_secret="local-secret")
-    with TestClient(create_app(settings, FakeProvider(cube_meta))) as client:
+    with AgentTestClient(create_app(settings, FakeProvider(cube_meta))) as client:
         response = client.put("/recipes/orders-test", headers=bearer("service:decision-layer"),
                               json={"recipe": recipe().model_dump(mode="json")})
         assert response.status_code == 403

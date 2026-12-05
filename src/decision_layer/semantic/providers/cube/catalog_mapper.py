@@ -44,6 +44,7 @@ def map_meta(meta: dict[str, Any], instance: str) -> tuple[SemanticCatalog, View
     views = ViewIndex()
     hierarchies: dict[str, list[str]] = {}
     primary_keys: dict[str, str] = {}
+    catalog_models: dict[str, list[dict]] = {}
 
     for cube in meta.get("cubes", []):
         is_view = cube.get("type") == "view"
@@ -53,6 +54,11 @@ def map_meta(meta: dict[str, Any], instance: str) -> tuple[SemanticCatalog, View
             for m in cube.get(key, []):
                 name = m["name"]
                 base = m.get("aliasMember") or name
+                if cube.get("public", True) and m.get("public", m.get("isVisible", True)):
+                    catalog_models.setdefault(base, []).append({
+                        "name": cube["name"], "title": cube.get("title") or cube["name"],
+                        "kind": "view" if is_view else "cube",
+                    })
                 if is_view:
                     views.views[cube["name"]][base] = name
                     view_members.setdefault(base, {**m, "_kind": kind})
@@ -77,7 +83,7 @@ def map_meta(meta: dict[str, Any], instance: str) -> tuple[SemanticCatalog, View
     finished = []
     for base, obj in objects.items():
         cube_name = base.split(".")[0]
-        updates: dict[str, Any] = {}
+        updates: dict[str, Any] = {"metadata": {**obj.metadata, "catalog_models": catalog_models.get(base, [])}}
         if cube_name in primary_keys:
             updates["entity"] = ref(primary_keys[cube_name])
         finished.append(obj.model_copy(update=updates) if updates else obj)

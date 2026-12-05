@@ -5,7 +5,7 @@ import string
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.i18n import _, available, catalog, negotiate, set_locale
@@ -88,7 +88,7 @@ def test_translate_and_negotiate():
 def test_api_speaks_the_requested_language(cube_meta):
     s = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="s", cube_service_groups=("ecommerce",),
                  database_url="memory", allow_service_credentials=True)
-    c = TestClient(create_app(s, FakeProvider(cube_meta)))
+    c = AgentTestClient(create_app(s, FakeProvider(cube_meta)))
     en = c.get("/runs/run_x").json()["error"]["message"]
     ko = c.get("/runs/run_x", headers={"Accept-Language": "ko"}).json()["error"]["message"]
     assert (en, ko) == ("Run not found: run_x", "실행 기록이 없습니다: run_x")

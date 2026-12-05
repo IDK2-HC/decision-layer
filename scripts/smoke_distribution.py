@@ -5,13 +5,13 @@ import importlib.metadata
 import json
 from pathlib import Path
 import subprocess
-import shutil
 import sys
 import tempfile
 import tomllib
 
 import decision_layer
-from decision_layer.demo.runtime import ASSETS, compose_file, prepare
+from decision_layer.demo.runtime import ASSETS, MARKER, OWNER, compose_file, prepare
+from decision_layer.project_scaffold import init_project
 
 
 assert (
@@ -22,7 +22,8 @@ print(
 )
 distribution = importlib.metadata.distribution("decision-layer")
 license_files = [
-    file for file in distribution.files
+    file
+    for file in distribution.files
     if str(file).endswith(".dist-info/licenses/THIRD_PARTY_NOTICES.txt")
 ]
 assert len(license_files) == 1, "The installed wheel must include third-party notices"
@@ -45,22 +46,24 @@ with tempfile.TemporaryDirectory(prefix="decision-layer-install-") as folder:
     sample = prepare(root / "sample")
     assert all((sample.root / name).is_file() for name in ASSETS)
     assert "cubejs/cube:" in compose_file(sample.root).read_text()
-    # Recover missing generated starters while preserving execution history.
-    for kind in ("metric_lookup", "drilldown", "ols", "matching"):
-        shutil.rmtree(sample.methods_dir / kind)
-    (sample.root / "decision-layer.yaml").write_text(
-        f"config_version: 2\nname: {sample.config.name}\n"
+    # Model a pre-tutorial installation that has no project-owned Methods.
+    legacy = init_project(root / "legacy", empty=True)
+    (legacy.root / MARKER).write_text(json.dumps(OWNER))
+    (legacy.root / "decision-layer.yaml").write_text(
+        f"config_version: 2\nname: {legacy.config.name}\n"
     )
-    saved_run = sample.root / ".decision-layer" / "preserved-run.txt"
+    history = legacy.root / ".decision-layer"
+    history.mkdir()
+    saved_run = history / "preserved-run.txt"
     saved_run.write_text("keep execution evidence")
-    sample = prepare(sample.root)
-    assert not sample.config.include_builtin_methods
+    upgraded = prepare(legacy.root)
+    assert not upgraded.config.include_builtin_methods
     assert all(
-        (sample.methods_dir / kind / "method.py").is_file()
+        (upgraded.methods_dir / kind / "method.py").is_file()
         for kind in ("ols", "matching")
     )
     assert saved_run.read_text() == "keep execution evidence"
-    run("init", "qa_team", cwd=root)
+    run("init", "qa_team", "--with-example-methods", cwd=root)
     project = root / "qa_team"
     metadata = tomllib.loads((project / "pyproject.toml").read_text())
     assert metadata["project"]["dependencies"] == [
@@ -127,8 +130,7 @@ with TestClient(create_console(Settings(project_dir=str(Path.cwd()), database_ur
     html = client.get('/ui/methods/analysis.drilldown').text
     bundle_path = re.search(r'<script[^>]+src="([^"]+)"', html)[1]
     bundle = client.get(bundle_path).text
-    assert 'skillSource' in bundle, 'The packaged UI must show the original SKILL.md'
-    assert "Edit the project's SKILL.md file." in bundle
+    assert 'SKILL.md' in bundle and 'Edit in AI' in bundle, 'The packaged UI must include the source view and Agent handoff'
 print('Installed CLI, calculation and API discovery passed')
 """,
         ],

@@ -4,7 +4,7 @@
 
 Decision Layer is an open-source analytics knowledge and execution layer for semantic layers.
 
-It connects governed semantic models (Cube first) to reusable analytical methods and organization-specific analysis recipes, and exposes the same execution model through Web UI, Python, REST, and MCP.
+It connects governed semantic models (Cube first) to reusable analytical methods and organization-specific analysis recipes. Web and REST support authoring, plan validation, and evidence review. Agents execute server-side analytical Runs through MCP.
 
 The product is not a BI tool, notebook, semantic layer, scheduler, or decision-graph product.
 
@@ -40,14 +40,14 @@ If implementation reality conflicts with them, do not silently diverge. Explain 
 
 4. **Prefer typed executable specifications over free-form instructions.**
    - Skill guidance may direct an AI, but must not override semantic definitions or core validation.
-   - Prefer ordinary Python functions with separate DataInput registration for new calculations; use advanced contracts when source control requires them.
+   - Author new Methods as SKILL.md, with a plain analyze function in method.py when deterministic calculation is required. Compile bindings against the Method contract and semantic catalog.
 
 5. **Cube is the first-class semantic provider for MVP.**
    - Build one excellent integration before broad provider coverage.
    - Keep provider contracts generic enough for future MetricFlow/dbt/Malloy/etc.
 
 6. **All product surfaces share the same execution model.**
-   - Web, Python, REST, CLI, and MCP must create or execute the same canonical specs.
+   - Web, SDK, CLI, REST, and MCP use the same canonical specifications. Only authenticated MCP transport may start or advance server-side Runs (ADR-174).
    - Do not implement separate logic per interface.
 
 7. **The agent must not invent analytical code.**

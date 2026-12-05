@@ -1,0 +1,5 @@
+.ask { display: grid; gap: 8px }
+.others { display: flex; flex-wrap: wrap; gap: 4px }
+.others :global(.dl-btn) { min-height: 30px; padding: 0 10px; font-size: 12px }
+.status, .hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5 }
+.prompt { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fafafa; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere }

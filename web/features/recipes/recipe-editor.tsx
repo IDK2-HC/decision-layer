@@ -4,121 +4,115 @@ import { useT } from "@/lib/i18n";
 import { useMemo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type Edge, type Node } from "@xyflow/react";
-import { WorkflowCanvas, type WorkflowItem } from "@/components/workflow-canvas";
-import { ArrowLeft, ArrowRight, ArrowDown, ArrowUp, Check, Code2, Play, Plus, Save, Search, Trash2, Undo2, X } from "lucide-react";
-import "@xyflow/react/dist/style.css";
-import { api, type MethodManifest, type PlanStep, type Recipe, type RecipeCandidate, type Run, type SourceReadiness } from "@/lib/api";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Plus, Save, Search, Trash2, Undo2, X } from "lucide-react";
+import type { Space } from "@/lib/access";
+import type { SourceConfig } from "@/lib/api";
+import { InspectorDialog } from "@/components/inspector-dialog";
+import { MethodDetails } from "@/features/methods/method-details";
+import { api, ApiError, type MethodManifest, type PlanStep, type Recipe, type RecipeCandidate, type RecipeCompileResult } from "@/lib/api";
 import { useApi, useCatalog } from "@/lib/hooks";
 import { methodName } from "@/lib/method-name";
-import { ResultView, ValidationList } from "@/components/result";
-import { recipeChanges } from "@/lib/recipe-changes";
-import { completeFilters } from "@/lib/query-filters";
-import { RecipeDelete } from "./recipe-delete";
-import { sourceLabel } from "@/features/recipes/step-input-source";
-import { RecipeRuntimeInputs } from "./recipe-runtime-inputs";
-import { RunPeriodInput } from "@/features/runs/run-period-input";
-import { suggestedDateRange, suggestedTimeDimension } from "@/lib/semantic-dates";
+import { stepDependencies } from "@/lib/step-dependencies";
 import s from "@/components/analysis-canvas.module.css";
 
-import { blank, bump, refs, newName, previewDates, explainError, validationField, roleLabels, type FieldError } from "./editor-model";
-import { nodeTypes } from "./recipe-nodes";
-import { RefField } from "./recipe-fields";
-import { StepSettings } from "./step-settings";
+import { blank, newName, explainError, validationField, type FieldError } from "./editor-model";
+import { OUTCOME } from "./investigation-map";
+import { OutcomeSettings } from "./recipe-outcome";
+import { RecipeGraph } from "./recipe-graph";
+import { AnswerPanel } from "./recipe-periods";
+import { StepPanel } from "./step-panel";
+import { RecipePlanReview } from "./recipe-plan-review";
+import { contract, readableInstruction, resultSources } from "./wiring";
+import { RecipeNotes } from "./recipe-notes";
+import { withoutStep } from "./step-order";
 
-export function RecipeEditor({ initial }: { initial?: Recipe }) {
+import {AuthoringStart} from "./authoring-start";
+
+function recipePayload(recipe: Recipe): Recipe {
+  const { selections, steps, handoffs: _handoffs, ...fields } = recipe;
+  return { ...fields, steps: steps.map(({uses, ...step}) => uses?.length ? { ...step, uses } : step),
+    ...(selections && Object.keys(selections).length ? {selections} : {}) };
+}
+
+type RecipeEditorProps = {
+  initial?: Recipe;
+  base?: Recipe;
+  initialMethods?: MethodManifest[] | null;
+  initialStep?: number;
+  onExit?: (saved?: Recipe) => void;
+};
+
+export function RecipeEditor(props: RecipeEditorProps) {
+  const t = useT();
+  const initial = props.initial;
+  if (initial && (initial.authoring !== "natural" || initial.mode !== "pipeline")) {
+    return <div className={s.workspace}>
+      <p>{t("View this saved Recipe and its Run history.")}</p>
+      {props.onExit ? <button type="button" onClick={() => props.onExit?.()}>{t("Close editor")}</button>
+        : <Link href={`/recipes/${encodeURIComponent(initial.name)}`}>{t("View Recipe")}</Link>}
+    </div>;
+  }
+  return <NaturalRecipeEditor {...props} />;
+}
+
+function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, onExit }: RecipeEditorProps) {
   const t = useT();
   const router = useRouter();
-  const { objects, byRef, error: catalogError } = useCatalog();
+  const { objects, byRef, loaded: catalogReady, error: catalogError } = useCatalog();
   const { data: allMethods, error: methodsError, reload: reloadMethods } = useApi<MethodManifest[]>("/methods");
-  const methods = useMemo(() => allMethods?.filter(method => method.implementation !== "skill" || method.agent_executable), [allMethods]);
-  const { data: readiness } = useApi<SourceReadiness>("/sources/current/readiness");
+  const methods = useMemo(() => (allMethods ?? initialMethods)?.filter(method => method.implementation !== "skill" || method.agent_executable), [allMethods, initialMethods]);
+  const { data: source } = useApi<SourceConfig>("/sources/current");
+  const { data: spaces } = useApi<Space[]>(source?.deployment_mode === "shared" ? "/spaces" : null);
+  const { data: permissions } = useApi<{ spaces: { space_id: string; space_name: string; manage: boolean }[] }>(source?.deployment_mode === "shared" ? "/me/permissions" : null);
   const [recipe, setRecipe] = useState<Recipe>(() => initial || blank());
-  const [saved, setSaved] = useState<Recipe | undefined>(initial);
-  const [selected, setSelected] = useState(-1);
+  const [saved, setSaved] = useState<Recipe | undefined>(base ?? initial);
+  const [methodPanel, setMethodPanel] = useState<string | null>(null);
+  const [edited, setEdited] = useState(false);
+  const [selected, setSelected] = useState(initialStep);
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [reviewNotes, setReviewNotes] = useState<string[]>([]);
-  const [previewInputs, setPreviewInputs] = useState<Record<string, unknown>>({});
+  const [drafting, setDrafting] = useState(false);
   const [fieldError, setFieldError] = useState<FieldError | null>(null);
-  const [dialog, setDialog] = useState(false);
-  const [publishDialog, setPublishDialog] = useState(false);
-  const [yamlOpen, setYamlOpen] = useState(false);
-  const [yamlText, setYamlText] = useState("");
-  const [yamlBase, setYamlBase] = useState("");
-  const [yamlDirty, setYamlDirty] = useState(false);
-  const [yamlBusy, setYamlBusy] = useState(false);
-  const [yamlError, setYamlError] = useState("");
-  const [previewRange, setPreviewRange] = useState<[string, string]>(() => initial?.default_scope?.date_range ?? previewDates());
-  const previewDatesTouched = useRef(false);
-  function choosePreviewDates(value: [string, string]) { previewDatesTouched.current = true; setPreviewRange(value); }
-  const [previewTimeDimension, setPreviewTimeDimension] = useState(initial?.default_scope?.time_dimension ?? "");
-  const [previewLimited, setPreviewLimited] = useState(!!initial?.default_scope?.date_range);
-  const [previewRun, setPreviewRun] = useState<Run | null>(null);
   const liveRecipe = useRef(recipe);
   liveRecipe.current = recipe;
-  const [previewIndex, setPreviewIndex] = useState(-1);
-  const [previewBusy, setPreviewBusy] = useState(false);
-  const [previewError, setPreviewError] = useState("");
-  const [previewElapsed, setPreviewElapsed] = useState(0);
-  const metricSelect = useRef<HTMLSelectElement>(null);
-  const previewOutput = useRef<HTMLElement>(null);
+  const [planResult, setPlanResult] = useState<RecipeCompileResult | null>(null);
+  const [planError, setPlanError] = useState("");
+  const [compiling, setCompiling] = useState(false);
   const inspector = useRef<HTMLElement>(null);
-  const initializedFromLink = useRef(false);
-  const latestRecipe = useRef(recipe);
-  latestRecipe.current = recipe;
-  const dirty = !saved || JSON.stringify(recipe) !== JSON.stringify(saved);
-  const pipeline = recipe.mode === "pipeline";
-  const steps: PlanStep[] = pipeline ? recipe.steps : recipe.allowed_methods.map(method => ({ method, bindings: {}, params: {} }));
-  const active = steps[selected];
-  const title = (ref: string) => byRef.get(ref)?.title || t("Name needs checking");
-  const preparedTime = readiness?.metrics.find(item => item.metric.ref === recipe.semantic_scope.primary_metric)?.checks.time.dimensions;
-  const metricEntity = byRef.get(recipe.semantic_scope.primary_metric)?.entity;
-  const allTimes = objects.filter(object => object.kind === "time_dimension");
-  const relatedTimes = preparedTime?.length ? allTimes.filter(object => preparedTime.includes(object.ref))
-    : allTimes.filter(object => !!metricEntity && object.entity === metricEntity);
-  const timeOptions = relatedTimes.length ? relatedTimes : allTimes;
-  const selectedTime = timeOptions.some(object => object.ref === previewTimeDimension) ? previewTimeDimension
-    : timeOptions.length === 1 ? timeOptions[0].ref : suggestedTimeDimension(objects, recipe.semantic_scope.primary_metric)?.ref ?? "";
-  const recommendedPeriod = suggestedDateRange(byRef.get(selectedTime));
-  const recommendedPeriodKey = recommendedPeriod?.join("/");
+  const editorBar = useRef<HTMLDivElement>(null);
+  const embedded = !!onExit;
   useEffect(() => {
-    if (recipe.default_scope != null || previewDatesTouched.current || !recommendedPeriod) return;
-    setPreviewRange(recommendedPeriod);
-  }, [selectedTime, recommendedPeriodKey]);
-  const previewRequiresPeriod = pipeline && selected >= 0 && steps.slice(0, selected + 1).some(step => {
-    const manifest = methods?.find(method => method.name === step.method);
-    return manifest?.requires_period || Object.entries(manifest?.parameters ?? {}).some(([name, spec]) => spec.meaning === "period" && spec.type === "boolean" && (recipe.method_parameters?.[step.method]?.fixed[name] ?? step.params[name] ?? spec.default) === true);
-  });
-  const previewPeriodRule = !previewDatesTouched.current && recipe.default_scope?.period?.mode === "relative";
-  const previewWithPeriod = !previewPeriodRule && (previewLimited || previewRequiresPeriod);
-  const previewDatesInvalid = previewWithPeriod && (!previewRange[0] || !previewRange[1] || previewRange[0] > previewRange[1]);
+    if (embedded) editorBar.current?.focus();
+  }, [embedded]);
+  const initializedFromLink = useRef(false);
+  const dirty = !saved || JSON.stringify(recipe) !== JSON.stringify(saved);
+  const unsavedEdits = saved ? dirty : edited;
+  const steps = recipe.steps;
+  const active = steps[selected];
+  const handoffs = planResult?.plan?.handoffs ?? recipe.handoffs ?? recipe.compiled_plan?.handoffs ?? [];
+  const invalidOutcome = !!recipe.synthesis && (!recipe.synthesis.title.trim() || !Object.values(recipe.synthesis.contributions).some(value => value.trim()));
+  const title = (ref: string) => byRef.get(ref)?.title || t("Name needs checking");
   const latestManifest = methods?.find(method => method.name === active?.method);
   const needsPinnedManifest = !!active && (!latestManifest || !!active.method_version && latestManifest.version !== active.method_version);
   const { data: pinnedManifest, error: pinnedError, reload: reloadPinnedManifest } = useApi<MethodManifest>(needsPinnedManifest ? `/methods/${encodeURIComponent(active.method)}${active.method_version ? `?version=${encodeURIComponent(active.method_version)}` : ""}` : null);
   const activeManifest = needsPinnedManifest ? pinnedManifest : latestManifest;
   const settingsError = needsPinnedManifest ? pinnedError : methodsError;
-  const incompleteFilterStep = recipe.steps.findIndex((step, index) => {
-    const manifest = index === selected ? activeManifest : methods?.find(item => item.name === step.method);
-    return Object.entries(manifest?.parameters ?? {}).some(([name, spec]) => spec.type === "filters" &&
-      !completeFilters(recipe.method_parameters?.[step.method]?.fixed[name] ?? step.params[name] ?? spec.default, objects));
-  });
-  const previewFiltersComplete = incompleteFilterStep < 0 || incompleteFilterStep > selected;
-
+  const addable = (method: MethodManifest) => method.implementation !== "skill" || !!method.agent_executable;
+  const toolCount = (space: string | null) => (allMethods || methods || []).filter(m => !m.retired_by && addable(m) && (m.space ?? null) === space).length;
+  const teams = spaces ? spaces.filter(space => permissions?.spaces.some(item => item.space_id === space.id && item.manage)) : null;
+  const orgWideTools = toolCount(null);
+  const teamRequired = !!teams && !recipe.space && orgWideTools === 0;
+  const teamless = !!teams && !teams.length && orgWideTools === 0;
+  const addBlocked = teamless ? t("You cannot make procedures in any team. Ask a team manager for permission.")
+    : teamRequired ? t("Choose a team first. Its tools appear here.")
+    : teams && toolCount(recipe.space ?? null) === 0 ? t("This team has no analysis tools yet. Register a tool under Methods first.") : undefined;
+  const choices = (allMethods || methods || []).filter(m => !m.retired_by && addable(m)
+    && (!teams || (m.space ?? null) === (recipe.space ?? null))
+    && `${m.label ?? ""} ${m.name} ${m.description}`.toLowerCase().includes(search.toLowerCase()));
   const displayMethod = (name: string) => methods?.find(method => method.name === name)?.label || methodName(name, t);
-  const missingRoles = activeManifest ? Object.entries(activeManifest.roles).filter(([name, role]) => {
-    if (role.exclusive_group) {
-      const alternatives = Object.entries(activeManifest.roles).filter(([, item]) => item.exclusive_group === role.exclusive_group);
-      return alternatives[0][0] === name && alternatives.filter(([key]) => active.bindings[key]).length !== 1;
-    }
-    return role.required && (!active.bindings[name] || Array.isArray(active.bindings[name]) && !(active.bindings[name] as unknown[]).length);
-  }) : [];
-  const stoppedPreviewStep = previewRun && !previewRun.running && previewRun.steps.length < previewIndex + 1
-    ? previewRun.steps.at(-1)?.result.status !== "success" && previewRun.steps.length ? previewRun.steps.length - 1
-      : previewRun.error && previewRun.steps.length ? previewRun.steps.length : null
-    : null;
   useEffect(() => {
     if (initial || initializedFromLink.current) return;
     const params = new URLSearchParams(window.location.search);
@@ -129,10 +123,8 @@ export function RecipeEditor({ initial }: { initial?: Recipe }) {
       const query = new URLSearchParams();
       for (const index of indices) query.append("indices", index);
       void api<RecipeCandidate>(`/runs/${encodeURIComponent(sourceRun)}/recipe-candidate?${query}`).then(candidate => {
-        setRecipe(candidate.recipe);
+        setRecipe({ ...candidate.recipe, authoring: "natural", mode: "pipeline" });
         setReviewNotes(candidate.review_notes);
-        if (candidate.recipe.default_scope?.date_range) { setPreviewRange(candidate.recipe.default_scope.date_range); setPreviewLimited(true); }
-        setPreviewTimeDimension(candidate.recipe.default_scope?.time_dimension ?? "");
       }).catch(cause => setError(explainError(cause, t)));
       return;
     }
@@ -147,251 +139,238 @@ export function RecipeEditor({ initial }: { initial?: Recipe }) {
         ...current,
         name: current.name || (metric ? newName(metric) : ""),
         semantic_scope: { ...current.semantic_scope, primary_metric: metric },
-        steps: method && manifest ? [{ id: "step_1", method, method_version: manifest.version, bindings: manifest.roles.metric ? { metric: "$scope.primary_metric" } : {}, params: {} }] : [],
+        steps: method && manifest ? [{ id: "step_1", method, bindings: manifest.roles.metric ? { metric: "$scope.primary_metric" } : {}, params: {} }] : [],
       };
     });
   }, [initial, methods]);
-  useEffect(() => { if (!dirty) return; const warn = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn); }, [dirty]);
   useEffect(() => {
-    if (!previewRun?.running) return;
-    let cancelled = false;
-    const timer = window.setInterval(async () => {
-      try {
-        const next = await api<Run>(`/runs/${previewRun.id}`);
-        if (!cancelled) { setPreviewRun(next); setPreviewElapsed(Math.round((Date.now() - new Date(next.created_at).getTime()) / 1000)); }
-      } catch (cause) {
-        if (!cancelled) setPreviewError(explainError(cause, t));
-      }
-    }, 1500);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [previewRun?.id, !!previewRun?.running]);
-  useEffect(() => {
-    if (previewRun?.id) previewOutput.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [previewRun?.id]);
+    if (saved || recipe.space || !teams || recipe.steps.length) return;
+    const withTools = teams.filter(space => toolCount(space.id) > 0);
+    if (withTools.length === 1 && orgWideTools === 0) setRecipe(current => current.space ? current : { ...current, space: withTools[0].id });
+  }, [teams?.length, allMethods?.length, saved]);
+  useEffect(() => { if (!unsavedEdits) return; const warn = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn); }, [unsavedEdits]);
   useEffect(() => {
     if (!fieldError) return;
-    const input = fieldError.field.match(/^steps\[\d+\]\.params\.(.+)$/)?.[1];
-    const role = Object.entries(activeManifest?.roles ?? {}).find(([, role]) => input && role.editor_parameter === input)?.[0];
-    const fieldPath = role ? `steps[${selected}].bindings.${role}` : fieldError.field;
-    if ((!fieldError.field.startsWith("steps[") && fieldError.field !== "semantic_scope.primary_metric") || input && !role && activeManifest?.parameters[input]?.ui_group !== "basic") setYamlOpen(true);
-    const timer = window.setTimeout(() => {
-      const field = [...document.querySelectorAll<HTMLElement>("[data-recipe-field]")].find(element => element.dataset.recipeField === fieldPath);
-      const control = field?.querySelector<HTMLElement>("input, select, textarea") ?? document.querySelector<HTMLElement>('[aria-label="Recipe YAML"]');
-      if (control) { control.scrollIntoView({ block: "center" }); control.focus(); }
-      else inspector.current?.scrollTo({ top: 0, behavior: "smooth" });
-    }, 50);
-    return () => window.clearTimeout(timer);
+    const path = fieldError.field.replace(/^(steps\[\d+\])\.(bindings|params).*$/, "$1.purpose");
+    const field = [...document.querySelectorAll<HTMLElement>("[data-recipe-field]")].find(element => element.dataset.recipeField === path);
+    const control = field?.querySelector<HTMLElement>("input, select, textarea");
+    if (control) { control.scrollIntoView({ block: "center" }); control.focus(); }
   }, [fieldError]);
-  useEffect(() => {
-    if (!yamlOpen || yamlDirty || !steps.length) return;
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const result = await api<{ yaml: string }>("/recipes:format", { body: recipe });
-        if (!cancelled) { setYamlText(result.yaml); setYamlBase(JSON.stringify(recipe)); setYamlError(""); }
-      } catch (cause) { if (!cancelled) setYamlError(explainError(cause, t)); }
-    }, 200);
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [yamlOpen, yamlDirty, recipe, steps.length]);
-  function change(next: Recipe) { setRecipe(next); setError(""); setFieldError(null); setPreviewRun(null); setPreviewError(""); }
-  async function applyYaml() {
-    if (yamlBase !== JSON.stringify(recipe)) { setYamlError(t("Steps changed. Reload the YAML before editing.")); return; }
-    setYamlBusy(true); setYamlError("");
-    try {
-      const parsed = await api<Recipe>("/recipes:parse", { body: { yaml: yamlText } });
-      if (saved && parsed.name !== saved.name) { setYamlError(t("A saved Recipe's ID cannot be changed.")); return; }
-      change(parsed); setYamlDirty(false);
-    } catch (cause) { setYamlError(explainError(cause, t)); }
-    finally { setYamlBusy(false); }
+  function clearReview() { setPlanResult(null); setPlanError(""); }
+  function change(next: Recipe) {
+    const nextById = new Map(next.steps.map(step => [step.id, step]));
+    const unchanged = new Set(steps.flatMap(step => {
+      const updated = nextById.get(step.id);
+      return step.id && updated && JSON.stringify(step) === JSON.stringify(updated) ? [step.id] : [];
+    }));
+    const preview = handoffs.filter(handoff => unchanged.has(handoff.from_step_id) && unchanged.has(handoff.to_step_id));
+    setEdited(true);
+    setRecipe({ ...next, compiled_plan: null, handoffs: preview });
+    setError(""); setFieldError(null); clearReview();
   }
-  async function startPreview() {
-    if (selected < 0 || !pipeline) return;
-    setPreviewBusy(true); setPreviewError(""); setPreviewRun(null); setPreviewIndex(selected); setPreviewElapsed(0);
+  async function compilePlan(candidate = recipeForRequest()): Promise<RecipeCompileResult | null> {
+    const sourceRecipe = recipe;
+    setCompiling(true); setPlanError("");
     try {
-      const run = await api<Run>("/recipes:preview", { body: {
-        recipe, step_index: selected,
-        scope: { ...(previewPeriodRule ? { period: recipe.default_scope?.period } : { date_range: previewWithPeriod && selectedTime && !previewDatesInvalid ? previewRange : null }), time_dimension: selectedTime || null, inputs: previewInputs },
-      } });
-      if (liveRecipe.current === recipe) setPreviewRun(run);
-    } catch (cause) { if (liveRecipe.current === recipe) setPreviewError(explainError(cause, t)); }
-    finally { setPreviewBusy(false); }
+      const result = await api<RecipeCompileResult>("/recipes:compile", { body: { recipe: candidate } });
+      if (liveRecipe.current !== sourceRecipe) return null;
+      setPlanResult(result);
+      return result;
+    } catch (cause) {
+      if (liveRecipe.current === sourceRecipe) {
+        setPlanResult(null);
+        setPlanError(explainError(cause, t));
+      }
+      return null;
+    } finally { setCompiling(false); }
   }
-  async function configure(next: Recipe, stepIndex: number, reset: string[] = []) {
-    if (busy) return;
-    const base = recipe;
-    setBusy(true); setError("");
-    try {
-      const configured = await api<Recipe>("/recipes:configure-step", { body: { recipe: next, step_index: stepIndex, reset_parameters: reset } });
-      if (latestRecipe.current !== base) { setError(t("The settings changed. Run the automatic linking again.")); return; }
-      change(configured);
-    }
-    catch (cause) { setError(explainError(cause, t)); }
-    finally { setBusy(false); }
+  function add(method: string) {
+    let id = 1;
+    while (steps.some(step => step.id === `step_${id}`)) id++;
+    change({ ...recipe, name: recipe.name || newName("procedure"), steps: [...steps, { id: `step_${id}`, method, bindings: {}, params: {} }] });
+    setSelected(steps.length);
+    setAdding(false);
   }
-  async function add(method: string) {
-    if (pipeline) {
-      let id = 1; while (recipe.steps.some(step => step.id === `step_${id}`)) id++;
-      await configure({ ...recipe, steps: [...recipe.steps, { id: `step_${id}`, method, bindings: {}, params: {} }] }, recipe.steps.length);
-    } else change({ ...recipe, allowed_methods: [...recipe.allowed_methods, method] });
-    setSelected(steps.length); setAdding(false);
+  function withoutContribution(key?: string | null) {
+    if (!key || !recipe.synthesis?.contributions[key]) return recipe.synthesis;
+    const contributions = { ...recipe.synthesis.contributions };
+    delete contributions[key];
+    return Object.keys(contributions).length ? { ...recipe.synthesis, contributions } : null;
   }
   function updateSteps(next: PlanStep[]) {
     const seen = new Set<string>();
     for (const step of next) {
-      const expressions = JSON.stringify(step).match(/\$steps\.([^."\\]+)\./g) || [];
-      const sources = Object.values(step.params).filter(value => value && typeof value === "object" && !Array.isArray(value) && (value as Record<string, unknown>).source === "step") as { step_id: string }[];
-      if (expressions.some(expression => !seen.has(expression.split(".")[1])) || sources.some(source => !seen.has(source.step_id))) { setError(t("Update dependent steps before reordering or deleting.")); return false; }
+      const inputs = stepDependencies(step, recipe.selections);
+      const planned = handoffs.filter(handoff => handoff.to_step_id === step.id).map(handoff => handoff.from_step_id);
+      if ([...inputs.keys(), ...(resultSources(step.purpose) ?? planned)].some(id => !seen.has(id))) { setError(t("Update dependent steps before reordering or deleting.")); return false; }
       if (step.id) seen.add(step.id);
     }
-    change({ ...recipe, steps: next }); return true;
+    const removed = recipe.steps.find(step => !next.some(candidate => candidate.id === step.id && candidate.method === step.method));
+    const selections = recipe.selections && Object.fromEntries(Object.entries(recipe.selections).filter(([, selection]) => next.some(step => step.id === selection.step_id)));
+    change({ ...recipe, steps: next, selections, synthesis: withoutContribution(removed?.id) }); return true;
   }
-  function stepDetail(step: PlanStep): string {
-    const dimensions = step.bindings.dimensions;
-    const source = sourceLabel(step.params.drill_path ?? step.params.subject, t, recipe.steps);
-    if (source) return source;
-    if (dimensions) return refs(dimensions).map(ref => ref.startsWith("$") ? t("Shared breakdown dimensions") : title(ref)).join(methods?.find(method => method.name === step.method)?.implementation === "skill" ? " · " : " → ");
-    if (step.purpose) return step.purpose;
-    const granularity = step.params.granularity ?? methods?.find(method => method.name === step.method)?.parameters.granularity?.default;
-    if (typeof granularity === "string") {
-      const period: Record<string, string> = { day: "Daily", week: "Weekly", month: "Monthly", quarter: "Quarterly" };
-      return `${t("{unit} trend", { unit: period[granularity] ? t(period[granularity]) : granularity })}${step.params.vs_previous ? ` · ${t("Compare with previous period")}` : ""}`;
+  function moveStep(offset: number) {
+    const target = selected + offset;
+    if (target < 0 || target >= recipe.steps.length) return;
+    const reordered = [...recipe.steps];
+    [reordered[selected], reordered[target]] = [reordered[target], reordered[selected]];
+    if (updateSteps(reordered)) setSelected(target);
+  }
+  function chooseStep(index: number, field?: string) {
+    setSelected(index);
+    setAdding(false);
+    if (field === "purpose" || window.matchMedia("(max-width: 1100px)").matches) {
+      requestAnimationFrame(() => inspector.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
     }
-    return "";
-  }
-  const nodes: Node[] = [
-    { id: "scope", type: "recipe", position: { x: 200, y: 20 }, data: { scope: true, kind: t("Analysis subject"), label: recipe.semantic_scope.primary_metric ? title(recipe.semantic_scope.primary_metric) : t("Choose a metric"), detail: recipe.description || t("Enter the analysis purpose") } },
-    ...steps.map((step, i) => ({ id: `step:${i}`, type: "recipe", position: { x: pipeline ? 200 : 40 + (i % 2) * 300, y: pipeline ? 200 + i * 180 : 220 + Math.floor(i / 2) * 180 }, data: { kind: pipeline ? t("Step {number}", { number:i + 1 }) : t("Available Method"), label: displayMethod(step.method), detail: pipeline ? step.purpose || stepDetail(step) : methods?.find(method => method.name === step.method)?.description || "" } })),
-  ].map(n => ({ ...n, selected: n.id === (selected < 0 ? "scope" : `step:${selected}`) }));
-  const edges: Edge[] = steps.map((step, i) => {
-    const fromPrevious = i > 0 && Object.values(step.params).some(value => value && typeof value === "object" && !Array.isArray(value) && (value as Record<string, unknown>).source === "step" && (value as Record<string, unknown>).step_id === steps[i - 1].id);
-    return { id: `edge:${i}`, source: pipeline && i > 0 ? `step:${i - 1}` : "scope", target: `step:${i}`,
-      data:{resultTransfer:fromPrevious}, style: { stroke: fromPrevious ? "var(--accent)" : "var(--dl-border-strong)", strokeWidth: fromPrevious ? 2 : 1.5, strokeDasharray:fromPrevious?undefined:"4 4" } };
-  });
-  if (pipeline) steps.forEach((step, i) => {
-    const sourceIds = new Set(Object.values(step.params).flatMap(value => value && typeof value === "object" && !Array.isArray(value) && (value as Record<string, unknown>).source === "step" ? [String((value as Record<string, unknown>).step_id)] : []));
-    sourceIds.forEach(id => {
-      const from = steps.findIndex(item => item.id === id);
-      if (from < 0 || from === i - 1) return;
-      edges.push({ id: `selection:${from}:${i}`, source: `step:${from}`, target: `step:${i}`, sourceHandle: "selection-out", targetHandle: "selection-in", type: "smoothstep", data:{resultTransfer:true}, style: { stroke: "var(--accent)", strokeDasharray: "4 4" } });
-    });
-  });
-  const workflowItems:WorkflowItem[]=nodes.map((node,index)=>({id:node.id,number:index||undefined,title:String(node.data.label),description:String(node.data.detail),eyebrow:String(node.data.kind)}));
-  function chooseStep(id:string) {
-    setSelected(id === "scope" ? -1 : Number(id.split(":")[1]));setAdding(false);
-    if(window.matchMedia("(max-width: 1100px)").matches)requestAnimationFrame(()=>inspector.current?.scrollIntoView({behavior:"smooth",block:"start"}));
   }
   function openMethods() {
     setAdding(true);setSearch("");
     if(window.matchMedia("(max-width: 1100px)").matches)requestAnimationFrame(()=>inspector.current?.scrollIntoView({behavior:"smooth",block:"start"}));
   }
-  const nextVersion = saved ? bump(saved.version) : recipe.version;
+  function recipeForRequest() {
+    const clean = (items: string[]) => items.map(item => item.trim()).filter(Boolean);
+    return {
+      ...recipePayload(recipe),
+      routing: { ...recipe.routing, use_for: clean(recipe.routing.use_for), do_not_use_for: clean(recipe.routing.do_not_use_for) },
+      semantic_scope: { ...recipe.semantic_scope, primary_metric: recipe.semantic_scope.primary_metric || undefined },
+    } as Recipe;
+  }
   function writeError(cause: unknown) {
     const field = validationField(cause);
-    if (field) {
-      setFieldError(field); setDialog(false); setPublishDialog(false); setAdding(false);
+    if (cause instanceof ApiError && cause.details && typeof cause.details === "object"
+      && "diagnostics" in cause.details && Array.isArray(cause.details.diagnostics)) {
+      setPlanResult({ status: "blocked", diagnostics: cause.details.diagnostics });
+      const firstStep = cause.details.diagnostics.find(item => item.step_id);
+      const index = firstStep ? steps.findIndex(step => step.id === firstStep.step_id) : -1;
+      if (index >= 0) chooseStep(index, "purpose");
+    } else if (field) {
+      setFieldError(field); setAdding(false);
       const match = /^steps\[(\d+)\]/.exec(field.field);
       setSelected(match ? Number(match[1]) : -1);
-    } else setError(explainError(cause, t));
+    } else {
+      setError(explainError(cause, t));
+    }
   }
   async function save() {
+    if (!dirty || busy || !recipe.name) return;
+    const pending = recipe;
     setBusy(true); setError(""); setFieldError(null);
     try {
-      const candidate = { ...recipe, version: nextVersion, status: "draft" as const };
-      await api<{ valid: boolean; semantic_checked: boolean }>("/recipes:validate?live=true", { body: candidate });
-      const value = await api<Recipe>(`/recipes/${encodeURIComponent(recipe.name)}`, { method: "PUT", body: { recipe: candidate, base_version: saved?.version || null } });
-      setDialog(false);
-      if (!initial) {
-        router.replace(`/recipes/${encodeURIComponent(value.name)}/edit`);
-      } else { setRecipe(value); setSaved(value); }
-    } catch (e) { writeError(e); } finally { setBusy(false); }
+      const value = await api<Recipe>(`/recipes/${encodeURIComponent(recipe.name)}`, {
+        method: "PUT",
+        body: { recipe: recipeForRequest(), base_version: saved?.version ?? null },
+      });
+      if (liveRecipe.current !== pending) {
+        setSaved(value);
+        return;
+      }
+      if (onExit) { onExit(value); return; }
+      if (!saved) { router.replace(`/recipes/${encodeURIComponent(value.name)}`); return; }
+      setRecipe(value); setSaved(value); clearReview();
+    } catch (cause) { writeError(cause); } finally { setBusy(false); }
   }
-  async function publish() {
-    if (!saved || saved.status !== "draft" || dirty) return;
-    setBusy(true); setError(""); setFieldError(null);
-    try {
-      const value = await api<Recipe>(`/recipes/${encodeURIComponent(saved.name)}/publish`, { body: { base_version: saved.version } });
-      setRecipe(value); setSaved(value); setPublishDialog(false);
-      router.push(`/recipes/${encodeURIComponent(value.name)}`);
-    } catch (e) { writeError(e); } finally { setBusy(false); }
+  function exitEditor() {
+    if (!dirty || window.confirm(t("Discard unsaved Recipe changes?"))) onExit?.();
   }
-  return <div className={s.page}>
-    <header className={s.header}><div><Link className={s.back} href="/recipes"><ArrowLeft size={14} />{t("Recipes")}</Link><h1>{saved ? t("Edit analysis procedure") : t("New analysis procedure")}</h1><span className={s.nodeStatus}>{dirty ? t("Unsaved changes") : t("v{version} · {status}", { version: saved?.version, status: saved?.status === "draft" ? t("Draft") : t("Published") })}</span></div><div className={s.actions}>
-      <button type="button" className={s.secondary} aria-pressed={yamlOpen} onClick={() => setYamlOpen(!yamlOpen)}><Code2 size={16} />{yamlOpen ? t("Close code") : t("View code")}</button>
-      {dirty && saved && <button className={s.secondary} title={t("Revert to the saved version")} onClick={() => { setRecipe(saved); setSelected(-1); setFieldError(null); }}><Undo2 size={16} />{t("Revert")}</button>}
-      {dirty && steps.length > 0 && <button disabled={busy || !recipe.semantic_scope.primary_metric || incompleteFilterStep >= 0} onClick={() => { setError(""); setDialog(true); }}><Save size={16} />{t("Save draft")}</button>}
-      {!dirty && saved?.status === "draft" && <button disabled={busy} onClick={() => { setError(""); setPublishDialog(true); }}><Check size={16} />{t("Review for publishing")}</button>}
-      {!dirty && saved?.status !== "draft" && saved && <button disabled={busy} onClick={() => router.push(`/recipes/${encodeURIComponent(recipe.name)}`)}><Play size={16} />{t("Run analysis")}</button>}
-      {saved && !busy && <RecipeDelete recipe={saved} onDeleted={() => { setSaved(undefined); setRecipe(blank()); router.push("/recipes"); }} />}
-    </div></header>
+  return <div className={`${s.page} ${embedded ? s.embedded : ""}`}>
+    {!embedded && <header className={s.header}>
+      <div><Link className={s.back} href="/recipes"><ArrowLeft size={14} />{t("Recipes")}</Link>
+      <h1>{saved ? t("Edit analysis procedure") : t("New analysis procedure")}</h1></div>
+    </header>}
+    <div className={s.editorBar} ref={editorBar} tabIndex={-1}>
+      <div className={s.actions}>
+        {unsavedEdits ? <span className={s.editorStatus} role="status">{t("Unsaved changes")}</span> : saved && <span className={s.editorStatus} role="status">{t("Saved · v{version}", { version: saved.version })}</span>}
+        {dirty && saved && <button type="button" className={s.secondary} title={t("Revert to the saved version")} onClick={() => { setRecipe(saved); setSelected(-1); setFieldError(null); clearReview(); }}><Undo2 size={16} />{t("Revert")}</button>}
+        {!saved && !embedded && <button type="button" className={s.secondary} onClick={() => setDrafting(true)}>{t("Ask AI for a Recipe proposal")}</button>}
+        {embedded && <button type="button" className={s.secondary} disabled={busy} onClick={exitEditor}>{t("Close editor")}</button>}
+        <button type="button" disabled={!dirty || busy || compiling || invalidOutcome || !steps.length} onClick={() => void save()}>
+          <Save size={16} />{t(busy ? "Saving…" : "Save Recipe")}
+        </button>
+      </div>
+    </div>
     {(catalogError || methodsError) && <p className={s.error} role="alert">{catalogError?.message || methodsError?.message} <Link href="/sources">{t("Check connection")}</Link>{methodsError && <button type="button" className={s.secondary} onClick={reloadMethods}>{t("Retry")}</button>}</p>}
-    {error && !dialog && <p className={s.error} role="alert">{error}</p>}
+    {error && <p className={s.error} role="alert">{error}</p>}
     {!!recipe.origin_runs?.length && <div className={s.reviewNotice}><strong>{t("Analysis procedure taken from a run")}</strong><Link href={`/runs/${recipe.origin_runs[0]}`}>{t("View original run")} <ArrowRight size={14} /></Link><p>{recipe.steps.length}{t("steps / dates are chosen at execution")}</p>{!!reviewNotes.length && <p>{t("Review fixed groups and dates. Use a previous result to select groups on each run.")}</p>}</div>}
-    {incompleteFilterStep >= 0 && incompleteFilterStep !== selected && <p className={s.error} role="status">{t("Complete the query conditions in step {number}.", { number: incompleteFilterStep + 1 })}</p>}
+    {invalidOutcome && <p role="status">{t("Enter a result title and connect at least one Method.")}</p>}
     {fieldError && <p className={s.error} role="alert">{t("Check before saving:")} {fieldError.message}</p>}
-    <div className={s.toolbar}><span className={s.recipeMode}>{pipeline ? t("Analysis procedure · {count} steps", { count: steps.length }) : t("Analyses for exploration · {count}", { count: steps.length })}</span></div>
-    <div className={s.workspace}>
-      <section id="recipe-analysis-path" className={s.canvas} aria-label={t("Recipe graph")}>
-        <WorkflowCanvas label={t("Analysis procedure steps")} items={workflowItems} nodes={nodes} edges={edges} nodeTypes={nodeTypes} selected={selected<0?"scope":`step:${selected}`} onSelect={chooseStep}/>
-      </section>
+    <div className={`${s.workspace} ${!steps.length ? s.emptyWorkspace : ""}`}>
+      <RecipeGraph recipe={recipe} projectedHandoffs={handoffs} steps={steps} methods={allMethods ?? methods} titleFor={title} selected={selected} onSelect={chooseStep} onChange={change} onAdd={openMethods} addBlocked={addBlocked} />
       <aside ref={inspector} className={s.inspector} aria-label={t("Step settings")}>
-        {adding ? <><h2>{t("Choose a Method")}</h2><label className={s.search}><Search size={16} /><input aria-label={t("Search Methods")} value={search} placeholder={t("trend, by group, matched")} onChange={e => setSearch(e.target.value)} /></label><div className={s.choices}>{(methods || []).filter(m => (pipeline || !recipe.allowed_methods.includes(m.name)) && `${displayMethod(m.name)} ${m.name} ${m.description}`.toLowerCase().includes(search.toLowerCase())).map(m => <button key={m.name} onClick={() => add(m.name)}><span>{displayMethod(m.name)}</span><Plus size={16} /><small>{m.description}</small></button>)}</div><button className={s.secondary} onClick={() => setAdding(false)}>{t("Cancel")}</button></> : !active ? <div className={s.fields}>
-          <h2>{t("Analysis procedure details")}</h2><p className={s.nodeStatus}>{t("Connect Methods in order and describe each step.")}</p><label>{t("Which question is this analysis for?")}<textarea rows={2} value={recipe.routing.objective || recipe.description} placeholder={t("e.g. check changes in the metric and find the largest contributors")} onChange={e => change({ ...recipe, description: e.target.value, routing: { ...recipe.routing, objective: e.target.value } })} /></label>
-          <RefField label={t("Metric to analyze")} selectRef={metricSelect} value={recipe.semantic_scope.primary_metric} objects={objects.filter(o => o.kind === "measure")} fieldPath="semantic_scope.primary_metric" error={fieldError?.field === "semantic_scope.primary_metric" ? fieldError.message : undefined} onChange={v => change({ ...recipe, name: recipe.name || newName(String(v)), semantic_scope: { ...recipe.semantic_scope, primary_metric: String(v) } })} />
+        {adding ? <><h2>{t("Choose a Method")}</h2><label className={s.search}><Search size={16} /><input aria-label={t("Search Methods")} value={search} placeholder={t("trend, by group, matched")} onChange={e => setSearch(e.target.value)} /></label><div className={s.choices}>{choices.map(method => {
+          const { takes, gives } = contract(method, t);
+          return <button key={method.name} type="button" onClick={() => add(method.name)}>
+            <span>{displayMethod(method.name)}</span>
+            <Plus size={16} aria-hidden="true" />
+            <small>{method.description}</small>
+            <small className={s.contract}>
+              <span><b>{t("Method input")}</b>{" "}{takes}</span>
+              <span><b>{t("Method result")}</b>{" "}{gives}</span>
+            </small>
+          </button>;
+        })}</div>
+          {!choices.length && <p className={s.nodeStatus}>{search ? t("No tool matches the search.") : t("No tool of this Recipe's team can be added. Tools of another team are used in that team's procedures.")}</p>}<button className={s.secondary} onClick={() => setAdding(false)}>{t("Cancel")}</button></> : selected === OUTCOME ? (!recipe.synthesis ? <AnswerPanel recipe={recipe} methods={allMethods || methods || []} onChange={change} onOpen={setMethodPanel} /> : <OutcomeSettings recipe={recipe} steps={steps} nameFor={displayMethod} onChange={change} />) : !active ? <div className={s.fields}>
+          <h2>{t("Analysis procedure details")}</h2>
+          {recipe.guides?.map(guide=><div key={guide.name}><span>{t("Referenced Skill instructions")} · {guide.name} v{guide.version}</span><button type="button" aria-label={t("Remove {name} guide", { name: guide.name })} onClick={()=>change({...recipe,guides:recipe.guides?.filter(g=>g.name!==guide.name)})}><X size={14}/></button></div>)}
+          {recipe.semantic_scope.catalog_selections?.map(pick=><p className={s.nodeStatus} key={pick.ref+pick.model}>{pick.title} · {pick.model}</p>)}
+            <label data-recipe-field="title">{t("Title")}<input maxLength={60} value={recipe.title ?? ""} placeholder={t("e.g. Weekly price meeting")} onChange={e => change({ ...recipe, title: e.target.value })} />
+              </label>
+            <label data-recipe-field="description">{t("Description")}<textarea rows={2} maxLength={600} value={recipe.description} placeholder={t("e.g. Shipment changes, the customers behind them, stock and market indicators for the weekly price meeting.")}
+              onChange={e => change({ ...recipe, description: e.target.value, routing: { ...recipe.routing, objective: !recipe.origin_runs?.length && recipe.routing.objective === recipe.description ? "" : recipe.routing.objective } })} />
+              <small className={s.nodeStatus}>{t("Describe the recurring question this procedure answers.")}</small></label>
+
+            {saved ? <p className={s.nodeStatus}>{t("Team")} · {spaces?.find(space => space.id === recipe.space)?.name ?? (recipe.space || t("Organization-wide Recipes"))}</p>
+            : teams && (teams.length > 0 || orgWideTools > 0) && <label data-recipe-field="space">{t("Team")}<select disabled={recipe.steps.length > 0} title={recipe.steps.length ? t("The team follows the tools in this procedure.") : undefined} aria-label={t("Recipe team")} value={recipe.space || ""} onChange={e => change({ ...recipe, space: e.target.value || null })}>
+              <option value="">{orgWideTools > 0 ? `${t("Organization-wide Recipes")} (${t("{count} tools", { count: orgWideTools })})` : t("Choose a team")}</option>
+              {teams.map(space => <option key={space.id} value={space.id}>{space.name} ({t("{count} tools", { count: toolCount(space.id) })})</option>)}</select>
+              {recipe.steps.length > 0 && <small className={s.nodeStatus}>{t("The team follows the tools in this procedure. Remove the tools to choose another team.")}</small>}</label>}
+            <RecipeNotes recipe={recipe} methods={allMethods || methods || []} onFollowLatest={index => change({ ...recipe, steps: recipe.steps.map((step, i) => i === index ? { ...step, method_version: null } : step) })} />
+            {teamless && <p className={s.error} role="status">{t("You cannot make procedures in any team. Ask a team manager for permission.")}</p>}
+
         </div> : <div className={s.fields}>
           <div className={s.stepHeader}><div className={s.stepIdentity}>
-            {pipeline && <span className={s.stepNumber}>{selected + 1}</span>}
-            <div className={s.stepTitle}><h2>{displayMethod(active.method)}</h2><div className={s.stepMeta}>
-              <span>{activeManifest && t(activeManifest.implementation === "skill" ? "Analysis instructions" : "Python function")}{active.method_version && `${activeManifest ? " · " : ""}v${active.method_version}`}</span>
-              <Link href={`/methods/${encodeURIComponent(active.method)}`} target="_blank" rel="noopener noreferrer">{t("View analysis tool")}</Link>
+            <span className={s.stepNumber}>{selected + 1}</span>
+            <div className={s.stepTitle}><h2 tabIndex={-1}>{displayMethod(active.method)}</h2><div className={s.stepMeta}>
+              <span>{activeManifest && t(activeManifest.implementation === "skill" ? "Analysis instructions" : "Python function")}{activeManifest && ` · v${active.method_version || latestManifest?.version || activeManifest.version}`}{activeManifest && ` · ${t(active.method_version ? "fixed version" : "follows the latest tool")}`}</span>
+              <button type="button" className={s.metaLink} onClick={() => setMethodPanel(active.method)}>{t("View analysis tool")}</button>
             </div></div>
           </div><div className={s.stepTools}>
-            {pipeline && <><button className={s.icon} disabled={selected === 0} title={t("Move up")} aria-label={t("Move up")} onClick={() => { const next = [...recipe.steps]; [next[selected - 1], next[selected]] = [next[selected], next[selected - 1]]; if (updateSteps(next)) setSelected(selected - 1); }}><ArrowUp size={16} /></button><button className={s.icon} disabled={selected === steps.length - 1} title={t("Move down")} aria-label={t("Move down")} onClick={() => { const next = [...recipe.steps]; [next[selected + 1], next[selected]] = [next[selected], next[selected + 1]]; if (updateSteps(next)) setSelected(selected + 1); }}><ArrowDown size={16} /></button></>}
-            <button className={s.icon} title={t("Delete step")} aria-label={t("Delete step")} onClick={() => pipeline ? updateSteps(recipe.steps.filter((_, i) => i !== selected)) : change({ ...recipe, allowed_methods: recipe.allowed_methods.filter((_, i) => i !== selected) })}><Trash2 size={16} /></button>
+            <button type="button" className={s.icon} aria-label={t("Move step up")} disabled={selected <= 0} onClick={() => moveStep(-1)}><ArrowUp size={16} /></button>
+              <button type="button" className={s.icon} aria-label={t("Move step down")} disabled={selected >= steps.length - 1} onClick={() => moveStep(1)}><ArrowDown size={16} /></button>
+            <button className={s.icon} title={t("Delete step")} aria-label={t("Delete step")} onClick={() => { if (updateSteps(withoutStep(steps, selected, recipe.selections))) setSelected(-1); }}><Trash2 size={16} /></button>
           </div></div>
           {needsPinnedManifest && pinnedError && <p className={s.error} role="alert">{pinnedError.message} <button type="button" className={s.secondary} onClick={reloadPinnedManifest}>{t("Retry")}</button></p>}
-          {pipeline && active.method_version && latestManifest && active.method_version !== latestManifest.version && <button type="button" className={s.secondary} disabled={busy} onClick={() => configure({ ...recipe, steps:recipe.steps.map((step,index) => index===selected ? { ...step, method_version:latestManifest.version, bindings:{}, params:{} } : step) },selected)}>v{latestManifest.version}  {t("Apply and reset input settings")}</button>}
-          {pipeline && activeManifest ? <StepSettings key={`${selected}-${active.method}-${active.method_version || "latest"}`} step={active} manifest={activeManifest} methods={methods ?? []} objects={objects} recipe={recipe} stepIndex={selected} fieldError={fieldError} onChange={step => change({ ...recipe, steps: recipe.steps.map((s, i) => i === selected ? step : s) })} /> : !pipeline ? <p className={s.dependency}>{t("In MCP, each result guides the next step and its inputs.")}</p> : !settingsError && <p role="status">{t("Loading analysis settings…")}</p>}
-          {pipeline && <section className={s.previewSection} aria-label={t("Check result")}>
-            <h3>{t("Preview")}</h3>
-              <RecipeRuntimeInputs specs={recipe.inputs ?? {}} values={previewInputs} onChange={setPreviewInputs} objects={objects} />
-              {previewWithPeriod && (timeOptions.length > 1 || !selectedTime) && <label>{t("Date basis")}<select aria-label={t("Preview date dimension")} value={selectedTime} onChange={event => setPreviewTimeDimension(event.target.value)}><option value="">{t("Choose…")}</option>{timeOptions.map(object => <option value={object.ref} key={object.ref}>{object.title}</option>)}</select></label>}
-              {previewWithPeriod && <div className={s.previewDates}><label>{t("Start date")}<input type="date" aria-label={t("Preview start date")} value={previewRange[0]} onChange={event => choosePreviewDates([event.target.value, previewRange[1]])} /></label><label>{t("End date")}<input type="date" aria-label={t("Preview end date")} value={previewRange[1]} onChange={event => choosePreviewDates([previewRange[0], event.target.value])} /></label></div>}
-              {previewDatesInvalid && <p className={s.error} role="alert">{t("Check the start and end dates.")}</p>}
-              {previewWithPeriod && !selectedTime && <p className={s.nodeStatus}>{t("Choose a date dimension.")}</p>}
-            {missingRoles.length > 0 && <p className={s.nodeStatus}>{t("Choose {fields}.", { fields: missingRoles.map(([name, role]) => role.label || (roleLabels[name] ? t(roleLabels[name]) : name)).join(", ") })}</p>}
-            <button type="button" disabled={previewBusy || !activeManifest || missingRoles.length > 0 || !recipe.semantic_scope.primary_metric || !previewFiltersComplete || previewDatesInvalid || previewWithPeriod && !selectedTime} onClick={() => void startPreview()}><Play size={15} />{previewBusy ? t("Checking…") : t("Run preview")}</button>
-            {previewError && <p className={s.error} role="alert">{previewError} <Link href="/sources">{t("Check connection")}</Link></p>}
-          </section>}
+          {active.method_version && latestManifest && active.method_version !== latestManifest.version && <button type="button" className={s.secondary} disabled={busy} onClick={() => {
+            const updated = { ...recipe, steps: recipe.steps.map((step,index) => index === selected ? { ...step, method_version: null } : step) };
+            change(updated);
+          }}>{t("Follow the latest tool")} (v{latestManifest.version})</button>}
+          {!recipe.evaluation_week && recipe.synthesis && active.id && <label>{t("Use in the final result")}
+            <textarea rows={2} maxLength={240} value={recipe.synthesis.contributions[active.id] ?? ""}
+              placeholder={t("Describe the use of this result to connect it")} onChange={event => {
+                const key = active.id!;
+                const contributions = { ...recipe.synthesis!.contributions };
+                if (event.target.value.trim()) contributions[key] = event.target.value;
+                else delete contributions[key];
+                change({ ...recipe, synthesis: { ...recipe.synthesis!, contributions } });
+              }}/></label>}
+          {activeManifest ? <StepPanel key={`${selected}-${active.method}`} step={active} stepIndex={selected} manifest={activeManifest}
+            recipe={{ ...recipe, handoffs }}
+            methods={allMethods ?? methods ?? []} objects={objects} catalogReady={catalogReady} onRecipeChange={change} /> : !settingsError && <p role="status">{t("Loading analysis settings…")}</p>}
+
         </div>}
-        {!adding && <footer className={s.inspectorActions}>
-          {!recipe.semantic_scope.primary_metric && <p className={s.nodeStatus}>{t("Choose a metric above to add an analysis tool.")}</p>}
-          <button type="button" className={s.addTool} disabled={busy || !recipe.semantic_scope.primary_metric} onClick={openMethods}><Plus size={16}/>{pipeline ? t("Add analysis tool") : t("Add allowed Method")}</button>
-        </footer>}
       </aside>
     </div>
-    {yamlOpen && <section className={s.previewOutput} aria-label={t("Recipe code")}><h2>{t("Recipe code")}</h2><p className={s.nodeStatus}>{t("Edit YAML files in recipes/. Validate with decision-layer check.")}</p><div className={s.fields}>
-            <label data-recipe-field="name">Recipe ID<input value={recipe.name} disabled={!!saved} onChange={event => change({ ...recipe, name: event.target.value })} /></label>
-            <label>Recipe YAML<textarea aria-label="Recipe YAML" rows={18} spellCheck={false} value={yamlText} onChange={event => { setYamlText(event.target.value); setYamlDirty(true); setYamlError(""); }} /></label>
-            {yamlDirty && <span className={s.nodeStatus}>{t("Apply the YAML changes to the graph to save them.")}</span>}
-            {yamlError && <p className={s.error} role="alert">{yamlError}</p>}
-            <div className={s.actions}><button type="button" disabled={!yamlDirty || yamlBusy} onClick={applyYaml}><Check size={14} />{yamlBusy ? t("Validating…") : t("Apply YAML")}</button><button type="button" className={s.secondary} disabled={yamlBusy} onClick={() => { setYamlDirty(false); setYamlError(""); }}>{t("Reload from the graph")}</button></div>
-          </div></section>}
-    {previewIndex === selected && previewRun && <section ref={previewOutput} className={s.previewOutput} aria-label={t("Preview result")} aria-live="polite">
-      <div className={s.previewOutputHeading}><div><span className={s.eyebrow}>STEP {selected + 1}</span><h2>{t("Preview result")}</h2></div><Link href={`/runs/${previewRun.id}`}>{t("View execution evidence")} <ArrowRight size={14} /></Link></div>
-      {previewRun.running && <p role="status">{previewRun.steps.length}/{selected + 1}{t("Running step /")} {previewElapsed}{t("s")}</p>}
-      {previewRun.needs_input && <RunPeriodInput key={`${previewRun.id}:${previewRun.scope_revision}`} run={previewRun} objects={objects} onDone={setPreviewRun} />}
-      {previewRun.error && <p className={s.error} role="alert">{previewRun.error.message}</p>}
-      {stoppedPreviewStep !== null && <div className={s.previewStopped}><span>{stoppedPreviewStep + 1}{t("preview stopped at this step.")}</span><button type="button" className={s.secondary} onClick={() => { setSelected(stoppedPreviewStep); inspector.current?.scrollTo({ top: 0, behavior: "smooth" }); }}>{stoppedPreviewStep + 1}{t("Check step settings")} <ArrowRight size={14} /></button></div>}
-      {!previewRun.running && <><ValidationList items={previewRun.validation} />{previewRun.steps.at(-1) && <ResultView result={previewRun.steps.at(-1)!.result} titles={byRef} showRunLink={false} />}</>}
-    </section>}
-    {dialog && <div className={s.overlay}><section className={s.dialog} role="dialog" aria-modal="true" aria-labelledby="recipe-dialog-title"><div className={s.inspectorHeading}><h2 id="recipe-dialog-title">{t("Save draft")}</h2><button className={s.icon} disabled={busy} aria-label={t("Close")} onClick={() => setDialog(false)}><X size={18} /></button></div>
-      <p>{recipe.description || recipe.name} · v{nextVersion} · {t("{count} steps", { count: steps.length })}</p><h3>{t("Changes")}</h3><ul className={s.changeList}>{recipeChanges(saved, recipe, title, t).map((item, index) => <li key={`${index}:${item}`}>{item}</li>)}</ul><button className={s.run} disabled={busy || !recipe.name || !recipe.semantic_scope.primary_metric || !steps.length} onClick={save}><Save size={16} />{busy ? t("Saving…") : t("Save draft version")}</button>
-      {error && <p className={s.error} role="alert">{error}</p>}
-    </section></div>}
-    {publishDialog && <div className={s.overlay}><section className={s.dialog} role="dialog" aria-modal="true" aria-labelledby="publish-dialog-title"><div className={s.inspectorHeading}><h2 id="publish-dialog-title">{t("Publish analysis procedure")}</h2><button className={s.icon} disabled={busy} aria-label={t("Close")} onClick={() => setPublishDialog(false)}><X size={18} /></button></div>
-      <p>{recipe.description || recipe.name}  {t("/ Draft v")}{saved?.version} · {t("{count} steps", { count: steps.length })}</p><p>{t("Publish to run this version from Recipes or MCP. The draft is kept.")}</p>
-      <ul className={s.changeList}><li>{t("Analysis metric /")} {title(recipe.semantic_scope.primary_metric)}</li>{steps.map((step, index) => <li key={step.id || index}>{index + 1}{t("Step /")} {displayMethod(step.method)}</li>)}</ul>
-      <button className={s.run} disabled={busy} onClick={publish}><Check size={16} />{busy ? t("Validating…") : t("Validate and publish")}</button>{error && <p className={s.error} role="alert">{error}</p>}
-    </section></div>}
+    {steps.length > 0 && <RecipePlanReview recipe={recipe} result={planResult} error={planError} compiling={compiling}
+      busy={busy} titleFor={ref => byRef.get(ref)?.title || ref} methodFor={displayMethod}
+      onCheck={() => void compilePlan()}
+      onEditStep={index => {
+        chooseStep(index);
+        requestAnimationFrame(() => inspector.current?.querySelector<HTMLTextAreaElement>(`[data-recipe-field="steps[${index}].purpose"] textarea`)?.focus());
+      }} />}
+    <InspectorDialog title={t("Ask AI for a Recipe proposal")} open={drafting} onClose={() => setDrafting(false)}>
+      {drafting && <AuthoringStart onOpen={proposal => { change(proposal); setSelected(-1); setDrafting(false); }} />}
+    </InspectorDialog>
+    <InspectorDialog title={t("Analysis tool")} size="sheet" open={methodPanel !== null} onClose={() => setMethodPanel(null)}>
+      {methodPanel && <MethodDetails key={methodPanel} name={methodPanel} embedded />}
+    </InspectorDialog>
   </div>;
 }

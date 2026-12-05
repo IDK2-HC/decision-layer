@@ -34,9 +34,9 @@ def main(argv=None):
     init = commands.add_parser("init", help="Create a Method project")
     init.add_argument("directory")
     init.add_argument("--name")
-    init.add_argument(
-        "--empty", action="store_true", help="Create a project without starter Methods"
-    )
+    examples = init.add_mutually_exclusive_group()
+    examples.add_argument("--with-example-methods", action="store_true", help="Copy editable example Methods")
+    examples.add_argument("--empty", action="store_true", help=argparse.SUPPRESS)
     new = commands.add_parser("new", help="Add a Python Method, Skill or Recipe")
     new.add_argument("kind", choices=["python", "skill", "recipe"])
     new.add_argument("name")
@@ -84,7 +84,7 @@ def main(argv=None):
                 cube_port=args.cube_port,
             )
         if args.command == "init":
-            project = init_project(args.directory, args.name, empty=args.empty)
+            project = init_project(args.directory, args.name, empty=not args.with_example_methods)
             print(f"Created {project.root / PROJECT_FILE}")
             print(
                 f"Methods: {project.methods_dir}\nNext: cd {project.root}\n  python -m pip install -e '.[test]'\n  decision-layer check\n  decision-layer test"

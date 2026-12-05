@@ -28,6 +28,7 @@ services:
     restart: "no"
 
   api:
+    command: ["uvicorn", "decision_layer.console:create_gateway", "--factory", "--host", "0.0.0.0", "--port", "8000"]
     build:
       context: ../..
       dockerfile: Dockerfile
@@ -41,9 +42,16 @@ services:
       DL_EXECUTION_POLICY: '{"allow_all":true,"max_period_days":1096}'
       DL_RECIPES_DIR: /recipes
       DL_DATABASE_URL: sqlite:////data/decision_layer.db
+      DL_LOCAL_MCP_TOKEN_FILE: /run/dl/mcp-token
+      DL_WEB_URL: http://127.0.0.1:${WEB_PORT:-3000}
     volumes:
       - ./recipes:/recipes
       - runs:/data
+      - type: bind
+        source: ${DL_LOCAL_MCP_TOKEN_FILE:-./data/mcp-token}
+        target: /run/dl/mcp-token
+        read_only: true
+        bind: {create_host_path: false}
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]

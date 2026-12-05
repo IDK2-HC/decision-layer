@@ -29,9 +29,15 @@ def test_local_example_uses_cube_and_preserves_state():
     cube = compose_config()
     assert cube["name"] == "decision-layer-cube"
     assert set(cube["services"]) == {"postgres", "import", "cube", "api", "web"}
-    assert cube["services"]["api"]["environment"]["DL_SOURCE_PROVIDER"] == "cube"
-    mounts = {m["target"]: m for m in cube["services"]["api"]["volumes"]}
-    assert set(mounts) == {"/recipes", "/data", "/opt/decision-layer/examples"}
+    api = cube["services"]["api"]
+    token = "/run/dl/mcp-token"
+    assert api["environment"]["DL_SOURCE_PROVIDER"] == "cube"
+    assert api["environment"]["DL_LOCAL_MCP_TOKEN_FILE"] == token
+    assert "decision_layer.console:create_gateway" in api["command"]
+    mounts = {mount["target"]: mount for mount in api["volumes"]}
+    assert set(mounts) == {"/recipes", "/data", "/opt/decision-layer/examples", token}
+    assert mounts[token]["type"] == "bind" and mounts[token]["read_only"] is True
+    assert mounts[token].get("bind", {}).get("create_host_path", False) is False
     assert mounts["/opt/decision-layer/examples"]["read_only"] is True
     assert mounts["/data"]["type"] == "volume"
     assert Path(mounts["/recipes"]["source"]).name == "recipes"

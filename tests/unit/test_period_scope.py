@@ -176,13 +176,13 @@ async def test_scope_update_does_not_repeat_a_pending_request(setup):
 
 
 def test_scope_rest_and_mcp_contract(setup):
-    from fastapi.testclient import TestClient
+    from tests.support.agent import AgentTestClient
     from decision_layer.api.app import create_app
     from decision_layer.settings import Settings
     from decision_layer.mcp.server import _compact_run
     _, provider = setup
     settings = Settings(database_url="memory", allow_service_credentials=True, cube_api_secret="a-test-secret-at-least-32-characters", cube_service_groups=("ecommerce",))
-    with TestClient(create_app(settings, provider)) as client:
+    with AgentTestClient(create_app(settings, provider)) as client:
         run = client.post("/runs", json={"question": "Which category?"}).json()
         assert run["needs_input"] and not run["steps"]
         compact = _compact_run(run)

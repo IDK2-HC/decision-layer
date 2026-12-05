@@ -4,9 +4,11 @@
 // grids for objects. A new Method's output shows up without a new component.
 
 import { isRoutineSkillNotice, useRuntimeMessage } from "@/lib/runtime-messages";
+import { CubeLink, cubeCatalogHref } from "@/components/cube-link";
 import { InspectorDialog } from "@/components/inspector-dialog";
 import type { Artifact, Result, SemanticObject, Validation } from "@/lib/api";
 import { timeSeriesData } from "@/lib/artifact-data";
+import { semanticName } from "@/lib/semantic-name";
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { type Translate, useT } from "@/lib/i18n";
@@ -41,10 +43,10 @@ const labels: Record<string, string> = {
 };
 const artifactNames: Record<string, string> = { estimate: "Comparison result", interval: "Confidence interval of the difference", balance: "Comparison samples and condition balance", sample_summary: "Sample summary", table: "Detailed data", time_series: "Values by period", breakdown_table: "Values by group", warning: "Cautions for interpretation" };
 const label = (key: string, t: Translate) => labels[key] ? t(labels[key]) : key.replaceAll("_", " ");
-const labelFor = (key: string, titles: Titles, t: Translate) => {
-  if (titles.has(key)) return titles.get(key)!.title;
-  if (key.endsWith("#units")) return t("{metric} count", { metric: titles.get(key.slice(0, -6))?.title ?? t("metric") });
-  if (/^[a-z][a-z0-9_-]*:\/\//.test(key)) return t("Metric value");
+const labelFor = (key: string, titles: Titles, t: Translate): string => {
+  const title = semanticName(key, titles);
+  if (title) return title;
+  if (key.endsWith("#units")) return t("{metric} count", { metric: labelFor(key.slice(0, -6), titles, t) });
   if (key.includes(".")) return key.split(".").map(part => label(part, t)).join(" · ");
   return label(key, t);
 };
@@ -52,7 +54,7 @@ const labelFor = (key: string, titles: Titles, t: Translate) => {
 function fmt(v: unknown, titles: Titles, t: Translate): string {
   if (v === null || v === undefined) return "—";
   if (typeof v === "number") return Number.isInteger(v) ? v.toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 4 });
-  if (typeof v === "string") return titles.get(v)?.title ?? (/^[a-z][a-z0-9_-]*:\/\/[^/]+\/[^/]+\/[^/]+$/.test(v) ? t("Name needs checking") : v);
+  if (typeof v === "string") return semanticName(v, titles) ?? v;
   if (typeof v === "boolean") return t(v ? "Yes" : "No");
   if (Array.isArray(v) && v.every((x) => typeof x !== "object" || x === null)) return v.length ? v.map((x) => fmt(x, titles, t)).join(" ~ ") : t("None");
   if (Array.isArray(v)) return v.map(item => fmt(item, titles, t)).join(" · ");
@@ -74,12 +76,17 @@ function flatten(row: Record<string, unknown>, prefix = ""): Record<string, unkn
   return out;
 }
 
-export function DataTable({ rows, titles, columns, columnLabels }: { rows: Record<string, unknown>[]; titles: Titles; columns?: string[]; columnLabels?: Record<string, string> }) {
+export function DataTable({ rows, titles, columns, columnLabels, columnRefs }: {
+  rows: Record<string, unknown>[]; titles: Titles; columns?: string[];
+  columnLabels?: Record<string, string>; columnRefs?: Record<string, string>;
+}) {
   const t = useT();
   const [page, setPage] = useState(0);
   const flat = rows.map((r) => flatten(r));
   const cols = (columns ?? [...new Set(flat.flatMap((r) => Object.keys(r)))]).filter(c => flat.some(r => r[c] != null));
   const numeric = new Set(cols.filter(c => flat.some(r => typeof r[c] === "number") && flat.every(r => r[c] == null || typeof r[c] === "number")));
+  // Short codes, dates and labels stay on one line; only prose-like columns wrap.
+  const compact = new Set(cols.filter(c => !numeric.has(c) && flat.every(r => r[c] == null || String(r[c]).length <= 24)));
   const pageSize = 12;
   const lastPage = Math.max(0, Math.ceil(flat.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
@@ -88,10 +95,16 @@ export function DataTable({ rows, titles, columns, columnLabels }: { rows: Recor
     <div className={styles.container}>
       <div className={styles.scroll} tabIndex={0} role="region" aria-label={t("Result data table")}>
       <table className={styles.table}>
-        <thead><tr>{cols.map((c) => <th scope="col" key={c} className={numeric.has(c) ? styles.numeric : ""}>{columnLabels?.[c] ?? labelFor(c, titles, t)}</th>)}</tr></thead>
+        <thead><tr>{cols.map(column => {
+          const title = columnLabels?.[column] ?? labelFor(column, titles, t);
+          const ref = columnRefs?.[column];
+          return <th scope="col" key={column} className={numeric.has(column) ? styles.numeric : ""}>
+            {ref && titles.has(ref) && cubeCatalogHref(ref) ? <CubeLink className={styles.columnLink} semanticRef={ref}>{title}</CubeLink> : title}
+          </th>;
+        })}</tr></thead>
         <tbody>
           {visible.map((r, i) => (
-            <tr key={i}>{cols.map((c) => <td key={c} className={numeric.has(c) ? styles.numeric : ""}>{fmt(r[c], titles, t)}</td>)}</tr>
+            <tr key={i}>{cols.map((c) => <td key={c} className={numeric.has(c) ? styles.numeric : compact.has(c) ? styles.compact : styles.prose}>{fmt(r[c], titles, t)}</td>)}</tr>
           ))}
         </tbody>
       </table>
@@ -136,14 +149,17 @@ export function ArtifactView({ artifact, titles, expanded = false, showTitle = t
   const t = useT();
   const runtime = useRuntimeMessage();
   const [fullOpen, setFullOpen] = useState(false);
+  const columnLabels = Object.fromEntries((artifact.columns ?? []).map(column =>
+    [column.name, labelFor(column.ref, titles, t)]));
+  const columnRefs = Object.fromEntries((artifact.columns ?? []).map(column => [column.name, column.ref]));
   if (artifact.type === "estimate" && artifact.data && typeof artifact.data === "object") {
     const data = artifact.data as Record<string, unknown>;
     if (data.raw && data.matched && typeof data.raw === "object" && typeof data.matched === "object") {
       const groupLabel = (value: unknown, fallback: string) => value && typeof value === "object" && typeof (value as Record<string, unknown>).label === "string" ? String((value as Record<string, unknown>).label) : fallback;
       const rows = ["raw", "matched"].map(key => ({ stage: label(key, t), ...(data[key] as Record<string, unknown>) }));
-      return <section className="artifact">{showTitle && <h4>{typeof data.metric === "string" ? titles.get(data.metric)?.title ?? t("Analysis metric") : t("Comparison result")}</h4>}
+      return <section className="artifact">{showTitle && <h4>{typeof data.metric === "string" ? semanticName(data.metric, titles) ?? t("Analysis metric") : t("Comparison result")}</h4>}
         <DataTable rows={rows} titles={titles} columns={["stage", "target", "comparison", "difference"]} columnLabels={{ stage: t("Comparison method"), target: groupLabel(data.target, t("Target group")), comparison: groupLabel(data.comparison, t("Comparison group")), difference: t("Target − comparison group") }} />
-        {Array.isArray(data.conditions) && data.conditions.length > 0 && <p className="result-note">{t("Matched conditions: {conditions}", { conditions: data.conditions.map(item => item.title ?? titles.get(item.member)?.title ?? t("Item name needs checking")).join(" · ") })}</p>}
+        {Array.isArray(data.conditions) && data.conditions.length > 0 && <p className="result-note">{t("Matched conditions: {conditions}", { conditions: data.conditions.map(item => item.title ?? semanticName(item.member, titles) ?? t("Item name needs checking")).join(" · ") })}</p>}
       </section>;
     }
   }
@@ -152,17 +168,24 @@ export function ArtifactView({ artifact, titles, expanded = false, showTitle = t
     const data = series;
     const rows = Array.isArray(data.rows) ? data.rows.filter((row): row is Record<string, unknown> => !!row && typeof row === "object" && !Array.isArray(row)) : [];
     const metric = typeof data.metric === "string" ? data.metric : "";
-    const metricTitle = titles.get(typeof data.metric_ref === "string" ? data.metric_ref : metric)?.title ?? t("metric");
+    const metricRef = typeof data.metric_ref === "string" ? data.metric_ref : metric;
+    const metricTitle = metricRef ? labelFor(metricRef, titles, t) : t("metric");
     const units = data.units && typeof data.units === "object" ? data.units as Record<string, unknown> : {};
     const columns = rows.length ? Object.keys(rows[0]) : [];
-    const columnLabels = Object.fromEntries(columns.filter((column) => column.endsWith("#units")).map((column) => {
-      const unitRef = units[column.slice(0, -6)];
-      return [column, typeof unitRef === "string" ? titles.get(unitRef)?.title ?? t("Count") : t("Count")];
-    }));
+    if (metric && metricRef) {
+      columnLabels[metric] = metricTitle;
+      columnRefs[metric] = metricRef;
+    }
+    for (const [name, unitRef] of Object.entries(units)) {
+      if (typeof unitRef === "string") {
+        columnLabels[`${name}#units`] = labelFor(unitRef, titles, t);
+        columnRefs[`${name}#units`] = unitRef;
+      }
+    }
     return <section className="artifact">{showTitle && <h4>{metricTitle} · {t("Values by period")}</h4>}
       {!expanded && rows.length === 1 && typeof rows[0][metric] === "number" && <p className="result-lead">{t("Value for the period")} <strong>{fmt(rows[0][metric], titles, t)}</strong></p>}
       {rows.length === 1 && <p className="result-note">{t("There is only one period, so no upward or downward trend can be judged.")}</p>}
-      {rows.length ? <DataTable rows={rows} titles={titles} columns={columns} columnLabels={columnLabels} /> : <p className="result-note">{t("No period data to show.")}</p>}
+      {rows.length ? <DataTable rows={rows} titles={titles} columns={columns} columnLabels={columnLabels} columnRefs={columnRefs} /> : <p className="result-note">{t("No period data to show.")}</p>}
     </section>;
   }
   if (artifact.type === "breakdown_table" && artifact.data && typeof artifact.data === "object") {
@@ -174,16 +197,14 @@ export function ArtifactView({ artifact, titles, expanded = false, showTitle = t
     if (isRowList(displayedRows)) return <section className="artifact">
       {showTitle && <h4>{(artifact.title ? runtime(artifact.title) : null) || (artifactNames[artifact.type] ? t(artifactNames[artifact.type]) : artifact.type)}</h4>}
       {populationComparison && <div className="result-note"><p><strong>{t("Comparison basis")}</strong> {t("Each value uses the metric definition for the whole group, not an average of member values.")}</p><p>{t("Only peers use the selected conditions. Both groups exclude the subject and keep shared filters and dates.")}</p>{data.statistical_judgement === "not_tested" && <p><strong>{t("Numeric comparison only")}</strong> {t("No significance or causality test is performed, even with sample counts.")}</p>}</div>}
-      <DataTable rows={displayedRows} titles={titles} columns={["value", "metric", "count", "share_of_count", "difference_from_subject"].filter((key) => key in displayedRows[0])} />
+      <DataTable rows={displayedRows} titles={titles} columns={["value", "metric", "count", "share_of_count", "difference_from_subject"].filter((key) => key in displayedRows[0])} columnLabels={columnLabels} columnRefs={columnRefs} />
       {!expanded && <><button type="button" className="ghost" onClick={() => setFullOpen(true)}>{t("View full result")}</button><InspectorDialog title={t("Full analysis result")} open={fullOpen} onClose={() => setFullOpen(false)}><Value value={data} titles={titles} /></InspectorDialog></>}
     </section>;
   }
   if (isRowList(artifact.data)) {
-    const columnLabels = Object.fromEntries((artifact.columns ?? []).map(column =>
-      [column.name, titles.get(column.ref)?.title ?? labelFor(column.name, titles, t)]));
     return <section className="artifact">
       {showTitle && <h4>{(artifact.title ? runtime(artifact.title) : null) || (artifactNames[artifact.type] ? t(artifactNames[artifact.type]) : artifact.type)}</h4>}
-      <DataTable rows={artifact.data} titles={titles} columnLabels={columnLabels} />
+      <DataTable rows={artifact.data} titles={titles} columnLabels={columnLabels} columnRefs={columnRefs} />
     </section>;
   }
   return (
@@ -229,7 +250,8 @@ export function ResultView({ result, titles, showRunLink = true, showEvidence = 
         {showRunLink && result.run_id && <a href={`/runs/${result.run_id}`}>{t("Open run")}</a>}
       </div>}
       {!expanded && leading && <p className="result-lead">{t(breakdown?.subject ? "Comparison subject" : "Top group")} <strong>{fmt(leading.value, titles, t)}</strong>{leading.metric != null && <span> · {t("Metric value")} {fmt(leading.metric, titles, t)}</span>}</p>}
-      {result.needs_input && (
+      {/* A waiting Skill step has no value choices; the Run page offers the Claude hand-off instead. */}
+      {result.needs_input && !!result.needs_input.candidates?.length && (
         <div className="notice">
           <b>{result.needs_input.question}</b> <span className="muted">({result.needs_input.field})</span>
           <ul>{result.needs_input.candidates.map((c, i) => (

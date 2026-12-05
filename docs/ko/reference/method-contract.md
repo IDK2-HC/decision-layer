@@ -1,5 +1,7 @@
 # Method API
 
+새 관리형 초안은 [Method에서 Recipe까지](../guides/authoring.md)를 참고합니다. 이 페이지는 기존 프로젝트와 고급 등록에서 사용하는 호환 SDK를 다룹니다.
+
 함수를 등록할 때 필요한 인자와 옵션을 찾아보는 문서입니다. 전체 흐름은 [Python Method 만들기](../tutorials/write-your-method)에서 볼 수 있습니다.
 
 ## `python_method`
@@ -104,4 +106,4 @@ inputs={
 
 반환된 `trial.result`에서 결과를, `trial.attempts`에서 조회 기록을 확인합니다. 이 결과는 서버에 자동 저장되지 않습니다. 서비스 등록은 [프로젝트에 등록하기](../guides/method-projects.md)를 참고하세요.
 
-여러 조회를 직접 제어하는 고급 API는 [SDK 예제](https://github.com/haechangcho/decision-layer/blob/main/tests/support/methods/functions.py), 전체 인자는 [구현](https://github.com/haechangcho/decision-layer/blob/main/src/decision_layer/methods/python.py)에서 확인할 수 있습니다.
+여러 조회를 직접 제어하는 고급 API는 [SDK 예제](https://github.com/IDK2-HC/decision-layer/blob/main/tests/support/methods/functions.py), 전체 인자는 [구현](https://github.com/IDK2-HC/decision-layer/blob/main/src/decision_layer/methods/python.py)에서 확인할 수 있습니다.

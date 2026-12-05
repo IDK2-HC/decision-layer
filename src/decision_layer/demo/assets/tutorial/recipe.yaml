@@ -1,0 +1,50 @@
+name: complete-journey-campaign-review
+version: 1.0.0
+title: Review a retail campaign
+description: Choose a campaign, compare its target-list groups and adjust their subsequent receipts for prior activity.
+authoring: natural
+mode: pipeline
+default_scope:
+  date_range: ["2001-01-01", "2001-06-30"]
+  time_dimension: cube://journey/campaign_household_outcomes/campaign_start_date
+limits:
+  max_steps: 3
+  max_queries: 3
+steps:
+  - id: campaigns
+    method: journey.rank_campaigns
+    method_version: 1.0.0
+    purpose: |-
+      Campaign uses @campaign_household_outcomes.campaign_id.
+      Target-list membership uses @campaign_household_outcomes.targeted.
+      Eligible households uses @campaign_household_outcomes.count.
+      Prior 30-day receipts uses @campaign_household_outcomes.pre_sales_mean.
+      Prior 30-day basket count uses @campaign_household_outcomes.pre_frequency_mean.
+      Rank campaigns by the size of the smaller eligible group and show prior-activity differences.
+  - id: groups
+    method: journey.check_campaign_groups
+    method_version: 1.0.0
+    purpose: |-
+      Campaign uses @campaign_household_outcomes.campaign_id. Select one candidate and record why.
+      Target-list membership uses @campaign_household_outcomes.targeted.
+      Eligible households uses @campaign_household_outcomes.count.
+      Prior 30-day receipts uses @campaign_household_outcomes.pre_sales_mean.
+      Prior 30-day basket count uses @campaign_household_outcomes.pre_frequency_mean.
+      Subsequent 30-day receipts uses @campaign_household_outcomes.post_sales_mean.
+      Pass on the verified campaign after comparing the target-list groups.
+      [[step:campaigns]]
+  - id: adjustment
+    method: journey.adjust_campaign_receipts
+    method_version: 1.0.0
+    purpose: |-
+      Campaign uses @campaign_household_outcomes.campaign_id verified by the group comparison.
+      Campaign household observation uses @campaign_household_outcomes.observation_id.
+      Target-list membership uses @campaign_household_outcomes.targeted.
+      Subsequent 30-day receipts uses @campaign_household_outcomes.post_sales_mean.
+      Prior 30-day receipts uses @campaign_household_outcomes.pre_sales_mean.
+      Prior 30-day basket count uses @campaign_household_outcomes.pre_frequency_mean.
+      Adjust the comparison for prior receipts and purchase frequency.
+      [[step:groups]]
+answer:
+  method: journey.summarize_campaign_review
+  version: 1.0.0

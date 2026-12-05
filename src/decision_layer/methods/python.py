@@ -43,6 +43,8 @@ class PythonMethod(Method):
         provides=(),
         label=None,
         selection_outputs=(),
+        labels=None,
+        outputs=None,
     ):
         self.manifest, self.adapters = compile_function(
             fn,
@@ -57,6 +59,7 @@ class PythonMethod(Method):
             option_checks=option_checks,
             provides=provides,
             label=label,
+            labels=labels,
         )
         self.fn = fn
         if len(set(selection_outputs)) != len(selection_outputs) or any(
@@ -65,6 +68,7 @@ class PythonMethod(Method):
         ):
             raise ValueError("Selection outputs must have distinct identifier names")
         self.manifest.selection_outputs = list(selection_outputs)
+        self.manifest.result_outputs = _declared_outputs(outputs, self.manifest)
         self.inputs = self.manifest.data_inputs
         self.checks = tuple(checks)
         self.option_checks = tuple(option_checks)
@@ -99,6 +103,31 @@ class PythonMethod(Method):
             resolved,
         )
         result.validation = [*validation, *result.validation]
+        _check_declared(self.manifest, result)
+        # Columns the function marked with Table(keys=…) get the semantic field the step bound (ADR-166).
+        keys = getattr(result, "column_keys", None) or {}
+        if keys and result.primary is not None:
+            from ..core.models import ArtifactColumn
+
+            known = {column.name for column in result.primary.columns}
+            for column, role in keys.items():
+                ref = bindings.get(role)
+                ref = ref[0] if isinstance(ref, list) and len(ref) == 1 else ref
+                spec = self.manifest.roles.get(role)
+                if not isinstance(ref, str) or spec is None:
+                    result.warnings.append(
+                        f"Table key {column} names {role}, which is not a single bound field of this Method."
+                    )
+                elif column not in known:
+                    result.primary.columns.append(
+                        ArtifactColumn(
+                            name=column,
+                            ref=ref,
+                            role="measure" if spec.kind == "measure" else "dimension",
+                        )
+                    )
+        if self.manifest.source_method:
+            result.runtime["python.installed_method"] = self.manifest.source_method
         result.runtime.update(
             {
                 "python.function": f"{self.fn.__module__}.{self.fn.__qualname__}",
@@ -118,6 +147,47 @@ class PythonMethod(Method):
         return result
 
 
+def _declared_outputs(outputs, manifest):
+    from ..core.models import ResultOutput
+    from .output import Output
+
+    if not outputs:
+        return {}
+    if len(outputs) != 1:
+        raise ValueError("A Python Method declares one output: the table it returns")
+    declared = {}
+    for name, output in outputs.items():
+        if not isinstance(output, Output) or not str(name).isidentifier():
+            raise ValueError(
+                "outputs maps an identifier to Output(keys=[...], label=...)"
+            )
+        keys = {}
+        for key in output.keys:
+            role = manifest.roles.get(key)
+            if role is None or role.kind == "measure" or role.multiple:
+                raise ValueError(
+                    f"Output key {key} must be one of the Method's single dimension fields"
+                )
+            keys[key] = output.labels.get(key) or role.label or key
+        declared[name] = ResultOutput(label=output.label, keys=keys, order=output.order)
+    return declared
+
+
+def _check_declared(manifest, result):
+    """A step that declared what it hands on must return it: no key column, no result (ADR-168)."""
+    from .context import Refused
+
+    if not manifest.result_outputs or result.primary is None:
+        return
+    marked = set((getattr(result, "column_keys", None) or {}).values())
+    for name, output in manifest.result_outputs.items():
+        missing = [key for key in output.keys if key not in marked]
+        if missing:
+            raise Refused(
+                f"The result lacks the declared {output.label} key column(s): {', '.join(missing)}"
+            )
+
+
 def python_method(
     fn,
     *,
@@ -133,6 +203,8 @@ def python_method(
     provides=(),
     label=None,
     selection_outputs=(),
+    labels=None,
+    outputs=None,
 ) -> Method:
     """Register ordinary Python separately from data access. Scalar defaults infer option types.
 
@@ -144,7 +216,10 @@ def python_method(
     never raw columns. role="entity_key" declares the key in ordinary bindings.
     Output defaults to auto: numbers and dicts with a numeric "value" become
     estimates; DataFrames, row lists and other dicts become tables. Use output
-    to override automatic adaptation.
+    to override automatic adaptation. labels={"history_weeks": "Weeks of history",
+    "current": "Current period"} names options, tables and period/condition inputs.
+    outputs={"changes": Output(keys=["product"], label="...")} declares what later steps can
+    be narrowed by (ADR-168).
     """
     return PythonMethod(
         fn,
@@ -160,4 +235,6 @@ def python_method(
         provides=provides,
         label=label or "",
         selection_outputs=selection_outputs,
+        labels=labels,
+        outputs=outputs,
     )

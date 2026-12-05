@@ -6,7 +6,7 @@ For an installed-package demo with the full dataset, follow [Install and start](
 [한국어](README.ko.md) · **English**
 
 The multi-table retail example used by the linked [Databricks data preparation notebook](https://www.databricks.com/notebooks/segment-p13n/sg_01_data_prep.html), loaded into local PostgreSQL. The local sample runs Cube.
-No Databricks account, Spark installation or manually issued local token is needed.
+The sample uses local PostgreSQL and needs no Databricks account or Spark installation.
 
 For an existing dbt deployment, use the [official Semantic Layer API connection](../../docs/guides/dbt.md). No local dbt API is bundled.
 
@@ -30,10 +30,10 @@ The sample starts with an empty Recipe library: execute a procedure, inspect its
 ```mermaid
 flowchart LR
     A["Retail records<br/>PostgreSQL"] --> B["Governed metrics and dimensions<br/>Cube"]
-    B --> C["Question + explicit scope<br/>Web or MCP"]
+    B --> C["Question + explicit scope<br/>MCP"]
     C --> D["Registered Methods<br/>Decision Layer API"]
     D --> E["Run<br/>Results, validation, queries"]
-    E --> F["Register procedure as Recipe<br/>Reuse through Web, Python, REST or MCP"]
+    E --> F["Register procedure as Recipe<br/>Inspect in Web and reuse through MCP"]
 ```
 
 **Reading path:** [Start](#start) → [Data structure](#data-structure) → [Ask through MCP](#ask-through-mcp) → [Campaign comparison](#campaign-comparison).
@@ -44,6 +44,10 @@ From the repository root:
 
 ```bash
 cd examples/complete-journey
+export DL_LOCAL_MCP_TOKEN_FILE="$PWD/data/mcp-token"
+if [ ! -f "$DL_LOCAL_MCP_TOKEN_FILE" ]; then
+  (umask 077; python -c 'import secrets; print(secrets.token_urlsafe(32))' > "$DL_LOCAL_MCP_TOKEN_FILE")
+fi
 docker compose -p decision-layer-cube up -d --build --wait --wait-timeout 900
 ```
 
@@ -215,7 +219,7 @@ when PostgreSQL reorganizes a table and are never exposed as stable analytical e
 
 ## Ask through MCP
 
-Install and connect using the [MCP guide](../../docs/guides/mcp.md), with `DL_API_URL=http://127.0.0.1:8000`.
+Install and connect using the [MCP guide](../../docs/guides/mcp.md), with `DL_API_URL=http://127.0.0.1:8000` and the `DL_LOCAL_MCP_TOKEN_FILE` path created at startup.
 
 > Over all available data, which product department has the largest retailer receipts? Break it down by brand and show the evidence.
 

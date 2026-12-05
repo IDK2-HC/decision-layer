@@ -136,13 +136,13 @@ async def test_skill_snapshot_and_inherited_filters_survive_restart(tmp_path):
 
 
 async def test_skill_query_api_is_canonical_and_attributes_mcp_author(provider, tmp_path):
-    from fastapi.testclient import TestClient
+    from tests.support.agent import AgentTestClient
     from decision_layer.api.app import create_app
     from decision_layer.settings import Settings
     from tests.support.runs import SCOPE as API_SCOPE
     from tests.support.semantic import RR, CAT
     settings=Settings(database_url='memory',allow_service_credentials=True,cube_api_secret='test-secret-at-least-32-characters',cube_service_groups=('ecommerce',))
-    with TestClient(create_app(settings,provider)) as client:
+    with AgentTestClient(create_app(settings,provider)) as client:
         run=client.post('/runs',json={'question':'Inspect', 'scope':API_SCOPE}).json()
         start=client.post(f"/runs/{run['id']}/steps",json={'id':'split','method':'analysis.drilldown','bindings':{'metric':RR,'dimensions':[CAT]}})
         assert start.status_code==200 and start.json()['needs_input']['reason_code']=='AGENT_EXECUTION_REQUIRED'
@@ -165,7 +165,7 @@ async def test_shared_protocol_is_snapshotted_and_delivered_with_each_skill(tmp_
     e = engine(tmp_path)
     run = await start(e)
     core = run.steps[0].skill.core_guide
-    assert core.name == "analysis-core" and core.version == "1.2.0"
+    assert core.name == "analysis-core" and core.version == "1.2.2"
     assert core.sha256 == sha256(core.markdown.encode()).hexdigest()
     assert "run_skill_query" in core.markdown and "inherited" in core.markdown
     assert run.steps[0].result.needs_input["core_guide"]["sha256"] == core.sha256
@@ -208,3 +208,46 @@ async def test_generated_skill_messages_use_request_locale_including_worker_jobs
     finally:
         reset_locale(context)
         e.jobs.shutdown()
+
+
+async def test_comparison_skill_requires_matching_successful_queries(tmp_path):
+    from decision_layer.methods.skills import SkillMethod
+
+    e = engine(tmp_path)
+    own = registry.copy()
+    own.register(SkillMethod(
+        "---\nname: test.compare\nversion: 1.0.0\ndescription: Compare periods\n"
+        "query_execution: true\nrequire_matched_comparison: true\n---\nCompare comparable results.\n"
+    ))
+    e.registry = own
+    e.recipes.registry = own
+    baseline = ("2026-08-01", "2026-08-31")
+    prior = SPEC.model_copy(update={"time": SPEC.time.model_copy(update={"date_range": baseline})})
+    different = prior.model_copy(update={"dimensions": []})
+    e.provider = FixtureProvider(fixture_provider().catalog, [
+        QueryFixture(SPEC, [[30, "A"]]),
+        QueryFixture(different, [[20]]),
+        QueryFixture(prior, [[20, "A"]]),
+    ])
+    run = await e.start(CREDS, ME, recipe=None, question="Compare groups", scope=SCOPE)
+    run, _ = await e.step(CREDS, ME, run.id, PlanStep(
+        id="compare", method="test.compare", bindings={"metric": METRIC},
+        params={"comparison": baseline},
+    ))
+    await e.skill_query(CREDS, ME, run.id, "compare", SkillQueryRequest(id="current", purpose="Current", spec=SPEC))
+    finish = SkillFinishRequest(reason="Compare matched groups")
+    with pytest.raises(InvalidBinding, match="both periods"):
+        await e.finish_skill(CREDS, ME, run.id, "compare", finish)
+    await e.skill_query(CREDS, ME, run.id, "compare", SkillQueryRequest(
+        id="other_shape", purpose="Different grouping", spec=different, period_role="comparison",
+    ))
+    with pytest.raises(InvalidBinding, match="both periods"):
+        await e.finish_skill(CREDS, ME, run.id, "compare", finish)
+    _, matched = await e.skill_query(CREDS, ME, run.id, "compare", SkillQueryRequest(
+        id="baseline", purpose="Matched groups", spec=prior, period_role="comparison",
+    ))
+    assert matched.status == "success", matched.error
+    result = await e.finish_skill(CREDS, ME, run.id, "compare", finish)
+    assert result.steps[0].result.status == "success"
+    assert len(result.query_attempts) == 3
+    e.jobs.shutdown()

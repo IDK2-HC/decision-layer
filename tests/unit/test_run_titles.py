@@ -1,7 +1,7 @@
 """Display metadata must never replace the analytical question or evidence."""
 
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 from pydantic import ValidationError
 
 from decision_layer.api.app import create_app
@@ -76,7 +76,7 @@ def test_canonical_api_accepts_title_then_renames_only_metadata(provider, tmp_pa
         recipes_dir=str(tmp_path),
         allow_service_credentials=True,
     )
-    c = TestClient(create_app(settings, provider))
+    c = AgentTestClient(create_app(settings, provider))
     original = "A complete user question with every condition preserved."
     run = c.post(
         "/runs", json={"question": original, "title": "Short topic", "scope": SCOPE}
@@ -114,7 +114,7 @@ async def test_mcp_transports_short_title_and_original_question(monkeypatch):
     )
     assert calls[-1][2]["json"]["question"] == "원래 질문 전체"
     assert calls[-1][2]["json"]["title"] == compact["title"] == "상품군 점검"
-    await server.start_run("recipe", "원래 질문 전체", goals=[], title="상품군 점검")
+    await server.start_analysis("원래 질문 전체", recipe="recipe", goals=[], title="상품군 점검")
     assert calls[-1][2]["json"]["title"] == "상품군 점검"
     renamed = await server.rename_run("run", "새 제목", 0)
     assert renamed["title_revision"] == 1

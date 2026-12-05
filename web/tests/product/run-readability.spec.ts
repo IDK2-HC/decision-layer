@@ -23,13 +23,8 @@ test("question, conclusion and findings have distinct readable regions", async (
   await page.goto("/runs/readability");
   const header = page.locator('header[aria-label="질문과 실행 정보"]');
   await expect(header.getByRole("heading", { level: 1 })).toContainText("매출 추이");
-  const registration = page.getByRole("region", { name: "Recipe 등록", exact: true });
-  await expect(registration).toBeVisible();
-  const borders = await registration.evaluate(element => {
-    const style = getComputedStyle(element);
-    return [style.borderTopWidth, style.borderBottomWidth];
-  });
-  expect(borders).toEqual(["0px", "0px"]);
+  await expect(header.getByRole("button", { name: "분석 기록 작업" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "이 Run으로 Recipe 만들기" })).toBeVisible();
   const answer = page.getByRole("region", { name: "분석 답변" });
   await expect(answer.getByRole("heading", { name: "분석 결론", exact: true })).toBeVisible();
   await expect(answer.getByRole("heading", { name: "주요 발견", exact: true })).toBeVisible();
@@ -76,7 +71,7 @@ test("list headings and values share column positions", async ({ page }, info) =
   if (info.project.name === "desktop") {
     const positions = await page.evaluate(() => {
       const header = document.querySelector('[class*="runColumns"]');
-      const row = document.querySelector('a[href="/runs/readability"]');
+      const row = document.querySelector('a[href$="/runs/readability"]');
       return [1, 2].map(i => Math.abs(header!.children[i].getBoundingClientRect().x - row!.children[i].getBoundingClientRect().x));
     });
     expect(positions.every(offset => offset < 2)).toBe(true);

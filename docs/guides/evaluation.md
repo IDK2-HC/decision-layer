@@ -4,10 +4,12 @@ Public sample questions are regression checks, not a blind benchmark. Complete J
 
 ## Actual AI-client trial
 
-Start the [sample](https://github.com/haechangcho/decision-layer/blob/main/examples/complete-journey/README.md), install the MCP adapter and sign in to Claude Code. From the repository root:
+Start the [sample](https://github.com/IDK2-HC/decision-layer/blob/main/examples/complete-journey/README.md), install the MCP adapter and sign in to Claude Code. From the repository root:
 
 ```bash
-DL_API_URL=http://127.0.0.1:8000 .venv/bin/python evals/run_eval.py \
+DL_API_URL=http://127.0.0.1:8000 \
+DL_LOCAL_MCP_TOKEN_FILE=/absolute/demo/project/.decision-layer/mcp-token \
+.venv/bin/python evals/run_eval.py \
   examples/complete-journey/evals/scenarios.json --repeats 3
 ```
 
@@ -39,7 +41,7 @@ the scenarios before running a new evaluation.
 
 ## Reproducible token/cost pilot
 
-The [synthetic pilot](https://github.com/haechangcho/decision-layer/tree/main/examples/quickstart/evals)
+The [synthetic pilot](https://github.com/IDK2-HC/decision-layer/tree/main/examples/quickstart/evals)
 compares a read-only Cube MCP with detailed analysis instructions against the
 Decision Layer MCP with a saved Recipe. Both use the same procedural instructions,
 model client, synthetic data and task budget. It reports cache reads/writes,

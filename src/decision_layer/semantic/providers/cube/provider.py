@@ -53,6 +53,8 @@ class CubeProvider:
         return await self.discover(credentials)
 
     async def resolve(self, refs: list[str], credentials: Credentials) -> list[SemanticObject]:
+        if not refs:
+            return []
         catalog, _views = await self._catalog(credentials)
         out = []
         for r in refs:

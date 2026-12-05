@@ -57,8 +57,11 @@ def _expand(value: Any, provider: str, instance: str, keys: set[str] | None = No
     return value
 
 
-def parse_recipe(doc: dict[str, Any], provider: str, instance: str) -> Recipe:
+def parse_recipe(doc: dict[str, Any], provider: str, instance: str, registry=None) -> Recipe:
     doc = dict(doc)
+    if registry is not None:
+        from .document import compile_document
+        doc = compile_document(doc, registry)
     doc["semantic_scope"] = _expand(doc.get("semantic_scope") or {}, provider, instance)
     if doc.get("default_scope"):
         doc["default_scope"] = _expand(doc["default_scope"], provider, instance, keys={"time_dimension"})
@@ -71,7 +74,18 @@ def parse_recipe(doc: dict[str, Any], provider: str, instance: str) -> Recipe:
                                  keys={"member", "factors", "next_dimension", "conditions", "treatment"})
         steps.append(step)
     doc["steps"] = steps
-    return Recipe.model_validate(doc)
+    from .periods import inline
+    recipe = inline(Recipe.model_validate(doc))
+    if registry is not None:
+        from .authoring import derive_scope
+        recipe = derive_scope(recipe, registry)
+    return recipe
+
+
+def draft_revision(recipe: Recipe) -> str:
+    from .drift import digest
+
+    return digest(recipe.model_dump(mode="json"))
 
 
 class RecipeStore:
@@ -88,14 +102,19 @@ class RecipeStore:
         self._recipes: dict[str, dict[str, Recipe]] = {}
         self.reload()
 
-    def _read_all(self) -> dict[str, dict[str, Recipe]]:
+    def _read_all(self, *, include_retired: bool = False) -> dict[str, dict[str, Recipe]]:
         found: dict[str, dict[str, Recipe]] = {}
         for path in sorted(self.directory.rglob("*.y*ml")) if self.directory.exists() else []:
             try:
-                recipe = parse_recipe(yaml.safe_load(path.read_text()), self.provider, self.instance)
+                recipe = parse_recipe(yaml.safe_load(path.read_text()), self.provider, self.instance, registry=self.registry)
                 from .authoring import validate_recipe
 
-                validate_recipe(recipe, registry=self.registry, allow_uninstalled_versions=not self.require_installed_methods)
+                from ..methods.visibility import METHOD_CALLER
+                trusted = METHOD_CALLER.set(None)
+                try:
+                    validate_recipe(recipe, registry=self.registry, allow_uninstalled_versions=not self.require_installed_methods)
+                finally:
+                    METHOD_CALLER.reset(trusted)
             except DecisionLayerError as e:
                 raise InvalidRecipe(
                     _("Can't read recipe file {file}: {error}", file=path.name, error=e.message),
@@ -103,7 +122,10 @@ class RecipeStore:
                 ) from e
             except Exception as e:  # a broken recipe must not be silently skipped
                 raise InvalidRecipe(_("Can't read recipe file {file}: {error}", file=path.name, error=e), path=str(path)) from e
-            if not (self.directory / ".retired" / f"{recipe.name}.json").exists():
+            if include_retired or not (self.directory / ".retired" / f"{recipe.name}.json").exists():
+                existing = found.get(recipe.name, {})
+                if existing and any(r.space != recipe.space for r in existing.values()):
+                    raise InvalidRecipe("All versions of a Recipe must belong to the same space.")
                 found.setdefault(recipe.name, {})[recipe.version] = recipe
         return found
 
@@ -125,13 +147,68 @@ class RecipeStore:
 
     def validate(self, recipe: Recipe) -> None:
         """Apply the same static contract to file, API, and Web-authored Recipes."""
-        from .authoring import validate_recipe
+        from .authoring import refuse_retired, validate_recipe
 
         validate_recipe(recipe, registry=self.registry)
+        refuse_retired(recipe, registry=self.registry)
 
-    def save(self, recipe: Recipe, base_version: str | None, *, actor: str = "filesystem") -> Recipe:
-        from .authoring import RecipeConflict, RecipeEditError
+    def next_version(self, name: str, first_version: str) -> str:
+        self.reload()
+        return self._next_version(name, first_version)
 
+    def _next_version(self, name: str, first_version: str) -> str:
+        if name not in self._recipes:
+            return first_version
+        major, minor, patch = self._latest(name).version.split(".")
+        return f"{major}.{minor}.{int(patch) + 1}"
+
+    def activate(self, recipe: Recipe, base_version: str | None, *, actor: str,
+                 actor_name: str | None = None, note: str | None = None) -> Recipe:
+        """Add an immutable version checked against the caller's active base."""
+        from .authoring import RecipeConflict, RecipeEditError, derive_scope, order_steps
+        from .compiler import natural_recipe, verify_identity
+        from .periods import inline
+        from .wiring import connect_uses
+
+        recipe = recipe.model_copy(update={"status": "published"})
+        if natural_recipe(recipe, self.registry):
+            verify_identity(recipe, self.registry)
+        else:
+            recipe = connect_uses(order_steps(derive_scope(inline(recipe), self.registry)))
+        self.validate(recipe)
+        if not self._writable:
+            raise RecipeEditError("Configure DL_RECIPES_DIR to save Recipes.")
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with self._lock, (self.directory / ".decision-layer.lock").open("w") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            self._recipes = self._read_all()
+            if (self.directory / ".retired" / f"{recipe.name}.json").exists():
+                raise RecipeConflict("This Recipe is archived. Restore it before saving another version.")
+            versions = self._recipes.get(recipe.name)
+            active = self._latest_published(recipe.name) if versions else None
+            if versions and self._latest(recipe.name).space != recipe.space:
+                raise RecipeConflict("A saved Recipe cannot change spaces. Save a copy under a new name.")
+            if (active.version if active else None) != base_version or recipe.version != self._next_version(recipe.name, recipe.version):
+                raise RecipeConflict("Recipe changed. Reload the latest version before saving.")
+            event = self._audit("publish", recipe.name, recipe.version, actor, actor_name=actor_name,
+                                note=(note or "").strip() or None, source_run=recipe.origin_runs[0] if recipe.origin_runs else None)
+            try:
+                self._write_version(recipe)
+            except Exception:
+                event.unlink(missing_ok=True)
+                raise
+            self._recipes.setdefault(recipe.name, {})[recipe.version] = recipe.model_copy(deep=True)
+            return recipe
+
+    def save(self, recipe: Recipe, base_version: str | None, *, actor: str = "filesystem",
+             base_revision: str | None = None) -> Recipe:
+        from .authoring import RecipeConflict, RecipeEditError, derive_scope, order_steps
+        from .wiring import connect_uses
+
+        from .periods import inline
+
+        if recipe.authoring != "natural":
+            recipe = connect_uses(order_steps(derive_scope(inline(recipe), self.registry)))
         self.validate(recipe)
         if not self._writable:
             raise RecipeEditError("Configure DL_RECIPES_DIR to save Recipes.")
@@ -142,16 +219,28 @@ class RecipeStore:
             if (self.directory / ".retired" / f"{recipe.name}.json").exists():
                 raise RecipeConflict("This Recipe is archived. Restore it before saving another version.")
             latest = self._latest(recipe.name) if recipe.name in self._recipes else None
+            if latest and latest.space != recipe.space:
+                raise RecipeConflict("A saved Recipe cannot change spaces. Save a copy under a new name.")
             if (latest.version if latest else None) != base_version:
                 raise RecipeConflict("Recipe changed. Reload the latest version before saving.")
-            if latest and tuple(map(int, recipe.version.split('.'))) <= tuple(map(int, latest.version.split('.'))):
-                raise RecipeConflict("Save a new version; existing Recipe versions are immutable.")
-            self._write_version(recipe)
+            updating = bool(recipe.authoring == "natural" and latest and latest.status == "draft")
+            if updating:
+                if recipe.status != "draft" or recipe.version != latest.version:
+                    raise RecipeConflict("Keep the working draft's version until it is published.")
+                if base_revision != draft_revision(latest):
+                    raise RecipeConflict("The working draft changed. Reload it before saving.")
+            else:
+                if base_revision is not None:
+                    raise RecipeConflict("The working draft changed. Reload it before saving.")
+                if latest and tuple(map(int, recipe.version.split('.'))) <= tuple(map(int, latest.version.split('.'))):
+                    raise RecipeConflict("Save a new version; existing Recipe versions are immutable.")
+            self._write_version(recipe, replace=updating)
             self._audit("save", recipe.name, recipe.version, actor)
             self._recipes.setdefault(recipe.name, {})[recipe.version] = recipe.model_copy(deep=True)
             return recipe
 
-    def publish(self, name: str, base_version: str, *, actor: str = "filesystem") -> Recipe:
+    def publish(self, name: str, base_version: str, *, actor: str = "filesystem", note: str | None = None,
+                actor_name: str | None = None, source_run: str | None = None, base_revision: str | None = None) -> Recipe:
         from .authoring import RecipeConflict, RecipeEditError
 
         if not self._writable:
@@ -160,17 +249,26 @@ class RecipeStore:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
             self._recipes = self._read_all()
             latest = self._latest(name) if name in self._recipes else None
-            if latest is None or latest.version != base_version or latest.status != "draft":
+            if (latest is None or latest.version != base_version or latest.status != "draft"
+                    or base_revision is not None and draft_revision(latest) != base_revision):
                 raise RecipeConflict(_("The draft changed or was already published. Reload before publishing."))
-            major, minor, patch = (int(part) for part in latest.version.split("."))
-            published = latest.model_copy(update={"version": f"{major}.{minor}.{patch + 1}", "status": "published"})
+            # The draft becomes the published version under its own number, so the number people
+            # saved is the number they run (ADR-171). A draft never ran, so nothing refers to it.
+            published = latest.model_copy(update={"status": "published"})
+            if not published.title.strip():
+                raise RecipeEditError(_("Write a short title first: people find the procedure by it."), field="title")
+            if not published.description.strip():
+                # Agents find procedures by their description (recipes/routing.py); an empty one is never offered.
+                raise RecipeEditError(_("Write a description first: the AI finds procedures by it."), field="description")
             self.validate(published)
-            self._write_version(published)
-            self._audit("publish", name, published.version, actor)
+            self._write_version(published, replace=True)
+            self._audit("publish", name, published.version, actor, note=(note or "").strip() or None,
+                        actor_name=actor_name, source_run=source_run)
             self._recipes[name][published.version] = published.model_copy(deep=True)
             return published
 
-    def delete(self, name: str, base_version: str, *, actor: str = "filesystem") -> None:
+    def delete(self, name: str, base_version: str, *, actor: str = "filesystem", base_revision: str | None = None,
+               active_only: bool = False) -> None:
         from .authoring import RecipeConflict, RecipeEditError
 
         if not self._writable:
@@ -182,7 +280,11 @@ class RecipeStore:
             self._recipes = self._read_all()
             if name not in self._recipes:
                 raise UnknownRecipe(_("Unknown recipe: {name}", name=name))
-            if self._latest(name).version != base_version:
+            latest = self._latest_published(name) if active_only else self._latest(name)
+            if latest is None:
+                raise UnknownRecipe(_("Unknown recipe: {name}", name=name))
+            check_revision = base_revision is not None or latest.authoring == "natural" and latest.status == "draft"
+            if latest.version != base_version or check_revision and draft_revision(latest) != base_revision:
                 raise RecipeConflict("Recipe changed. Reload the latest version before deleting.")
             # A tombstone removes the asset from discovery/execution without
             # deleting a single version. Git can review both content and retirement.
@@ -210,28 +312,51 @@ class RecipeStore:
             self._recipes = self._read_all()
             return self._latest(name)
 
-    def _audit(self, action: str, name: str, version: str, actor: str) -> Path:
+    def archived(self, name: str, version: str) -> Recipe:
+        recipe = self._read_all(include_retired=True).get(name, {}).get(version)
+        if recipe is None:
+            raise UnknownRecipe("Unknown archived Recipe")
+        return recipe
+
+    def history(self, name: str) -> list[dict]:
+        directory = self.directory / ".history"
+        entries = []
+        for path in directory.glob("*.json") if directory.exists() else []:
+            try:
+                entry = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if entry.get("name") == name:
+                entries.append(entry)
+        return sorted(entries, key=lambda entry: entry.get("at", ""), reverse=True)
+
+    def _audit(self, action: str, name: str, version: str, actor: str, **extra) -> Path:
         directory = self.directory / ".history"
         directory.mkdir(exist_ok=True)
         target = directory / f"{uuid4().hex}.json"
         with target.open("x") as stream:
             json.dump({"action": action, "name": name, "version": version, "actor": actor,
-                       "at": datetime.now(timezone.utc).isoformat()}, stream)
+                       "at": datetime.now(timezone.utc).isoformat(),
+                       **{key: value for key, value in extra.items() if value is not None}}, stream, ensure_ascii=False)
             stream.flush()
             os.fsync(stream.fileno())
         return target
 
-    def _write_version(self, recipe: Recipe) -> None:
+    def _write_version(self, recipe: Recipe, *, replace: bool = False) -> None:
         from .authoring import RecipeConflict
 
         target = self.directory / f"{recipe.name}@{recipe.version}.yaml"
         with tempfile.NamedTemporaryFile(mode="w", dir=self.directory, suffix=".tmp", delete=False) as f:
             temporary = Path(f.name)
             try:
-                f.write(yaml.safe_dump(recipe.model_dump(mode="json"), allow_unicode=True, sort_keys=False))
+                from .document import to_document
+                f.write(yaml.safe_dump(to_document(recipe, self.registry, self.provider, self.instance), allow_unicode=True, sort_keys=False))
                 f.flush()
                 os.fsync(f.fileno())
-                os.link(temporary, target)
+                if replace:
+                    os.replace(temporary, target)
+                else:
+                    os.link(temporary, target)
             except FileExistsError:
                 raise RecipeConflict("This Recipe version already exists. Reload before saving.") from None
             finally:
@@ -244,11 +369,11 @@ class RecipeStore:
             name, version = name.split("@", 1)
         versions = self._recipes.get(name)
         if not versions:
-            raise UnknownRecipe(_("Unknown recipe: {name}", name=name), available=sorted(self._recipes))
+            raise UnknownRecipe(_("Unknown recipe: {name}", name=name))
         if version is None:
             selected = self._latest(name) if include_drafts else self._latest_published(name)
             if selected is None:
-                raise UnknownRecipe(_("Unknown recipe: {name}", name=name), available=sorted(self._recipes))
+                raise UnknownRecipe(_("Unknown recipe: {name}", name=name))
             return selected
         if version not in versions:
             raise UnknownRecipe(_("{name} has no version {version}", name=name, version=version), versions=sorted(versions))

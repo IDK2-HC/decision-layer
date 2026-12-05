@@ -28,7 +28,7 @@ Open **Sources** in the admin UI.
 
 The URL must be reachable from the Decision Layer server.
 Use a Cube user token for an existing deployment or a development API secret for local testing.
-See [.env.example](https://github.com/haechangcho/decision-layer/blob/main/.env.example) for server authentication settings.
+See [.env.example](https://github.com/IDK2-HC/decision-layer/blob/main/.env.example) for server authentication settings.
 
 ## Troubleshoot
 

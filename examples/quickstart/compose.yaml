@@ -48,6 +48,13 @@ services:
     depends_on:
       cube:
         condition: service_healthy
+    command:
+    - sh
+    - -ec
+    - |
+      mkdir -p /data/.decision-layer
+      python -c 'from pathlib import Path; from decision_layer.demo.container_runtime import prepare_mcp_token; prepare_mcp_token(Path("/data"))'
+      exec uvicorn decision_layer.console:create_gateway --factory --host 0.0.0.0 --port 8000
     environment:
       DL_DEFAULT_CUBE_URL: http://cube:4000/cubejs-api/v1
       CUBE_INSTANCE: quickstart
@@ -56,6 +63,8 @@ services:
       DL_DEPLOYMENT_MODE: demo
       DL_RECIPES_DIR: /recipes
       DL_DATABASE_URL: sqlite:////data/runs.db
+      DL_LOCAL_MCP_TOKEN_FILE: /data/.decision-layer/mcp-token
+      DL_WEB_URL: http://localhost:${DL_DEMO_WEB_PORT:-3100}
     volumes:
     - recipes:/recipes
     - runs:/data

@@ -8,7 +8,8 @@ server; the only tool guidance is the server's own instructions. Scenario
 
     .venv/bin/python evals/run_eval.py examples/complete-journey/evals/scenarios.json [--repeats 3] [--only id …]
 
-Needs a running Decision Layer API (DL_API_URL, default http://127.0.0.1:8000).
+Needs a running Decision Layer demo and its DL_LOCAL_MCP_TOKEN_FILE path.
+DL_API_URL defaults to http://127.0.0.1:8000.
 
 Scenario fields (all optional except id/question):
   must_call          Method names (query.drilldown) or recipes (recipe:<name>) that must be executed
@@ -112,26 +113,50 @@ async def run_one(scenario: dict, mcp_config: str, model: str | None) -> dict:
 
 
 # ── grading ───────────────────────────────────────────────────────────────
+RUN_SNAPSHOTS = {"start_run", "start_analysis", "use_recipe", "finish_skill_step", "complete_run", "get_run"}
+RUN_TOOLS = RUN_SNAPSHOTS | {"run_step", "run_skill_query", "get_skill_query", "set_run_scope", "preview_recipe"}
+EXECUTION_STATUSES = {"success", "needs_input", "refused", "failed"}
+
+
 def executed(calls: list[dict]) -> tuple[list[str], list[str]]:
-    """(method names and recipe:<name> executed, result statuses) from the tool calls."""
+    """Methods, Recipes and outcomes evidenced by the recorded execution."""
     names, statuses = [], []
+    recorded_steps = set()
+    recorded_statuses = set()
+    recorded_recipes = set()
 
-    def result(r: Any, method: str | None) -> None:
-        if isinstance(r, dict) and r.get("status") in ("success", "needs_input", "refused", "failed"):
-            statuses.append(r["status"])
-            if method:
-                names.append(method)
+    def result(output: dict, method: str | None, step_key: tuple[str, str] | None = None) -> None:
+        status = output.get("status")
+        if status not in EXECUTION_STATUSES:
+            return
+        if step_key is None or (step_key, status) not in recorded_statuses:
+            statuses.append(status)
+            recorded_statuses.add((step_key, status))
+        if method and (step_key is None or step_key not in recorded_steps):
+            names.append(method)
+            if step_key:
+                recorded_steps.add(step_key)
 
-    for c in calls:
-        i, o = c["input"], c["output"]
-        if c["name"] == "run_method":
-            result(o, i.get("name"))
-        elif c["name"] == "run_step":
-            result(o, i.get("method"))
-        elif c["name"] == "start_run" and isinstance(o, dict) and "steps" in o:
-            names.append(f"recipe:{i.get('recipe')}")
-            for s in o["steps"]:
-                result(s.get("result"), s.get("method"))
+    for call in calls:
+        tool, inputs, output = call["name"], call["input"], call["output"]
+        if not isinstance(output, dict):
+            continue
+        run_id = output.get("run_id") or inputs.get("run_id")
+        step_id = inputs.get("step_id")
+        if tool == "run_method":
+            result(output, inputs.get("name"))
+        elif tool == "run_step":
+            result(output, inputs.get("method"), (run_id, step_id) if run_id and step_id else None)
+        elif tool in RUN_SNAPSHOTS and output.get("steps"):
+            ref = output.get("recipe") or inputs.get("recipe")
+            if ref:
+                name = ref.removeprefix("recipe://").split("@", 1)[0]
+                if (run_id, name) not in recorded_recipes:
+                    names.append(f"recipe:{name}")
+                    recorded_recipes.add((run_id, name))
+            for step in output["steps"]:
+                key = (run_id, step["id"]) if run_id and step.get("id") else None
+                result(step.get("result") or {}, step.get("method"), key)
     return names, statuses
 
 
@@ -192,12 +217,12 @@ def grade(s: dict, run: dict) -> dict:
         checks["must_not_call"] = not set(s["must_not_call"]) & set(names)
     if s.get("require_single_run"):
         ids = {call["input"]["run_id"] for call in run["calls"]
-               if call["name"] in {"run_step", "use_recipe", "complete_run"} and call["input"].get("run_id")}
+               if call["name"] in RUN_TOOLS and call["input"].get("run_id")}
         ids.update(call["output"]["run_id"] for call in run["calls"]
-                   if call["name"] in {"start_run", "start_analysis"} and isinstance(call["output"], dict)
+                   if call["name"] in RUN_TOOLS and isinstance(call["output"], dict)
                    and call["output"].get("run_id"))
         checks["single_run"] = len(ids) == 1
-    completed = [call["output"] for call in run["calls"] if call["name"] == "complete_run"
+    completed = [call["output"] for call in run["calls"] if call["name"] in RUN_SNAPSHOTS
                  and isinstance(call["output"], dict) and call["output"].get("status") == "completed"]
     if s.get("require_run_coverage"):
         checks["run_coverage"] = bool(completed) and all(
@@ -247,9 +272,11 @@ async def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     mcp_config = out_dir / "mcp.json"
     env = {"DL_API_URL": os.environ.get("DL_API_URL", "http://127.0.0.1:8000")}
-    if os.environ.get("DL_TOKEN"):
-        env["DL_TOKEN"] = os.environ["DL_TOKEN"]
+    if token_file := os.environ.get("DL_LOCAL_MCP_TOKEN_FILE"):
+        env["DL_LOCAL_MCP_TOKEN_FILE"] = token_file
     env.update(kv.split("=", 1) for kv in args.env)
+    if not env.get("DL_LOCAL_MCP_TOKEN_FILE"):
+        ap.error("Use DL_LOCAL_MCP_TOKEN_FILE from the running Decision Layer demo.")
     mcp_config.write_text(json.dumps({"mcpServers": {SERVER: {
         "command": str(ROOT / ".venv" / "bin" / "decision-layer-mcp"), "env": env}}}))
 

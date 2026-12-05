@@ -65,7 +65,7 @@ def _check_options(checks, options):
     return run_checks(checks, options, option_checks=True)
 
 
-def prepare_inputs(rows_by_name, inputs, resolved=None):
+def prepare_inputs(rows_by_name, inputs, resolved=None, *, materialize=True):
     data, validation, column_args = {}, [], {}
     for name, spec in inputs.items():
         rows = rows_by_name[name]
@@ -161,6 +161,8 @@ def prepare_inputs(rows_by_name, inputs, resolved=None):
             len(set(values)) == len(values),
             f"{name}: returned grain is unique.",
         )
+        if not materialize:
+            continue
         if spec.format == "dataframe":
             import pandas as pd
 

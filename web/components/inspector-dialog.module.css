@@ -18,3 +18,16 @@
 .compact>header span { display:none; }
 .compact h2 { margin:0; font-size:19px; line-height:1.5; }
 @media(max-width:700px) { .dialog.compact { width:calc(100vw - 24px); } }
+
+/* Side sheet: keeps the current page in view while showing a related object in full. */
+.dialog.sheet { width:min(920px,calc(100vw - 56px)); height:100dvh; max-height:100dvh; margin:0 0 0 auto; border-width:0 0 0 1px; border-radius:0; box-shadow:-12px 0 40px #18181b1f; }
+.sheet::backdrop { background:#18181b40; }
+.sheet>header { padding:14px 20px; }
+.sheet>header span { display:none; }
+.sheet>header h2 { margin:0; font-size:14px; font-weight:600; color:var(--muted); }
+.sheet>header button { flex-basis:34px; width:34px; height:34px; border-radius:8px; background:transparent; color:var(--muted); }
+.sheet>header button:hover { background:var(--hover); color:var(--text); }
+.sheet .body { padding:24px 28px 40px; }
+@media (prefers-reduced-motion:no-preference) { .dialog.sheet[open] { animation:sheet-in .18s ease-out; } }
+@keyframes sheet-in { from { transform:translateX(24px); opacity:.6; } to { transform:none; opacity:1; } }
+@media(max-width:700px) { .dialog.sheet { width:100vw; } .sheet .body { padding:18px; } }

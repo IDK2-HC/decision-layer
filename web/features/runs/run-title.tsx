@@ -7,6 +7,15 @@ import { api, type Run } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import s from "./run-title.module.css";
 
+export function runTitleText(run: Run) {
+  const question = run.plan.question?.trim();
+  const title = run.title?.trim();
+  // Older clients saved a truncated copy as the list title. Show the whole question on its detail page.
+  const normalized = question?.replace(/\s+/g, " ");
+  if (!title || title === normalized || (!run.title_revision && title.endsWith("…") && normalized?.startsWith(title.slice(0, -1)))) return question || title;
+  return title;
+}
+
 export function RunTitle({ run, mine, onSaved }: { run: Run; mine: boolean; onSaved: () => void }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -29,7 +38,7 @@ export function RunTitle({ run, mine, onSaved }: { run: Run; mine: boolean; onSa
   }
 
   return <>
-    <div className={s.heading}><h1>{run.title || t("Analysis result")}</h1>{mine && <button type="button" className={s.edit} disabled={!!run.running} aria-label={t("Edit analysis title")} title={t("Edit analysis title")}
+    <div className={s.heading}><h1>{runTitleText(run) || t("Analysis result")}</h1>{mine && <button type="button" className={s.edit} disabled={!!run.running} aria-label={t("Edit analysis title")} title={t("Edit analysis title")}
       onClick={() => { setTitle(run.title || ""); setRevision(run.title_revision ?? 0); setError(""); setEditing(true); }}><Pencil size={16} /></button>}</div>
     <InspectorDialog title={t("Edit analysis title")} size="compact" open={editing} onClose={() => setEditing(false)}>
       <form onSubmit={save} className={s.form}>

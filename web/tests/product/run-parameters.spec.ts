@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../fixtures/offline-console";
 
 const step = {
   step: { id: "trend", method: "query.trend", bindings: { metric: "cube://local/observations/value" },
@@ -31,55 +31,46 @@ test.beforeEach(async ({ page }) => {
   } }));
 });
 
-test("long Run histories support readable lists and focused result navigation", async ({ page }) => {
-  await page.route("**/api/runs/long-graph", route => route.fulfill({ json: {
-    id: "long-graph", plan: { question: "여러 방법으로 매출을 조사해줘", scope: {} },
-    steps: Array.from({ length: 6 }, (_, index) => ({ ...step,
-      step: { ...step.step, id: `step-${index}`, purpose: `${index + 1}번째 분석 목적` } })),
-    caller: { subject: "alice", groups: [] }, shared_with: [], status: "completed", validation: [],
-    created_at: "2026-10-05T10:00:00Z",
-  } }));
-  await page.goto("/runs/long-graph");
-  const graph=page.getByRole("region", {name:"실행 그래프"});
-  await graph.getByRole("button", {name:"단계 목록",exact:true}).click();
-  const cards=graph.locator('[data-workflow-step^="run-step:"]');
+test("long Run graphs support focused result navigation and expand on narrow screens", async ({page}) => {
+  await page.route("**/api/runs/long-graph", route => route.fulfill({json:{
+    id:"long-graph",plan:{question:"여러 방법으로 매출을 조사해줘",scope:{}},
+    steps:Array.from({length:6}, (_, index) => ({...step,step:{...step.step,id:`step-${index}`,purpose:`${index + 1}번째 분석 목적`}})),
+    caller:{subject:"alice",groups:[]},shared_with:[],status:"completed",validation:[],created_at:"2026-10-05T10:00:00Z",
+  }}));
+  await page.goto("runs/long-graph");
+  const graph = page.getByRole("region", {name:"실행 그래프"});
+  const cards = graph.locator('.react-flow__node[data-id^="run:"]');
   await expect(cards).toHaveCount(6);
-  await cards.last().click();
+  await cards.last().press("Enter");
   await expect(page.getByText("6 / 6단계", {exact:true})).toBeVisible();
-  await cards.nth(4).click();
-  await expect(page.getByText("5 / 6단계", {exact:true})).toBeVisible();
-  await expect(page.getByRole("navigation", {name:"단계 이동",exact:true})).toHaveCount(0);
-  await graph.getByRole("button", {name:"크게 보기",exact:true}).click();
-  const expanded=page.getByRole("dialog", {name:"분석 단계"});
-  await expect(expanded).toBeVisible();
-  await expanded.getByRole("button", {name:"선택 단계",exact:true}).click();
-  await expect(expanded.getByRole("toolbar", {name:"흐름도 탐색"})).toBeVisible();
-  await expanded.getByRole("button", {name:"닫기",exact:true}).click();
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await graph.getByRole("button", {name:"크게 보기", exact:true}).click();
+  const expanded = page.getByRole("dialog", {name:"실행 그래프"});
+  await expect(expanded.getByRole("group", {name:"흐름도 탐색"})).toBeVisible();
+  await expanded.getByRole("button", {name:"닫기", exact:true}).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("one-click registration supports inline retry without a popup", async ({ page }, info) => {
-  let requests = 0;
-  await page.route("**/api/runs/provenance-test/recipe", route => {
-    expect(route.request().method()).toBe("POST");
-    expect(route.request().postDataJSON()).toEqual({});
-    requests++;
-    return route.fulfill(requests === 1
-      ? { status: 503, json: { error: { code: "STORE_UNAVAILABLE", message: "저장소에 연결하지 못했습니다. 다시 시도하세요." } } }
-      : { json: { name: "saved-analysis", status: "draft" } });
+test("opening the prefilled editor reads the Run candidate without saving", async ({ page }, info) => {
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (/\/api\/(?:runs\/provenance-test\/recipe|recipes)(?:[/:?]|$)/.test(new URL(request.url()).pathname)
+      && request.method() !== "GET") writes.push(request.url());
   });
-  await page.goto("/runs/provenance-test");
-  const register = page.getByRole("button", { name: "Recipe로 등록", exact: true });
-  await register.scrollIntoViewIfNeeded();
-  await expect(register).toBeInViewport();
+  await page.route("**/api/runs/provenance-test/recipe", route => {
+    return route.fulfill({ status: 410, json: { error: { code: "RETIRED" } } });
+  });
+  await page.goto("runs/provenance-test");
+  const makeRecipe = page.getByRole("link", { name: "이 Run으로 Recipe 만들기" });
+  await makeRecipe.scrollIntoViewIfNeeded();
+  await expect(makeRecipe).toBeInViewport();
   await page.screenshot({ path: info.outputPath("run-registration.png"), fullPage: true });
-  await register.click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("alert").filter({ hasText: "저장소" })).toBeVisible();
-  await register.click();
-  await expect(page.getByRole("heading", { name: "Recipe 초안을 저장했습니다" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Recipe 초안 검토", exact: true })).toHaveAttribute("href", "/recipes/saved-analysis/edit");
-  expect(requests).toBe(2);
+  const candidate = page.waitForRequest(request => new URL(request.url()).pathname.endsWith("/recipe-candidate"));
+  await makeRecipe.click();
+  const request = await candidate;
+  expect(request.method()).toBe("GET");
+  expect(new URL(request.url()).searchParams.getAll("indices")).toEqual(["0"]);
+  await expect(page.getByText("분석 기록에서 가져온 분석 절차")).toBeVisible();
+  expect(writes).toEqual([]);
 });
 
 test("a calculated validation refusal does not block procedure registration", async ({ page }) => {
@@ -92,16 +83,9 @@ test("a calculated validation refusal does not block procedure registration", as
     caller: { subject: "alice", groups: [] }, status: "completed", validation: [],
     shared_with: [], created_at: step.started_at,
   } }));
-  await page.route("**/api/runs/validation-refusal/recipe", route => route.fulfill({ json: {
-    name: "saved-validation-procedure", status: "draft",
-  } }));
-  await page.goto("/runs/validation-refusal");
-  const register = page.getByRole("button", { name: "Recipe로 등록", exact: true });
-  await expect(register).toBeEnabled();
+  await page.goto("runs/validation-refusal");
   await expect(page.getByText(/대체 비교 없이 중단합니다/)).toBeVisible();
-  await expect(page.getByRole("link", { name: "편집해서 저장" })).toHaveAttribute("href", /step=0&step=1/);
-  await register.click();
-  await expect(page.getByRole("heading", { name: "Recipe 초안을 저장했습니다" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "이 Run으로 Recipe 만들기" })).toHaveAttribute("href", /step=0&step=1$/);
 });
 
 test("a refusal before calculation still requires editing", async ({ page }) => {
@@ -111,14 +95,13 @@ test("a refusal before calculation still requires editing", async ({ page }) => 
     caller: { subject: "alice", groups: [] }, status: "completed", validation: [],
     shared_with: [], created_at: step.started_at,
   } }));
-  await page.goto("/runs/incomplete-refusal");
-  await expect(page.getByRole("button", { name: "Recipe로 등록", exact: true })).toBeDisabled();
-  await expect(page.getByRole("link", { name: "편집해서 저장" })).toHaveAttribute("href", /step=0$/);
+  await page.goto("runs/incomplete-refusal");
+  await expect(page.getByRole("link", { name: "이 Run으로 Recipe 만들기" })).toHaveAttribute("href", /step=0$/);
 });
 
 test("Run shows applied values and their sources on demand", async ({ page }, info) => {
   await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects: [{ ref: "cube://local/observations/value", title: "지표 값", kind: "measure" }], hierarchies: {} } }));
-  await page.goto("/runs/provenance-test");
+  await page.goto("runs/provenance-test");
   await expect(page.getByRole("heading", { name: "지표 값이 왜 변했나?", exact: true })).toBeVisible();
   await expect(page.getByText("지표 값", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("region", { name: "실행 그래프" })).toHaveCount(0);
@@ -139,7 +122,8 @@ test("Run shows applied values and their sources on demand", async ({ page }, in
   await expect(page.getByText("월", { exact: true })).toBeVisible();
   await expect(page.getByText("Method 기본값")).toBeVisible();
   await expect(page.getByText("Recipe 설정")).toBeVisible();
-  await page.getByText("공유 설정", { exact: true }).click();
+  await page.getByRole("button", { name: "분석 기록 작업" }).click();
+  await page.getByRole("button", { name: "공유 설정", exact: true }).click();
   await expect(page.getByLabel("공유할 사용자 ID")).toBeVisible();
   await page.screenshot({ path: info.outputPath("run-parameters.png"), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -160,42 +144,31 @@ test("Run list distinguishes waiting, blocked and running analyses", async ({ pa
   for (const label of ["대기 중", "입력 필요", "중단", "진행 중", "결론 대기"]) await expect(list.getByText(label, { exact: true })).toHaveCount(1);
 });
 
-test("an unfinished MCP analysis keeps its graph and requires review before registration", async ({ page }, info) => {
+test("an unfinished MCP analysis keeps its graph and hands off completion to the agent", async ({ page }, info) => {
   const question = "어떤 부문과 매장의 수취액이 높고 동료 집단과 어떻게 다른가?";
   const run = { id: "question-analysis", origin: "mcp", status: "open", running: null,
     plan: { question, scope: {} }, validation: [], conclusion: null,
     caller: { subject: "alice", groups: [] }, shared_with: [], created_at: "2026-10-06T10:00:00Z",
     steps: [0, 1, 2].map(index => ({ ...step, step: { ...step.step, id: `step_${index + 1}`, purpose: `${index + 1}번째 질문 확인` } })),
   };
-  let completed = false;
-  await page.route("**/api/runs/question-analysis", route => route.fulfill({ json: {
-    ...run, status: completed ? "completed" : "open", conclusion_author: completed ? { client_name: "Decision Layer Web" } : null, conclusion: completed ? {
-      source: "caller", answer: "결과를 검토했습니다.", findings: [], limitations: [],
-    } : null,
-  } }));
-  await page.route("**/api/runs/question-analysis:complete", async route => {
-    const body = route.request().postDataJSON();
-    expect(body.conclusion.answer).toBe("결과를 검토했습니다.");
-    expect(body.author.client_name).toBe("Decision Layer Web");
-    expect(body.conclusion.findings.map((finding: { step_indices: number[] }) => finding.step_indices)).toEqual([[0], [1], [2]]);
-    completed = true;
-    await route.fulfill({ json: { ...run, status: "completed" } });
+  const mutations: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "GET" && request.url().includes("/api/")) mutations.push(request.url());
   });
-  await page.goto("/runs/question-analysis");
+  await page.route("**/api/runs/question-analysis", route => route.fulfill({ json: run }));
+  await page.goto("runs/question-analysis");
   await expect(page.getByRole("heading", { name: question })).toBeVisible();
   await expect(page.getByText("결론 대기", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "실행 그래프" }).locator('[data-workflow-step^="run-step:"]')).toHaveCount(3);
-  const register = page.getByRole("button", { name: "Recipe로 등록", exact: true });
-  await expect(register).toBeDisabled();
+  await expect(page.getByRole("region", { name: "실행 그래프" }).locator('.react-flow__node[data-id^="run:"]')).toHaveCount(3);
+  const makeRecipe = page.getByRole("link", { name: "이 Run으로 Recipe 만들기" });
+  await expect(makeRecipe).toHaveAttribute("href", /step=0&step=1&step=2$/);
   await expect(page.getByRole("textbox", {name:/Conclusion|결론/})).toHaveCount(0);
-  await page.getByRole("button", {name:"결론 작성",exact:true}).click();
-  const finish = page.getByRole("button", { name: "결론 저장하고 완료" });
-  await expect(finish).toBeDisabled();
-  await page.getByRole("textbox", { name: /Conclusion \(when closing\)|결론 \(닫을 때\)/ }).fill("결과를 검토했습니다.");
-  await finish.click();
-  await expect(register).toBeEnabled();
-  await expect(page.getByText("결론 대기", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "분석 답변" })).toContainText("사용자 작성");
+  const handoff = page.getByRole("region", { name: "AI에서 계속" });
+  await expect(handoff.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
+  await expect(handoff.getByRole("button", { name: "질문 복사", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "결론 작성" })).toHaveCount(0);
+  await expect(page.getByText("결론 대기", { exact: true })).toBeVisible();
+  expect(mutations).toEqual([]);
   await page.screenshot({ path: info.outputPath("question-scoped-run.png"), fullPage: true });
 });
 
@@ -214,12 +187,12 @@ test("MCP runs are identifiable and filterable without claiming approval", async
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("mcp-run-list.png"), fullPage: true });
   await list.getByRole("link").click();
-  await expect(page.getByText(/RUN · MCP 실행/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Recipe로 등록", exact: true })).toBeVisible();
+  await expect(page.locator('header[aria-label="질문과 실행 정보"]').getByText("MCP 실행", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "이 Run으로 Recipe 만들기" })).toBeVisible();
 });
 
 test("old Runs do not invent parameter provenance", async ({ page }) => {
-  await page.goto("/runs/legacy-test");
+  await page.goto("runs/legacy-test");
   await page.getByRole("tab", { name: "사용한 설정" }).click();
   await expect(page.getByText("출처 기록 없음")).toHaveCount(2);
 });
@@ -233,7 +206,7 @@ for (const method of ["query.drilldown", "query.trend", "query.peer_comparison",
       summary: original, conclusion: { source: "execution", answer: "Execution summary", findings: [], limitations: [] },
       caller: { subject: "alice", groups: [] }, shared_with: [], status: "completed", validation: [], created_at: "2026-10-05T10:00:00Z",
     } }));
-    await page.goto("/runs/any-analysis");
+    await page.goto("runs/any-analysis");
     const answer = page.getByRole("region", { name: "분석 답변" });
     await expect(answer).toContainText("단계별 결과 요약");
     await expect(answer).toContainText("다른 도메인의 측정 결과");
@@ -258,7 +231,7 @@ test("structured answers link to evidence and distinguish product from model", a
     summary: "복잡한 이전 형식 요약", conclusion_author: { client_name: "Example Client", model_id: "example-model", model_source: "client_reported" },
     caller: { subject: "alice", groups: [] }, shared_with: [], status: "completed", validation: [], created_at: "2026-10-05T10:00:00Z",
   } }));
-  await page.goto("/runs/structured");
+  await page.goto("runs/structured");
   const answer = page.getByRole("region", { name: "분석 답변" });
   await expect(answer).toContainText("조건을 맞춘 뒤에도 차이가 남았습니다.");
   await expect(answer).not.toContainText("복잡한 이전 형식 요약");
@@ -286,10 +259,10 @@ test("missing catalog names do not expose semantic URIs in the result", async ({
       provenance: { ...step.result.provenance, semantic_refs: ["cube://local/dim_customer/count"] } } }],
     caller: { subject: "alice", groups: [] }, shared_with: [], status: "completed", validation: [], created_at: "2026-10-01T10:00:00Z",
   } }));
-  await page.goto("/runs/unknown-title");
-  await expect(page.getByText("지표 이름 확인 필요", { exact: true }).first()).toBeVisible();
+  await page.goto("runs/unknown-title");
+  await expect(page.getByRole("tabpanel").getByText("dim_customer.count", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "사용한 설정" }).click();
-  await expect(page.getByText("날짜 기준 이름 확인 필요", { exact: true })).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText("dim_customer.count", { exact: true })).toBeVisible();
   await expect(page.getByText("cube://local/dim_customer/count", { exact: true })).not.toBeVisible();
   await page.getByRole("tab", { name: "출처", exact: true }).click();
   await expect(page.getByText("cube://local/dim_customer/count", { exact: true })).not.toBeVisible();
@@ -314,7 +287,7 @@ test("a one-period trend leads with the answer and keeps audit details folded", 
       provenance: { ...step.result.provenance, semantic_refs: [metric], queries: [{ native_query: { measures: ["observations.value"] }, rows: 1, elapsed_ms: 4 }] } } }],
     caller: { subject: "alice", groups: [] }, shared_with: [], status: "completed", validation: [], created_at: "2026-10-01T10:00:00Z",
   } }));
-  await page.goto("/runs/readable-trend");
+  await page.goto("runs/readable-trend");
   await expect(page.getByRole("heading", { name: "6월 지표 값은 얼마인가?" })).toBeVisible();
   await expect(page.getByText("지표 합계", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("860,160,000").first()).toBeVisible();
@@ -337,24 +310,23 @@ test("Run graph selects recorded steps without implying a dependency", async ({ 
         artifacts: [{ type: "table", title: "추가 비교", data: [{ group: "A", count: 42 }] }] } }],
     caller: { subject: "alice", groups: [] }, shared_with: [], status: "completed", validation: [], created_at: "2026-10-01T10:00:00Z",
   } }));
-  await page.goto("/runs/graph-test");
-  const graph = page.getByRole("region", { name: "실행 그래프" });
-  await expect(graph.getByRole("button", { name: "1단계 시간에 따른 변화 결과 보기" })).toBeVisible();
-  await expect(graph.getByText("실행 순서", { exact: true })).toBeVisible();
-  await graph.getByRole("button", { name: "1단계 시간에 따른 변화 결과 보기" }).click();
-  await expect(page.locator('[class*="runStepDetail"]')).toContainText("기간별 값과 변화 확인");
-  await graph.getByRole("button", { name: "2단계 항목별로 나눠 보기 결과 보기" }).click();
+  await page.goto("runs/graph-test");
+  const graph = page.getByRole("region", {name:"실행 그래프"});
+  const first = graph.locator('.react-flow__node[data-id="run:0"]');
+  const second = graph.locator('.react-flow__node[data-id="run:1"]');
+  await expect(first).toBeVisible();
+  await expect(graph.locator(".react-flow__edge-path")).toHaveCount(0);
+  await second.click();
   await expect(page.locator('[class*="runStepDetail"]')).toContainText("두 번째 결과");
-  await page.getByRole("tab", { name: "검증·추가 결과 1개" }).click();
+  await page.getByRole("tab", {name:"검증·추가 결과 1개"}).click();
   await expect(page.getByRole("tabpanel")).toContainText("추가 비교");
   await expect(page.getByRole("tabpanel")).toContainText("42");
-  await expect(page.locator("details[open]")).toHaveCount(0);
-  await graph.getByRole("button", { name: "1단계 시간에 따른 변화 결과 보기" }).click();
-  await expect(page.getByRole("tab", { name: "결과", exact: true })).toHaveAttribute("aria-selected", "true");
+  await first.click();
+  await expect(page.getByRole("tab", {name:"결과",exact:true})).toHaveAttribute("aria-selected", "true");
   await page.screenshot({ path: info.outputPath("run-graph.png"), fullPage: true });
 });
 
-test("successful Run steps can be reviewed as a Recipe draft", async ({ page }) => {
+test("successful Run steps can be reviewed in the Recipe editor", async ({ page }) => {
   await page.route("**/api/runs/promotion-test", route => route.fulfill({ json: {
     id: "promotion-test", plan: { scope: {} }, steps: [step, { ...step, step: { ...step.step, id: "second" } }],
     caller: { subject: "alice", groups: [] }, shared_with: [], status: "completed", validation: [], created_at: "2026-10-01T10:00:00Z",
@@ -368,9 +340,9 @@ test("successful Run steps can be reviewed as a Recipe draft", async ({ page }) 
     source_run_id: "promotion-test", selected_steps: [0], review_notes: [],
   } }));
   await page.route("**/api/sources/current/readiness", route => route.fulfill({ json: { metrics: [] } }));
-  await page.goto("/runs/promotion-test");
-  await page.getByRole("link", { name: "편집해서 저장" }).click();
+  await page.goto("runs/promotion-test");
+  await page.getByRole("link", { name: "이 Run으로 Recipe 만들기" }).click();
   await expect(page).toHaveURL(/\/recipes\/new\?from_run=promotion-test&step=0&step=1/);
   await expect(page.getByText("분석 기록에서 가져온 분석 절차")).toBeVisible();
-  await expect(page.getByRole("link", { name: /원본 실행 보기/ })).toHaveAttribute("href", "/runs/promotion-test");
+  await expect(page.getByRole("link", { name: /원본 실행 보기/ })).toHaveAttribute("href", /\/runs\/promotion-test$/);
 });

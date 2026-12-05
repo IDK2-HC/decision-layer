@@ -1,6 +1,7 @@
 "use client";
 
 import { Plus, X } from "lucide-react";
+import { SemanticPicker } from "./semantic-picker";
 import type { SemanticObject } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { completeFilters, filterOperators, filterValue, type FilterOperator, type QueryFilter } from "@/lib/query-filters";
@@ -38,11 +39,7 @@ export function FilterInput({ label, value, objects, onChange, disabled = false 
       const multi = ["equals", "notEquals"].includes(filter.operator);
       return <section key={index} className={s.condition} aria-label={t("Condition {number}", { number: index + 1 })}>
         <div className={s.heading}><strong>{t("Condition {number}", { number: index + 1 })}</strong><button type="button" className={s.remove} aria-label={t("Remove condition {number}", { number: index + 1 })} onClick={() => onChange(filters.filter((_, i) => i !== index))}><X size={15}/></button></div>
-        <label>{t("Filter field")}<select aria-label={t("Filter field {number}", { number: index + 1 })} value={filter.member} onChange={event => update(index, { member: event.target.value, operator: "equals", values: [] })}>
-          <option value="">{t("Choose a field from the catalog")}</option>
-          {filter.member && !field && <option value={filter.member}>{t("Name needs checking in the catalog")}</option>}
-          {([['dimension', t("Dimensions")], ['measure', t("Metrics")], ['time_dimension', t("Dates")]] as const).map(([kind, name]) => <optgroup key={kind} label={name}>{fields.filter(object => object.kind === kind).map(object => <option key={object.ref} value={object.ref}>{object.title}</option>)}</optgroup>)}
-        </select></label>
+        <div className={s.field}><span>{t("Filter field")}</span><SemanticPicker label={t("Filter field {number}", { number: index + 1 })} value={filter.member} objects={fields} clearable={false} onChange={ref => update(index, { member: ref, operator: "equals", values: [] })} /></div>
         {field && <>
           {field.description && <p className={s.hint}>{field.description}</p>}
           <label>{t("Condition operator")}<select aria-label={t("Condition operator {number}", { number: index + 1 })} value={filter.operator} onChange={event => {

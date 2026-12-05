@@ -5,6 +5,8 @@ import { Check, Copy, FileCode2, X } from "lucide-react";
 import type { ExecutionAuthor, MethodManifest, Result, Run, SemanticObject } from "@/lib/api";
 import { type Translate, useT } from "@/lib/i18n";
 import { methodName } from "@/lib/method-name";
+import { CubeLink, CubeStudioLink, cubeCatalogHref } from "@/components/cube-link";
+import { semanticName } from "@/lib/semantic-name";
 import { sourceLabel } from "@/features/recipes/step-input-source";
 import s from "./run-evidence.module.css";
 
@@ -21,11 +23,86 @@ const values: Record<string, string> = { month: "Month", week: "Week", day: "Day
 const sources = { method_default: "Method default", recipe: "Recipe setting", recipe_fixed: "Recipe fixed value", request: "Run request" };
 const fieldName = (key: string, t: Translate) => names[key] ? t(names[key]) : key;
 
+type ResolvedTable = { semantic_refs: Record<string, string>; period?: string[] | null; time_dimension?: string | null };
+
+function savedTables(runtime: Result["provenance"]["runtime"]): [string, ResolvedTable][] {
+  const payload = runtime?.["python.resolved_inputs"];
+  if (!payload) return [];
+  try {
+    const parsed = JSON.parse(payload) as Record<string, ResolvedTable> | null;
+    return Object.entries(parsed ?? {}).filter(([, item]) => item && item.semantic_refs);
+  } catch { return []; }
+}
+
+function ResolvedTables({ tables, titles }: { tables: [string, ResolvedTable][]; titles: Titles }) {
+  const t = useT();
+  if (!tables.length) return null;
+  return <div className={s.inputTables}>
+    <h4>{t("Queried input tables")}</h4>
+    {tables.map(([name, table]) => <div className={s.boundInput} key={name}>
+      <h5><code>{name}</code></h5>
+      <dl>
+        {table.period?.length ? <div><dt>{t("Applied period")}</dt><dd>{table.period.join(" ~ ")}</dd></div> : null}
+        {Object.entries(table.semantic_refs).map(([field, ref]) => <div key={field}>
+          <dt><code>{field}</code></dt>
+          <dd>{semanticName(ref, titles) ?? ref}{titles.has(ref) && <CubeLink semanticRef={ref} className={s.cubeLink} />}</dd>
+        </div>)}
+        {table.time_dimension && !Object.values(table.semantic_refs).includes(table.time_dimension) && <div>
+          <dt>{t("Date dimension")}</dt><dd>{semanticName(table.time_dimension, titles) ?? table.time_dimension}
+            {titles.has(table.time_dimension) && <CubeLink semanticRef={table.time_dimension} className={s.cubeLink} />}
+          </dd>
+        </div>}
+      </dl>
+    </div>)}
+  </div>;
+}
+
+function StepData({ record, titles, manifest }: { record: Run["steps"][number]; titles: Titles; manifest?: MethodManifest }) {
+  const t = useT();
+  const tables = savedTables(record.result.provenance.runtime);
+  const represented = new Set(tables.flatMap(([,table]) => [...Object.values(table.semantic_refs), table.time_dimension]));
+  const refs = new Map<string, { roles: string[]; recorded: boolean }>();
+  const other: { role: string; value: unknown }[] = [];
+  for (const [name, value] of Object.entries(record.step.bindings)) {
+    const role = manifest?.roles[name]?.label || fieldName(name, t);
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (typeof item !== "string" || !cubeCatalogHref(item)) {
+        other.push({ role, value: item });
+      } else if (!represented.has(item)) {
+        const entry = refs.get(item) ?? { roles: [], recorded: false };
+        entry.roles.push(role);
+        refs.set(item, entry);
+      }
+    }
+  }
+  for (const ref of [...record.result.provenance.semantic_refs,
+    ...(record.skill?.queries.flatMap(query => query.result?.provenance.semantic_refs ?? []) ?? [])]) {
+    if (represented.has(ref) || !cubeCatalogHref(ref)) continue;
+    refs.set(ref, { roles: refs.get(ref)?.roles ?? [], recorded: true });
+  }
+  if (!tables.length && !refs.size && !other.length) return null;
+  return <section aria-label={t("Cube fields")}>
+    <div className={s.fieldsHeading}><h3>{t("Cube fields")}</h3>
+      {([...represented, ...refs.keys()].some(ref => ref && titles.has(ref))) && <CubeStudioLink />}
+    </div>
+    <ResolvedTables tables={tables} titles={titles} />
+    {!!(refs.size || other.length) && <dl className={s.otherFields}>
+      {[...refs].map(([ref, item]) => <div key={ref}>
+        <dt>{item.roles.length ? [...new Set(item.roles)].join(" · ") : t("Recorded field")}</dt>
+        <dd>{semanticName(ref, titles) ?? ref}{titles.has(ref) && <CubeLink semanticRef={ref} className={s.cubeLink} />}
+          <small>{t(item.recorded ? "Recorded in this Run" : record.agent_wired ? "Input resolved for this Run" : "Configured input")}</small>
+        </dd>
+      </div>)}
+      {other.map(({role, value}, index) => <div key={`${role}:${index}`}><dt>{role}</dt><dd>{readableValue(value, titles, t)}</dd></div>)}
+    </dl>}
+  </section>;
+}
+
 export function readableValue(value: unknown, titles: Titles, t: Translate): string {
   if (value == null) return t("Not configured");
   if (typeof value === "boolean") return t(value ? "Yes" : "No");
   if (typeof value === "number") return value.toLocaleString();
-  if (typeof value === "string") return titles.get(value)?.title ?? (/^[a-z][a-z0-9_-]*:\/\/[^/]+\/[^/]+\/[^/]+$/.test(value) ? t("Name needs checking") : values[value] ? t(values[value]) : value);
+  if (typeof value === "string") return semanticName(value, titles) ?? (values[value] ? t(values[value]) : value);
   if (Array.isArray(value)) return value.length ? value.map(item => readableValue(item, titles, t)).join(" · ") : t("None");
   if (typeof value === "object") {
     const item = value as Record<string, unknown>;
@@ -44,11 +121,10 @@ export function RunSettings({ record, titles, manifest }: { record: Run["steps"]
   const data = record.result.primary?.data;
   const period = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>).analysis_period as { date_range?: string[] | null; source?: string } | undefined : undefined;
   return <div className={s.settings}>
+    <StepData record={record} titles={titles} manifest={manifest} />
     {period && <section><h3>{t("Period actually queried")}</h3><dl><div><dt>{t("Applied period")}</dt><dd>{period.date_range?.join(" ~ ") ?? t("All periods")}<small>{t(period.source === "method_parameters" ? "Step setting" : "Run shared period")}</small></dd></div></dl></section>}
-    <section><h3>{t("Inputs used in the analysis")}</h3><dl>{Object.entries(record.step.bindings).map(([name, value]) => <div key={name}><dt>{fieldName(name, t)}</dt><dd>{readableValue(value, titles, t)}</dd></div>)}</dl></section>
-    <section><h3>{t("Options applied")}</h3><dl>{params.map(([name, value]) => <div key={name}><dt>{manifest?.parameters[name]?.type === "group" ? t(name === "target" ? "Target group" : "Comparison group") : names[name] ? t(names[name]) : name.replaceAll("_", " ")}</dt><dd><span>{name === "min_target_retention" && typeof value === "number" ? `${value * 100}%` : readableValue(value, titles, t)}</span><small>{t(record.parameter_sources?.[name] ? sources[record.parameter_sources[name]] : "No origin recorded")}</small></dd></div>)}</dl></section>
-    {!!record.input_resolutions?.length && <section><h3>{t("Values selected in this run")}</h3><dl>{record.input_resolutions.map((item, index) => <div key={index}><dt>{names[item.field.split(".").at(-1) ?? ""] ? t(names[item.field.split(".").at(-1)!]) : item.field}</dt><dd><span>{sourceLabel(item.source, t)}</span><strong>{readableValue(item.resolved, titles, t)}</strong></dd></div>)}</dl></section>}
-    {!params.length && <p className={s.muted}>{t("No additional settings were recorded.")}</p>}
+    {!!params.length && <section><h3>{t("Options applied")}</h3><dl>{params.map(([name, value]) => <div key={name}><dt>{manifest?.parameters[name]?.label || (manifest?.parameters[name]?.type === "group" ? t(name === "target" ? "Target group" : "Comparison group") : names[name] ? t(names[name]) : name.replaceAll("_", " "))}</dt><dd><span>{name === "min_target_retention" && typeof value === "number" ? `${value * 100}%` : readableValue(value, titles, t)}</span><small>{typeof record.requested_step?.params[name]==="string" && String(record.requested_step?.params[name]).startsWith("$steps.") ? t("Previous step result") : t(record.parameter_sources?.[name] ? sources[record.parameter_sources[name]] : "No origin recorded")}</small></dd></div>)}</dl></section>}
+    {!!record.input_resolutions?.length && <section><h3>{t("Values selected in this run")}</h3><dl>{record.input_resolutions.map((item, index) => <div key={index}><dt>{manifest?.parameters[item.field.split(/[.[]/)[1] ?? ""]?.label || (names[item.field.split(".").at(-1) ?? ""] ? t(names[item.field.split(".").at(-1)!]) : item.field)}</dt><dd><span>{sourceLabel(item.source, t)}</span><strong>{readableValue(item.resolved, titles, t)}</strong></dd></div>)}</dl></section>}
   </div>;
 }
 
@@ -75,10 +151,12 @@ export function RunSources({ result, titles, author }: { result: Result; titles:
     <section className={s.sourceSection}><h3>{t("Method used")}</h3>
     {reference && <div className={s.method}><strong>{label}</strong><small>v{version || t("not recorded")}</small></div>}
     </section>
-    <section className={s.sourceSection}><h3>{t("Data used")}{connections.length > 0 && <small>{connections.join(", ")}</small>}</h3>
-    <ul>{result.provenance.semantic_refs.map(ref => {
+    <section className={s.sourceSection}><div className={s.fieldsHeading}><h3>{t("Data used")}{connections.length > 0 && <small>{connections.join(", ")}</small>}</h3>
+      {result.provenance.semantic_refs.some(ref => cubeCatalogHref(ref) && titles.has(ref)) && <CubeStudioLink />}
+    </div>
+    <ul>{[...new Set(result.provenance.semantic_refs)].map(ref => {
       const object = titles.get(ref);
-      return <li key={ref}><span>{t(object ? kinds[object.kind] ?? "Reference" : "Reference")}</span><div><strong>{object?.title ?? t("Data name needs checking")}</strong>{object?.description && <small>{object.description}</small>}</div></li>;
+      return <li key={ref}><span>{t(object ? kinds[object.kind] ?? "Reference" : "Reference")}</span><div><strong>{semanticName(ref, titles) ?? t("Data name needs checking")}</strong>{object && <CubeLink semanticRef={ref} className={s.cubeLink} />}{object?.description && <small>{object.description}</small>}</div></li>;
     })}</ul>
     {!result.provenance.semantic_refs.length && <p className={s.muted}>{t("No data references were recorded.")}</p>}
     </section>

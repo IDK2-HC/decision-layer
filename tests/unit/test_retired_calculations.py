@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timezone
 import pytest
 import yaml
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.core.models import (
@@ -90,7 +90,7 @@ def test_removed_methods_cannot_be_described_edited_or_run(provider, tmp_path):
         allow_service_credentials=True,
         cube_api_secret="test-secret-at-least-32-characters",
     )
-    with TestClient(create_app(settings, provider)) as client:
+    with AgentTestClient(create_app(settings, provider)) as client:
         assert {m["name"] for m in client.get("/methods").json()} == CURRENT
         for name, version in REMOVED.items():
             assert client.get(f"/methods/{name}").status_code == 400

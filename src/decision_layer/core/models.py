@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
+from pydantic import field_validator
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .ids import SemanticRefStr, VersionedRefStr
@@ -147,6 +148,7 @@ class Dataset(BaseModel):
 # ── Methods ─────────────────────────────────────────────────────────────────
 
 class RoleSpec(BaseModel):
+    shared_role: str | None = None
     kind: SemanticKind | Literal["entity"]
     accepted_kinds: list[SemanticKind] | None = None
     data_type: DataType | None = None
@@ -179,6 +181,9 @@ class DataInput(BaseModel):
     period_parameter: str | None = None
     period_role: Literal["current", "comparison"] = "current"
     time_granularity: Literal["day", "week", "month", "quarter", "year"] | None = None
+    # The table's period must be whole Monday–Sunday weeks or whole calendar months (ADR-157).
+    whole_period: Literal["week", "month"] | None = None
+    label: str = ""  # display name of the table, e.g. "Current period" (ADR-161)
 
     @model_validator(mode="after")
     def valid_columns(self):
@@ -221,8 +226,10 @@ class InputVisibility(BaseModel):
 
 
 class ParamSpec(BaseModel):
+    result_port: str | None = None
+    result_bundle: str | None = None
     type: Literal["string", "integer", "number", "boolean", "enum", "date_range", "number_list",
-                  "drill_path", "ref_list", "group", "ranges", "condition", "filters", "date_ranges", "design"]
+                  "drill_path", "ref_list", "group", "ranges", "condition", "filters", "date_ranges", "design", "table"]
     enum: list[str] | None = None
     default: Any = None
     required: bool = False
@@ -252,7 +259,29 @@ class MethodGuide(BaseModel):
     enforcement: Literal["advisory"] = "advisory"
 
 
+class ResultPort(BaseModel):
+    path: str = Field(pattern=r"^(primary|artifacts\.[0-9]+)\.data(\.[A-Za-z_0-9]+)*$")
+    label: str
+    type: str
+
+
+class ResultOutput(BaseModel):
+    """What a Method hands to later steps (ADR-168): a table whose key columns name things a later
+    step can be narrowed by. Keys are the Method's own names (`product`) with the label people read
+    (`Category`); at run time each key column carries the semantic field the step bound."""
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=1, max_length=80)
+    keys: dict[str, str] = Field(min_length=1)
+    order: str = Field(default="", max_length=80)
+    # Skill outputs: further columns the agent fills; a list fixes the allowed values.
+    columns: dict[str, list[str] | None] = Field(default_factory=dict)
+
+
 class MethodManifest(BaseModel):
+    source_free: bool = False
+    result_ports: dict[str, ResultPort] = Field(default_factory=dict)
+    source_method: VersionedRefStr | None = None
+    space: str | None = None
     data_inputs: dict[str, DataInput] = Field(default_factory=dict)
     name: str                                      # "analysis.drilldown"
     version: str
@@ -269,6 +298,10 @@ class MethodManifest(BaseModel):
     provides: list[str] = Field(default_factory=list)
     provides_when: dict[str, list[str]] = Field(default_factory=dict)
     selection_outputs: list[str] = Field(default_factory=list)
+    result_outputs: dict[str, ResultOutput] = Field(default_factory=dict)
+    require_matched_comparison: bool = False
+    # Set from the project's retired_methods: kept for past Recipe versions and Runs, not for new steps.
+    retired_by: str | None = None
     requires_period: bool = False
     label: str = ""
 
@@ -328,8 +361,23 @@ class Routing(BaseModel):
     do_not_use_for: list[str] = Field(default_factory=list)
 
 
+class CatalogSelection(BaseModel):
+    """A catalog pick. The member ref proves which caller-visible model it belongs to."""
+    model_config = ConfigDict(extra="forbid")
+    ref: SemanticRefStr
+    model: str = Field(min_length=1, max_length=150)
+    kind: Literal["model", "measure", "dimension", "time_dimension"]
+    title: str = Field(min_length=1, max_length=180)
+
+
 class SemanticScope(BaseModel):
-    primary_metric: SemanticRefStr
+    @field_validator("primary_metric", mode="before")
+    @classmethod
+    def _empty_metric(cls, value):
+        return None if value == "" else value
+
+    primary_metric: SemanticRefStr | None = None
+    catalog_selections: list[CatalogSelection] = Field(default_factory=list, max_length=24)
     related_metrics: list[SemanticRefStr] = Field(default_factory=list)
     preferred_dimensions: list[SemanticRefStr] = Field(default_factory=list)  # also the default drill order
     required_filters: list[Filter] = Field(default_factory=list)
@@ -344,8 +392,11 @@ class PlanStep(BaseModel):
     id: str | None = None                          # lets later steps reference this one: $steps.<id>.…
     method: str                                    # "analysis.drilldown"
     method_version: str | None = None              # optional replay pin from a recorded Run
-    purpose: str | None = Field(default=None, max_length=240)  # intended question for this step, not evidence
+    # Intended question for this step, not evidence. In a Recipe it is also the instruction the AI
+    # follows when it connects missing inputs; `@cube.member` names a field it must use (ADR-154).
+    purpose: str | None = Field(default=None, max_length=600)
     purpose_context: Literal["procedure", "source_run"] | None = None
+    uses: list[str] = Field(default_factory=list)  # Recipe steps: earlier steps whose results this one reads
     goal_ids: list[str] = Field(default_factory=list)
     exploration: bool = False
     bindings: dict[str, Any] = Field(default_factory=dict)  # refs, or $expressions in Recipes (checked at run)
@@ -376,20 +427,111 @@ class RunDefaults(BaseModel):
         return self
 
 
+class ResultLink(BaseModel):
+    """One investigation input supplied by a selection from another Method."""
+    model_config = ConfigDict(extra="forbid")
+    from_method: str
+    output: str
+    to_method: str
+    parameter: str
+    count: int = Field(default=1, ge=1, le=20)
+    label: str | None = Field(default=None, max_length=100)
+
+    def reference(self, step_id: str) -> dict:
+        return StepSelectionSource(step_id=step_id, source="step", output=self.output,
+                                   select="first" if self.count == 1 else "top",
+                                   count=self.count, project="filters").model_dump()
+
+
+SynthesisText = Annotated[str, Field(min_length=1, max_length=240, pattern=r"\S")]
+
+
+class RecipeSynthesis(BaseModel):
+    """What each analysis contributes to the final answer, as guidance for the caller."""
+    model_config = ConfigDict(extra="forbid")
+    title: SynthesisText
+    contributions: dict[str, SynthesisText] = Field(min_length=1)
+
+
+class GuideReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+
+
+class EvaluationWeek(BaseModel):
+    """The one period (a Monday–Sunday week or a calendar month) a scheduled procedure evaluates.
+
+    Recipes name the periods their steps use in `Recipe.periods` (ADR-152). The legacy
+    `history_parameter` form keeps older weekly Recipes running.
+    """
+    model_config = ConfigDict(extra="forbid")
+    history_parameter: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
+    unit: Literal["week", "month"] = "week"
+
+    def weeks(self, steps):
+        values = [step.params[self.history_parameter] for step in steps if self.history_parameter in step.params]
+        if not values or any(type(value) is not int or not 1 <= value <= 52 for value in values) or len(set(values)) != 1:
+            raise ValueError(_("Give each step that compares an evaluation period the same history length."))
+        return values[0]
+
+
+class RecipeAnswer(BaseModel):
+    """The Skill whose natural-language guide the agent follows when it writes the Run's answer."""
+    model_config = ConfigDict(extra="forbid")
+    method: str = Field(min_length=1)
+    version: str | None = None
+
+
+class PlannedRecipeHandoff(BaseModel):
+    from_step_id: str
+    to_step_id: str
+    output: str
+    target_input: str
+    member: str | None = None
+    kind: Literal["port", "ranked"]
+
+
+class CompiledRecipePlan(BaseModel):
+    """Server-generated identity and dependency signatures for one approved plan."""
+
+    model_config = ConfigDict(extra="forbid")
+    version: Literal[1] = 1
+    fingerprint: str
+    methods: dict[str, str]
+    semantic_members: dict[str, str]
+    model_members: dict[str, str] | None = None
+    model_revision: str | None = None
+    handoffs: list[PlannedRecipeHandoff] | None = None
+
+
 class Recipe(BaseModel):
+    evaluation_week: EvaluationWeek | None = None
+    # Named periods derived from the evaluated period, e.g. {"previous": "period - 1"} (ADR-152).
+    periods: dict[str, str] = Field(default_factory=dict)
+    answer: RecipeAnswer | None = None
+    guides: list[GuideReference] = Field(default_factory=list)
+    space: str | None = Field(default=None, min_length=1, max_length=128)
     name: str
     version: str
+    # What people call the procedure in lists (ADR-170); the description says what it is for.
+    title: str = Field(default="", max_length=60)
     description: str
     status: Literal["draft", "published"] = "published"  # legacy files remain executable
+    authoring: Literal["natural"] | None = None
+    compiled_plan: CompiledRecipePlan | None = None
     origin_runs: list[str] = Field(default_factory=list)  # reviewed source Runs, never execution inputs
     source_question: str | None = None
     default_scope: RunDefaults | None = None
     inputs: dict[str, ParamSpec] = Field(default_factory=dict)
     routing: Routing = Field(default_factory=Routing)
-    semantic_scope: SemanticScope
+    semantic_scope: SemanticScope = Field(default_factory=SemanticScope)
     mode: Literal["pipeline", "investigation"]
     steps: list[PlanStep] = Field(default_factory=list)          # pipeline
     allowed_methods: list[str] = Field(default_factory=list)     # investigation
+    synthesis: RecipeSynthesis | None = None
+    result_links: list[ResultLink] = Field(default_factory=list)
+    selections: dict[str, StepSelectionSource] = Field(default_factory=dict)
     method_parameters: dict[str, MethodParameterPolicy] = Field(default_factory=dict)
     limits: Limits = Field(default_factory=Limits)
     validators: list[ValidatorRef] = Field(default_factory=list)
@@ -397,10 +539,32 @@ class Recipe(BaseModel):
 
     @model_validator(mode="after")
     def _mode(self) -> "Recipe":
+        if self.periods and not self.evaluation_week:
+            raise ValueError(_("Period expressions require an evaluation period (evaluation_week)."))
+        from ..recipes.periods import valid as valid_period
+        for name, expression in self.periods.items():
+            if not name.isidentifier() or name in self.inputs:
+                raise ValueError(_("Period names must be English identifiers and cannot overlap runtime inputs: {name}", name=name))
+            if not valid_period(expression):
+                raise ValueError(_("Invalid period expression for {name}: {expression}", name=name, expression=expression))
+        if self.evaluation_week:
+            # The date basis is checked when the Recipe is saved, so it can be chosen in any order (ADR-155).
+            if self.mode != "pipeline":
+                raise ValueError(_("Evaluation-period analysis requires sequential steps."))
+            key = self.evaluation_week.history_parameter
+            if key:
+                self.evaluation_week.weeks(self.steps)
+                if any(key in p.fixed for p in self.method_parameters.values()):
+                    raise ValueError(_("Set the comparison period once per step."))
         if self.mode == "pipeline" and not self.steps:
             raise ValueError("pipeline recipe needs steps")
         if self.mode == "investigation" and not self.allowed_methods:
             raise ValueError("investigation recipe needs allowed_methods")
+        if self.synthesis:
+            sources = self.allowed_methods if self.mode == "investigation" else [step.id for step in self.steps]
+            for key in self.synthesis.contributions:
+                if not key or sources.count(key) != 1:
+                    raise ValueError(f"synthesis source must identify one Recipe analysis: {key}")
         return self
 
 
@@ -488,17 +652,49 @@ class SelectionOutput(BaseModel):
         return self
 
 
+class StepRowsSource(BaseModel):
+    """Rows of an earlier step's result table, one column: the server reads the values (ADR-166).
+
+    `{source: rows, step_id, column, top: 3}` or `rows: [0, 2]`. The column must be linked to a
+    semantic field (a Python Table key, or a Skill query column), so it becomes a condition
+    `{member, operator: equals, values}`. `query` picks one query of a Skill step.
+    """
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["rows"]
+    step_id: str
+    column: str = Field(min_length=1, max_length=200)
+    top: int | None = Field(default=None, ge=1, le=100)
+    rows: list[int] | None = Field(default=None, min_length=1, max_length=100)
+    query: str | None = None
+    label: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def one_choice(self):
+        if (self.top is None) == (self.rows is None):
+            raise ValueError("Choose either top or rows")
+        if self.rows and any(index < 0 for index in self.rows):
+            raise ValueError("Row numbers start at 0")
+        return self
+
+
 class StepSelectionSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: Literal["step"]
     step_id: str
     output: str = "ranked_groups"
-    select: Literal["first", "top"] = "first"
-    count: int = Field(default=1, ge=1, le=20)
+    select: Literal["first", "top", "agent"] = "first"
+    count: int | None = Field(default=None, ge=1, le=20)
     project: Literal["path", "condition", "parents", "filters"] = "path"
+    label: str | None = Field(default=None, max_length=80)  # how the line reads, e.g. "Top three increases"
 
     @model_validator(mode="after")
     def valid_projection(self):
+        if self.select == "agent":
+            if self.project != "filters" or self.count is not None:
+                raise ValueError("An agent selection requires a filters projection without a fixed count")
+            return self
+        if self.count is None:
+            self.count = 1
         if self.select == "top" and self.project != "filters":
             raise ValueError("Multiple groups require a filters projection")
         if self.select == "first" and self.count != 1:
@@ -512,10 +708,39 @@ class RuntimeInputSource(BaseModel):
     name: str
 
 
+class NamedSelectionSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["selection"]
+    name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_-]{0,79}$")
+
+
+class AgentSelectionChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ranks: list[Annotated[int, Field(strict=True, ge=1, le=20)]] = Field(min_length=1, max_length=20)
+    reason: str = Field(min_length=1, max_length=600, pattern=r"\S")
+
+    @model_validator(mode="after")
+    def unique_rank_order(self):
+        if self.ranks != sorted(set(self.ranks)):
+            raise ValueError("Candidate ranks must be unique and ascending")
+        return self
+
+
+class RecordedAgentSelection(AgentSelectionChoice):
+    step_id: str
+    output: str
+    candidates: list[SelectionCandidate] = Field(min_length=1, max_length=20)
+
+
 class CallerInfo(BaseModel):
     subject: str | None = None
     groups: list[str] = Field(default_factory=list)
-    authentication: Literal["provider", "local_service"] = "provider"
+    idp_groups: list[str] = Field(default_factory=list)
+    space_roles: dict[str, Literal["member", "manager"]] = Field(default_factory=dict)
+    authentication: Literal["provider", "local_service", "login"] = "provider"
+    # Application login only (ADR-130): role from IdP groups and a display name.
+    role: Literal["admin", "user"] | None = None
+    name: str | None = None
 
 class ExecutionAuthor(BaseModel):
     """Informational caller-supplied provenance, never an authenticated identity."""
@@ -529,6 +754,7 @@ class ExecutionAuthor(BaseModel):
 
 
 class RunFinding(BaseModel):
+    trial_ids: list[str] = Field(default_factory=list, max_length=5)
     text: str = Field(min_length=1, max_length=600, description="One short observation in plain language. Do not repeat settings or list all diagnostics.")
     step_indices: list[int] = Field(default_factory=list, max_length=12, description="Zero-based recorded steps supporting this observation. These links do not verify the text.")
 
@@ -544,7 +770,8 @@ class AnalysisGoal(BaseModel):
 class GoalOutcome(BaseModel):
     model_config = ConfigDict(extra="forbid")
     goal_id: str
-    status: Literal["supported", "needs_input", "unsupported", "blocked", "inconclusive"]
+    status: Literal["supported", "provisional", "needs_input", "unsupported", "blocked", "inconclusive"]
+    trial_ids: list[str] = Field(default_factory=list, max_length=5)
     step_indices: list[int] = Field(default_factory=list, max_length=12)
     reason: str = Field(default="", max_length=600)
     reason_code: Literal["method_missing", "semantic_missing", "input_missing", "policy_blocked",
@@ -615,6 +842,7 @@ class RecipeInvocation(BaseModel):
     step_ids: list[str] = Field(default_factory=list)
     completed: bool = False
     step_id_map: dict[str, str] = Field(default_factory=dict)
+    selection_choices: dict[str, RecordedAgentSelection] = Field(default_factory=dict)
 
 
 class RunConclusion(BaseModel):
@@ -679,6 +907,7 @@ class StepRecord(BaseModel):
     parameter_sources: dict[str, Literal["method_default", "recipe", "recipe_fixed", "request"]] = Field(default_factory=dict)
     author: ExecutionAuthor | None = None
     invocation_id: str | None = None
+    agent_wired: bool = False  # the agent chose the inputs the Recipe left open (ADR-154)
 
 
 class RunningJob(BaseModel):
@@ -692,6 +921,10 @@ class Run(BaseModel):
     title: RunTitle | None = None
     title_revision: int = Field(default=0, ge=0)
     conclusion_history: list[dict[str, Any]] = Field(default_factory=list)
+    experimental_results: list[dict[str, Any]] = Field(default_factory=list)
+    space: str | None = None
+    team_notes: list[dict[str, Any]] = Field(default_factory=list)
+    team_notes_omitted: int = 0
     id: str
     plan: AnalysisPlan
     origin: Literal["unknown", "python", "api", "web", "mcp"] = "unknown"
@@ -708,6 +941,8 @@ class Run(BaseModel):
     query_attempt_baseline: int | None = Field(default=None, ge=0)
     active_step: PlanStep | None = None
     active_skill_step: str | None = None
+    # The Recipe step waiting for the agent to connect its open inputs (ADR-154).
+    awaiting_wiring: dict[str, Any] | None = None
     skill_preview_limit: int | None = None
     interactive: bool = False
     preview: bool = False                           # unsaved Recipe snapshot, executed through the same engine

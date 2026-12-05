@@ -1,5 +1,12 @@
 # Code structure
 
+The current hosted product exposes 20 default MCP tools. Web saves and compiles
+Recipes using the catalog and reads persisted Run evidence. Agent execution,
+period decisions, Skill queries and completion share the guarded MCP dispatch.
+Plain Python Methods pair a SKILL.md with an ordinary analyze function and execute
+in the isolated worker. This current contract supersedes older authoring and
+execution descriptions below. See [ADR-174](https://github.com/IDK2-HC/decision-layer/blob/main/docs/DECISIONS.md#adr-174--run-execution-is-granted-by-the-mcp-transport).
+
 Use this page to find execution responsibilities and code locations. See [Development and tests](guides/development.md) for setup and commands.
 
 ## Responsibilities
@@ -133,4 +140,4 @@ Runs belong to their caller. Shared reads still validate semantic access. Python
 
 Add a Method for a new calculation, a Recipe for composition, or a Validator for a data condition. Change metric definitions and joins in Cube. Model-improvement drafts are review material; they do not automatically edit the source.
 
-Read [Product context](https://github.com/haechangcho/decision-layer/blob/main/docs/PRODUCT_CONTEXT.md) before implementation and update [Decisions](https://github.com/haechangcho/decision-layer/blob/main/docs/DECISIONS.md) when architecture changes. Historical implementation decisions live there as well.
+Read [Product context](https://github.com/IDK2-HC/decision-layer/blob/main/docs/PRODUCT_CONTEXT.md) before implementation and update [Decisions](https://github.com/IDK2-HC/decision-layer/blob/main/docs/DECISIONS.md) when architecture changes. Historical implementation decisions live there as well.

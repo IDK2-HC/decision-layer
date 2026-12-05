@@ -78,7 +78,7 @@ def _fields(values, roles):
 
 async def request_data(ctx, *, entity=None, entity_alias="unit", measures=None, dimensions=None, columns=None, filters=None,
                        period=None, period_role="current", by_time=None, time_granularity=None,
-                       order=None, limit=None, label=None):
+                       order=None, limit=None, label=None, catalog_time=False):
     if not entity and not ctx.provider.capabilities().aggregate_queries:
         raise Refused(_("The provider lacks a required Method capability"))
     if period_role not in ("current", "comparison"):
@@ -122,7 +122,8 @@ async def request_data(ctx, *, entity=None, entity_alias="unit", measures=None, 
         if ctx.obj(ref).kind not in ("dimension", "time_dimension"):
             raise Refused(_("Dimension roles must select governed dimensions"))
     metric = selected_measures[0] if selected_measures else None
-    time_ref = by_time or (ctx.time_dimension_for(metric) if metric and (dates or time_granularity) else ctx.scope.time_dimension)
+    time_ref = by_time or (ctx.time_dimension_for(metric, use_scope=not catalog_time)
+                          if metric and (dates or time_granularity) else ctx.scope.time_dimension)
     time = TimeScope(dimension=time_ref, date_range=dates, granularity=time_granularity) if time_ref and (dates or time_granularity) else None
     if dates and time is None:
         raise Refused(_("The selected period needs a governed time dimension"))

@@ -75,10 +75,10 @@ Earlier attempts were excluded because one shared a rebuilding demo environment 
 another had a baseline MCP import failure. No metrics from those attempts appear here.
 The final batch used an isolated Compose project and all 18 trials are retained.
 
-- [Protocol and reproduction commands](https://github.com/haechangcho/decision-layer/tree/main/examples/quickstart/evals)
-- [Per-trial metrics CSV](https://github.com/haechangcho/decision-layer/blob/main/examples/quickstart/evals/pilot-2026-10-14/metrics.csv)
-- [Sanitized answers and tool transcripts](https://github.com/haechangcho/decision-layer/blob/main/examples/quickstart/evals/pilot-2026-10-14/transcripts.json)
-- [Review findings and environment](https://github.com/haechangcho/decision-layer/tree/main/examples/quickstart/evals/pilot-2026-10-14)
+- [Protocol and reproduction commands](https://github.com/IDK2-HC/decision-layer/tree/main/examples/quickstart/evals)
+- [Per-trial metrics CSV](https://github.com/IDK2-HC/decision-layer/blob/main/examples/quickstart/evals/pilot-2026-10-14/metrics.csv)
+- [Sanitized answers and tool transcripts](https://github.com/IDK2-HC/decision-layer/blob/main/examples/quickstart/evals/pilot-2026-10-14/transcripts.json)
+- [Review findings and environment](https://github.com/IDK2-HC/decision-layer/tree/main/examples/quickstart/evals/pilot-2026-10-14)
 
 These evidence files are included in this working tree; GitHub links become available
 when the changes are published. Sanitized transcripts omit thinking and client initialization

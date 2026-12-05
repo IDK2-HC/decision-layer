@@ -1,5 +1,7 @@
 # Method API
 
+For new managed drafts see [Method and Recipe authoring](../guides/authoring.md). This page documents the compatible registration SDK for existing and advanced project files.
+
 Look up arguments and options when registering a function. See [Connect a Python function](../tutorials/write-your-method) for the full flow.
 
 ## `python_method`
@@ -104,4 +106,4 @@ Decision Layer checks required inputs, types and declared data conditions. Each 
 
 Inspect `trial.result` and `trial.attempts` for results and query attempts. Trials are not automatically stored on the server. Continue with [Register in a project](../guides/method-projects.md) for service use.
 
-For advanced control over queries, see the [SDK examples](https://github.com/haechangcho/decision-layer/blob/main/tests/support/methods/functions.py). See the [implementation](https://github.com/haechangcho/decision-layer/blob/main/src/decision_layer/methods/python.py) for the complete registration signature.
+For advanced control over queries, see the [SDK examples](https://github.com/IDK2-HC/decision-layer/blob/main/tests/support/methods/functions.py). See the [implementation](https://github.com/IDK2-HC/decision-layer/blob/main/src/decision_layer/methods/python.py) for the complete registration signature.

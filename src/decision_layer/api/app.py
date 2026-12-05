@@ -26,6 +26,8 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings()
     settings.validate_deployment()
+    from ..spaces.store import open_space_store
+    spaces = open_space_store(settings.database_url)
     source_manager = SourceConfigManager(
         open_source_store(settings.database_url), settings
     )
@@ -35,7 +37,10 @@ def create_app(
     registry = configured_registry(settings)
     from ..methods.assets import MethodAssets
 
-    assets = MethodAssets(settings.method_assets_dir, registry)
+    from .permissions import method_authoring_enabled
+    # Shared deployments activate Web publications only when Web authoring is on.
+    assets = MethodAssets(settings.method_assets_dir, registry,
+                          activate_publications=not settings.shared or method_authoring_enabled(settings))
     recipes = recipes or RecipeStore(
         settings.recipes_dir, provider.name, provider.instance, registry=registry
     )
@@ -48,21 +53,48 @@ def create_app(
         policy=settings.execution_policy,
         registry=registry,
     )
+    from ..tools.library import ToolLibrary
+    from ..team.store import open_asset_store
+    library = ToolLibrary(open_asset_store(settings.database_url), spaces, registry, engine,
+                          local_operator=not settings.shared and settings.allow_service_credentials)
+    engine.team_library = library
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await source_manager.effective(resolve_secret=False)
+        await library.restore()
         await engine.recover()
         yield
         engine.jobs.shutdown()
 
-    app = FastAPI(title="Decision Layer", version=__version__, lifespan=lifespan)
+    shared = {}
+    if settings.shared:
+        from fastapi import Depends
+        from ..login import require_login
+
+        # No anonymous routes or schema browsing on a shared deployment (ADR-130).
+        shared = {"dependencies": [Depends(require_login)], "docs_url": None, "redoc_url": None, "openapi_url": None}
+    app = FastAPI(title="Decision Layer", version=__version__, lifespan=lifespan, **shared)
 
     install_http_handlers(app, settings)
+    if settings.shared:
+        from ..login import Login
+        from ..login.routes import create_router as login_router
+
+        app.state.login = Login(settings, spaces=spaces)
+        app.include_router(login_router(app.state.login))
     app.state.method_assets = assets
     app.state.settings = settings
     app.state.provider = provider
     app.state.source_manager = source_manager
+    app.state.spaces = spaces
+    app.state.team_library = library
+    from .team import create_router as team_router
+    app.include_router(team_router())
+    from .tools import create_router as tools_router
+    app.include_router(tools_router())
+    from .spaces import create_router as spaces_router
+    app.include_router(spaces_router())
 
     @app.get("/health")
     async def health() -> dict:

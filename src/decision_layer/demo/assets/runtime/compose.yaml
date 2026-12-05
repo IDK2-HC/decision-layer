@@ -1,0 +1,80 @@
+services:
+  worker:
+    profiles: [build]
+    image: "decision-layer-demo-worker:${DL_DEMO_RUNTIME_ID:?}"
+    build:
+      context: "${DL_DEMO_RUNTIME_CONTEXT:?}"
+      target: worker
+
+  broker:
+    build:
+      context: "${DL_DEMO_RUNTIME_CONTEXT:?}"
+      target: broker
+    network_mode: none
+    read_only: true
+    init: true
+    volumes:
+      - type: bind
+        source: "${DL_DEMO_ENGINE_SOCKET:?}"
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+      - isolation:/run/dl-isolation
+    command:
+      - --socket=/run/dl-isolation/worker.sock
+      - --image=${DL_DEMO_WORKER_IMAGE:-unbuilt}
+      - --app-uid=${DL_DEMO_UID:?}
+      - --socket-gid=${DL_DEMO_GID:?}
+    healthcheck:
+      test: [CMD, python, -c, "from pathlib import Path; assert Path('/run/dl-isolation/worker.sock').is_socket()"]
+      interval: 2s
+      timeout: 2s
+      retries: 12
+
+  app:
+    build:
+      context: "${DL_DEMO_RUNTIME_CONTEXT:?}"
+      target: app
+    depends_on:
+      cube:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    user: "${DL_DEMO_UID:?}:${DL_DEMO_GID:?}"
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      HOME: /tmp
+      DL_DEPLOYMENT_MODE: demo
+      DL_PROJECT_DIR: /project
+      DL_DATABASE_URL: sqlite:////project/.decision-layer/runs.db
+      DL_RECIPES_DIR: /project/recipes
+      DL_METHOD_ASSETS_DIR: /project/.decision-layer/method-assets
+      DL_ALLOW_METHOD_EDITING: "true"
+      DL_ALLOW_SERVICE_CREDENTIALS: "true"
+      DL_HTTP_ALLOWED_HOSTS: "localhost,127.0.0.1,::1"
+      DL_ISOLATION_SOCKET: /run/dl-isolation/worker.sock
+      DL_LOCAL_MCP_TOKEN_FILE: /project/.decision-layer/mcp-token
+      DL_WEB_URL: "http://127.0.0.1:${DL_DEMO_WEB_PORT:-8000}/ui"
+      DL_LOCALE: "${DL_DEMO_LOCALE:-en}"
+      CUBE_API_URL: http://cube:4000/cubejs-api/v1
+      CUBE_INSTANCE: "${DL_DEMO_INSTANCE:?}"
+      CUBE_AUTH_METHOD: api_secret
+      CUBE_API_SECRET: local-quickstart-secret-change-me-0123456789
+    volumes:
+      - type: bind
+        source: "${DL_DEMO_ROOT:?}"
+        target: /project
+        bind:
+          create_host_path: false
+      - isolation:/run/dl-isolation:ro
+    ports: ["127.0.0.1:${DL_DEMO_WEB_PORT:-8000}:8000"]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  isolation:

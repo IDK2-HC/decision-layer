@@ -3,9 +3,10 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Literal
+from ..i18n import _
 from ..core.models import ExecutionAuthor, PlanStep, Provenance, Result, Run, StepRecord
 from .expressions import resolve
-from .policy import enforce_step, parameter_values
+from .policy import connected_inputs, enforce_step, parameter_values
 
 
 def _now() -> datetime:
@@ -50,56 +51,87 @@ async def execute_step(
         }
     )
     requested_step = step.model_copy(deep=True)
+    links = connected_inputs(run, step)
+    step = step.model_copy(update={"params": {**step.params, **links}})
     selected_method = registry.get(step.method, step.method_version)
+    if selected_method.manifest.space and selected_method.manifest.space != run.space:
+        from ..spaces.models import SpaceAccessDenied
+        raise SpaceAccessDenied(_("Start this analysis in the tool's team."))
     step = step.model_copy(update={"method_version": selected_method.manifest.version})
     results = {s.step.id: s.result for s in run.steps if s.step.id}
     resolutions: list[dict] = []
     inputs = run.plan.scope.get("inputs", {})
-    from .expressions import AmbiguousSelection
+    periods = {"resolution": run.scope_resolution, "scope": run.plan.scope}
+    recipe = run.recipe_snapshot
+    aliases = run.recipe_invocation.step_id_map if run.recipe_invocation else {}
+    choices = run.recipe_invocation.selection_choices if run.recipe_invocation else {}
+    if recipe and recipe.selections and aliases:
+        recipe = recipe.model_copy(update={"selections": {
+            name: ref.model_copy(update={"step_id": aliases.get(ref.step_id, ref.step_id)})
+            for name, ref in recipe.selections.items()
+        }})
+    from .expressions import AmbiguousSelection, UnresolvedExpression
 
     try:
         resolved = step.model_copy(
             update={
                 "bindings": resolve(
                     step.bindings,
-                    run.recipe_snapshot,
+                    recipe,
                     results,
                     inputs,
                     resolutions,
                     "bindings",
+                    periods,
+                    choices,
                 ),
                 "params": resolve(
                     step.params,
-                    run.recipe_snapshot,
+                    recipe,
                     results,
                     inputs,
                     resolutions,
                     "params",
+                    periods,
+                    choices,
                 ),
             }
         )
-    except AmbiguousSelection as e:
-        result = Result(
-            status="needs_input",
-            needs_input={
-                "question": e.message,
-                "field": e.details["field"],
-                "candidates": [
-                    {
-                        "value": candidate["path"],
-                        "label": str(candidate["path"][-1]["value"]),
-                    }
-                    for candidate in e.details["candidates"]
-                ],
-            },
-            provenance=Provenance(
-                method=registry.get(step.method, step.method_version).ref
-            ),
-        )
+    except UnresolvedExpression as e:
+        field = e.details.get("field", "")
+        linked_field = field.removeprefix("params.") in links
+        if not linked_field and not isinstance(e, AmbiguousSelection):
+            raise
+        if not linked_field:
+            result = Result(
+                status="needs_input",
+                needs_input={
+                    "question": e.message,
+                    "field": e.details["field"],
+                    "candidates": [
+                        {
+                            "value": candidate["path"],
+                            "label": str(candidate["path"][-1]["value"]),
+                        }
+                        for candidate in e.details["candidates"]
+                    ],
+                },
+                provenance=Provenance(
+                    method=registry.get(step.method, step.method_version).ref
+                ),
+            )
+        else:
+            reason = (_("The groups at the selection cutoff are tied. This linked analysis was skipped.")
+                      if isinstance(e, AmbiguousSelection) else e.message)
+            result = Result(status="refused", warnings=[reason],
+                            provenance=Provenance(method=selected_method.ref))
         result.run_id = run.id
         result.step_id = step.id
         record = _record(step, result, _now())
         record.requested_step, record.author = requested_step, author
+        if run.recipe_invocation and not step.exploration:
+            record.invocation_id = run.recipe_invocation.id
+            run.recipe_invocation.step_ids.append(step.id)
         run.steps.append(record)
         run.plan.steps.append(step.model_copy(deep=True))
         return result
@@ -107,6 +139,7 @@ async def execute_step(
     sources = {
         name: "recipe_fixed"
         if name in fixed
+        else "recipe" if name in links
         else origin
         if name in provided
         else "method_default"
@@ -177,6 +210,9 @@ async def execute_step(
         else None
     )
     record.requested_step = requested_step
+    from ..recipes.handoffs import add_handoff_evidence
+
+    add_handoff_evidence(run, resolutions)
     record.input_resolutions = resolutions
     record.author = author
     if run.recipe_invocation and not step.exploration:

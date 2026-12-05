@@ -67,28 +67,41 @@ def test_live_recipe_validation_identifies_the_field_for_an_unknown_semantic_ref
     assert response.json()["error"]["details"]["field"] == "semantic_scope.primary_metric"
 
 
-def test_draft_publish_uses_the_same_recipe_files_and_hides_unpublished_versions(cube_meta, tmp_path):
+def test_canonical_save_activates_without_creating_a_working_draft(cube_meta, tmp_path):
     c = client(cube_meta, recipes_dir=str(tmp_path), secret="s")
-    candidate = {"name": "orders-test", "version": "1.0.0", "description": "test", "status": "draft",
+    candidate = {"name": "orders-test", "version": "1.0.0", "title": "Orders", "description": "test", "status": "draft",
         "semantic_scope": {"primary_metric": ref("ecom_order.return_rate")}, "mode": "pipeline",
         "steps": [{"id": "trend", "method": "test.series", "bindings": {"metric": "$scope.primary_metric"},
                    "params": {"granularity": "month"}}]}
     saved = c.put("/recipes/orders-test", json={"recipe": candidate, "base_version": None})
     assert saved.status_code == 200, saved.json()
-    assert c.get("/recipes").json() == []
-    assert [item["name"] for item in c.get("/recipes:drafts").json()] == ["orders-test"]
-    assert c.get("/recipes/orders-test").status_code == 404
-    assert c.get("/recipes/orders-test/edit").json()["status"] == "draft"
-    assert c.post("/runs", json={"recipe": "orders-test@1.0.0"}).status_code == 404
-
-    published = c.post("/recipes/orders-test/publish", json={"base_version": "1.0.0"})
-    assert published.status_code == 200, published.json()
-    assert published.json()["version"] == "1.0.1"
-    assert published.json()["status"] == "published"
-    assert c.get("/recipes/orders-test").json()["version"] == "1.0.1"
+    assert saved.json()["status"] == "published"
+    assert saved.json()["version"] == "1.0.0"
+    assert c.get("/recipes/orders-test/edit").json() == saved.json()
+    assert c.get("/recipes/orders-test").json() == saved.json()
     assert len(c.get("/recipes").json()) == 1
-    assert c.get("/recipes:drafts").json() == []
-    assert c.post("/recipes/orders-test/publish", json={"base_version": "1.0.0"}).status_code == 409
+    assert len(list(tmp_path.glob("orders-test@*.yaml"))) == 1
+    history = c.get("/recipes/orders-test/history").json()
+    assert [(item["action"], item["version"]) for item in history] == [("publish", "1.0.0")]
+    assert c.get("/recipes:drafts").status_code == 404
+    assert c.post("/recipes/orders-test/publish", json={"base_version": "1.0.0"}).status_code == 404
+
+
+def test_legacy_manual_connections_remain_readable_but_block_canonical_editing(cube_meta, tmp_path):
+    from decision_layer.recipes.loader import RecipeStore
+    from tests.unit.test_recipe_authoring import recipe
+
+    legacy = recipe()
+    legacy.steps.append(legacy.steps[0].model_copy(update={"id": "summary", "uses": ["trend"]}))
+    RecipeStore(tmp_path, "cube", "local").save(legacy, None)
+    c = client(cube_meta, recipes_dir=str(tmp_path), secret="s" * 32)
+    stored = c.get("/recipes/orders-test")
+    assert stored.status_code == 200 and stored.json()["steps"][1]["uses"] == ["trend"]
+    assert c.get("/recipes/orders-test/edit").status_code == 422
+    changed = {**stored.json(), "steps": [stored.json()["steps"][0]]}
+    assert c.put("/recipes/orders-test", json={"recipe": changed, "base_version": "1.0.0"}).status_code == 422
+    assert c.get("/recipes/orders-test").json() == stored.json()
+    assert c.app.state.provider.client.loads == []
 
 
 def test_recipe_yaml_round_trip_uses_the_canonical_parser(cube_meta):

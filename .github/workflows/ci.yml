@@ -80,6 +80,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
       - run: pip install -e '.[dev]'
+      - name: Create the local MCP credential
+        run: |
+          umask 077
+          python -c 'import secrets; print(secrets.token_urlsafe(32))' > "$RUNNER_TEMP/journey-mcp-token"
+          echo "DL_LOCAL_MCP_TOKEN_FILE=$RUNNER_TEMP/journey-mcp-token" >> "$GITHUB_ENV"
       - run: docker compose up -d --build --wait --wait-timeout 900 api
       - name: verify source independently
         run: docker compose run --rm --no-deps import python verify.py
@@ -96,7 +101,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Execute the synthetic Recipe replay through real Cube and REST
+      - name: Exercise the synthetic sample through Cube
         run: bash scripts/demo.sh
       - if: failure()
         run: docker compose -f examples/quickstart/compose.yaml logs --tail=100
@@ -121,4 +126,5 @@ jobs:
           "$RUNNER_TEMP/demo-qa/bin/python" -m pip install "$(realpath dist/*.whl)" pytest
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/demo-qa/bin/python" "$GITHUB_WORKSPACE/scripts/smoke_distribution.py"
-          "$RUNNER_TEMP/demo-qa/bin/python" "$GITHUB_WORKSPACE/scripts/smoke_demo.py"
+      - name: Verify the installed demo in a clean Python and Docker environment
+        run: bash scripts/test-release-wheel.sh dist/*.whl

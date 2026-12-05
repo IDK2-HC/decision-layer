@@ -3,7 +3,7 @@
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 import pytest
 
 from decision_layer.cli import init_project, main, new_method
@@ -46,11 +46,17 @@ def test_recipe_file_scaffold_and_check_share_canonical_contract(project, capsys
     settings = Settings(project_dir=str(project.root), database_url='memory',
         recipes_dir=str(project.root / 'recipes'), allow_service_credentials=True,
         cube_api_secret='test-secret-at-least-32-characters')
-    with TestClient(create_app(settings, fixture_provider())) as client:
-        response = client.get('/recipes/review/edit')
-        assert response.status_code == 200, response.text
-        assert response.json()['steps'][0]['bindings'] == {'metric': '$scope.primary_metric'}
-        assert response.json()['status'] == 'draft'
+    with AgentTestClient(create_app(settings, fixture_provider())) as client:
+        assert client.get('/recipes/review/edit').status_code == 404
+        assert client.get('/recipes').json() == []
+        parsed = client.post('/recipes:parse', json={'yaml': text})
+        assert parsed.status_code == 200, parsed.text
+        assert parsed.json()['steps'][0]['bindings'] == {'metric': '$scope.primary_metric'}
+        active = client.put('/recipes/review', json={'recipe': parsed.json()})
+        assert active.status_code == 200, active.text
+        assert active.json()['version'] == '1.0.1'
+        assert active.json()['status'] == 'published'
+        assert client.get('/recipes/review/edit').json() == active.json()
     assert main(args) == 1
     assert path.read_text() == text
     recipe['steps'][0]['method'] = 'missing.method'
@@ -107,7 +113,7 @@ async def test_rest_mcp_and_spawned_worker_use_project_definitions(
         recipes_dir=str(tmp_path / "recipes"),
     )
     name = project.config.name + ".rank"
-    with TestClient(create_app(settings, data_provider())) as client:
+    with AgentTestClient(create_app(settings, data_provider())) as client:
 
         async def call(verb, path, **kwargs):
             response = client.request(verb, path, **kwargs)
@@ -117,9 +123,9 @@ async def test_rest_mcp_and_spawned_worker_use_project_definitions(
         monkeypatch.setattr(server, "_call", call)
         monkeypatch.setattr(server, "METHODS", set())
         assert name in {m["name"] for m in (await server.list_methods())["methods"]}
-        manifest = await server.describe_method(name)
+        manifest = await server.get_method(name)
         assert manifest["data_inputs"]["data"]["columns"]["value"]["kind"] == "measure"
-        skill = await server.describe_method(project.config.name + ".review")
+        skill = await server.get_method(project.config.name + ".review")
         assert skill["agent_executable"] and skill["guide"]["markdown"]
         run = client.post(
             "/runs",
@@ -194,6 +200,32 @@ def test_invalid_entries_fail_with_source_and_no_partial_registration(project, p
     with pytest.raises(ProjectError, match=r"method.py|SKILL.md|Choose either"):
         project.load(registry)
     assert registry.manifests() == []
+
+
+def test_project_bundles_advisory_skill_with_one_python_method(project):
+    name = project.config.name + ".rank"
+    root = project.methods_dir / "rank"
+    guide_text = (
+        f"---\nname: {name}\nversion: 1.0.0\ndescription: Rank observed groups\n"
+        "---\nReview the ordering and caller filters.\n"
+    )
+    (root / "SKILL.md").write_text(guide_text)
+
+    registry = MethodRegistry()
+    project.load(registry)
+    method = registry.get(name)
+    assert len(registry.manifests()) == 2
+    assert method.manifest.implementation == "python"
+    assert method.guide.markdown == "Review the ordering and caller filters."
+    assert method.source_snapshot.files[-1].name == "SKILL.md"
+    assert method.source_snapshot.files[-1].content == guide_text
+    assert method.source_snapshot.files[-1].sha256 == method.guide.sha256
+
+    (root / "SKILL.md").write_text(guide_text.replace("version: 1.0.0", "version: 2.0.0"))
+    with pytest.raises(ProjectError, match="name and version must match"):
+        project.load(registry)
+    assert registry.get(name) is method
+    assert method.guide.version == "1.0.0"
 
 
 def test_helpers_are_not_entries_and_skill_references_can_point_forward(project):

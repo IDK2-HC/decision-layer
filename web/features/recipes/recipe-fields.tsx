@@ -8,20 +8,21 @@ import { ParamInput } from "@/components/forms";
 import { GroupInput } from "@/components/group-input";
 import { FilterInput } from "@/components/filter-input";
 import { sourceLabel } from "./step-input-source";
+import { SemanticPicker } from "@/components/semantic-picker";
 import { parameterLabel, refs } from "./editor-model";
 import s from "@/components/analysis-canvas.module.css";
 
-export function RefField({ label, value, objects, multiple, onChange, inherited, selectRef, error, fieldPath }: {
+export function RefField({ label, value, objects, multiple, onChange, inherited, selectRef, error, fieldPath, required }: {
   label: string; value: unknown; objects: SemanticObject[]; multiple?: boolean;
-  onChange: (value: string | string[]) => void; inherited?: string; selectRef?: Ref<HTMLSelectElement>; error?: string; fieldPath?: string;
+  onChange: (value: string | string[]) => void; inherited?: string; selectRef?: Ref<HTMLInputElement>; error?: string; fieldPath?: string; required?: boolean;
 }) {
   const t = useT();
   const list = refs(value);
   const expression = typeof value === "string" && value.startsWith("$") ? value : null;
-  return <div className={s.refField} data-recipe-field={fieldPath}><span>{label}</span>{expression ? <div className={s.inherited}><span>{inherited || expression}</span><button type="button" className={s.secondary} onClick={() => onChange(multiple ? [] : "")}>{t("Choose directly")}</button></div> : multiple ? <>
+  return <div className={s.refField} data-recipe-field={fieldPath}><span>{label}{required && <small className={s.requiredLabel}>{t("Required field")}</small>}</span>{expression ? <div className={s.inherited}><span>{inherited || expression}</span><button type="button" className={s.secondary} onClick={() => onChange(multiple ? [] : "")}>{t("Choose directly")}</button></div> : multiple ? <>
     {list.map((ref, i) => <div className={s.refRow} key={`${ref}-${i}`}><span>{objects.find(o => o.ref === ref)?.title || ref}</span><button type="button" className={s.icon} title={t("Remove {label}", { label: label })} aria-label={t("Remove {label} {number}", { label: label, number: i + 1 })} onClick={() => onChange(list.filter((_, j) => i !== j))}><X size={14} /></button></div>)}
-    <select aria-label={label} aria-invalid={!!error} value="" onChange={e => e.target.value && onChange([...list, e.target.value])}><option value="">{t("Choose to add")}</option>{objects.filter(o => !list.includes(o.ref)).map(o => <option key={o.ref} value={o.ref}>{o.title}</option>)}</select>
-  </> : <select ref={selectRef} aria-label={label} aria-invalid={!!error} value={list[0] || ""} onChange={e => onChange(e.target.value)}><option value="">{t("Choose…")}</option>{list[0] && !objects.some(o => o.ref === list[0]) && <option value={list[0]}>{t("Name needs checking in the catalog")}</option>}{objects.map(o => <option key={o.ref} value={o.ref}>{o.title}</option>)}</select>}{error && <small className={s.fieldError} role="alert">{error}</small>}</div>;
+    <SemanticPicker label={label} invalid={!!error} objects={objects.filter(o => !list.includes(o.ref))} value="" placeholder={t("@ Search to add")} onChange={ref => ref && onChange([...list, ref])} />
+  </> : <SemanticPicker inputRef={selectRef} required={required} label={label} invalid={!!error} objects={objects} value={list[0] || ""} onChange={ref => onChange(ref)} />}{error && <small className={s.fieldError} role="alert">{error}</small>}</div>;
 }
 
 export function ParameterField({ name, spec, value, onChange, disabled = false, error, fieldPath, objects = [], dataType, oppositeValue }: { name: string; spec: ParamSpec; value: unknown; onChange: (value: unknown) => void; disabled?: boolean; error?: string; fieldPath?: string; objects?: SemanticObject[]; dataType?: string; oppositeValue?: unknown }) {
@@ -38,7 +39,7 @@ export function ParameterField({ name, spec, value, onChange, disabled = false, 
     const change = (index: number, patch: Record<string, unknown>) => onChange(items.map((item, i) => i === index ? { ...item, ...patch } : item));
     return <fieldset disabled={disabled} data-recipe-field={fieldPath}><legend>{label}</legend>
       {items.map((item, index) => <div key={index} className={s.refField}>
-        <select aria-label={t("{kind} dimension {number}", { kind: name === "subject" ? t("Subject") : t("Peer"), number: index + 1 })} value={item.member} onChange={event => change(index, { member: event.target.value, value: "" })}><option value="">{t("Choose a dimension")}</option>{objects.filter(object => object.kind === "dimension").map(object => <option key={object.ref} value={object.ref}>{object.title}</option>)}</select>
+        <SemanticPicker label={t("{kind} dimension {number}", { kind: name === "subject" ? t("Subject") : t("Peer"), number: index + 1 })} value={item.member} objects={objects.filter(object => object.kind === "dimension")} onChange={ref => change(index, { member: ref, value: "" })} />
         <input aria-label={t("{kind} value {number}", { kind: name === "subject" ? t("Subject") : t("Peer"), number: index + 1 })} placeholder={t("Enter a value")} value={String(item.value ?? "")} onChange={event => change(index, { value: objects.find(object => object.ref === item.member)?.data_type === "number" && event.target.value !== "" ? Number(event.target.value) : event.target.value })} />
         <button type="button" className={s.secondary} onClick={() => onChange(items.filter((_, i) => i !== index))}><X size={13} />{t("Delete")}</button>
       </div>)}

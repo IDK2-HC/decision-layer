@@ -50,7 +50,7 @@ async def test_notebook_mcp_example_executes_with_the_mcp_run_contract(
     import re
     from types import SimpleNamespace
 
-    from fastapi.testclient import TestClient
+    from tests.support.agent import AgentTestClient
     from decision_layer.api.app import create_app
     from decision_layer.core.models import AnalysisGoal
     from decision_layer.mcp import server
@@ -58,6 +58,7 @@ async def test_notebook_mcp_example_executes_with_the_mcp_run_contract(
 
     directory = Path(__file__).resolve().parents[2] / "docs/tutorials/methods"
     notebook = json.loads((directory / "write_your_method.ko.ipynb").read_text())
+    english_notebook = json.loads((directory / "write_your_method.en.ipynb").read_text())
     namespace = await execute_notebook(
         directory / "write_your_method.ko.ipynb", monkeypatch
     )
@@ -84,7 +85,8 @@ async def test_notebook_mcp_example_executes_with_the_mcp_run_contract(
         cube_service_groups=("ecommerce",),
         method_modules=("notebook_mcp_contract",),
     )
-    with TestClient(create_app(settings, namespace["session"].provider)) as http:
+    with AgentTestClient(create_app(settings, namespace["session"].provider)) as http:
+        tool_names = {tool.name for tool in await server.mcp.list_tools()}
 
         async def call(method, path, **kwargs):
             response = http.request(
@@ -95,6 +97,7 @@ async def test_notebook_mcp_example_executes_with_the_mcp_run_contract(
 
         class NotebookClient:
             async def call_tool(self, name, arguments):
+                assert name in tool_names
                 arguments = dict(arguments)
                 if name == "start_analysis":
                     arguments["goals"] = [
@@ -107,14 +110,23 @@ async def test_notebook_mcp_example_executes_with_the_mcp_run_contract(
         monkeypatch.setattr(server, "METHODS", set())
         request_scope = {"client": NotebookClient()}
         responses = []
-        for cell_id in ("mcp-list-response", "mcp-describe-response", "mcp-semantic-response"):
+        for cell_id in ("mcp-list-response", "mcp-method-response", "mcp-semantic-response"):
             request = re.search(r"```python\n(.*?)\n```", sources[cell_id], re.S)[1]
             response = await eval(compile(request, cell_id, "eval", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT), request_scope)
             responses.append(response.structured_content)
         listed, method, catalog = responses
         assert "my_team.ols" in {item["name"] for item in listed["methods"]}
         assert method["name"] == "my_team.ols"
-        assert catalog == http.get("/semantic/catalog").json()
+        def catalog_schema(snapshot):
+            # New service tokens can trigger a metadata refresh across a clock tick.
+            return {key: value for key, value in snapshot.items() if key != "discovered_at"}
+
+        assert catalog_schema(catalog) == catalog_schema(http.get("/semantic/catalog").json())
+        english_inspection = next(cell for cell in english_notebook["cells"] if cell["id"] == "mcp-inspect-example")
+        exec("".join(english_inspection["source"]), request_scope)
+        english_method, english_catalog = await request_scope["inspect_with_mcp"](request_scope["client"])
+        assert english_method == method
+        assert catalog_schema(english_catalog) == catalog_schema(catalog)
         assert len(catalog["objects"]) == 9
         assert {item["ref"].split("/")[3] for item in catalog["objects"]} == {"sales", "customers"}
         assert all(item["data_type"] for item in catalog["objects"])

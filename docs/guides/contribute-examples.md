@@ -37,5 +37,5 @@ with Docker Compose v2. Report exact prerequisites and timings.
 repeat execution. Report version, cold versus cached build, and sanitized errors.
 Never attach credentials or unrelated local configuration.
 
-See [Contributing](https://github.com/haechangcho/decision-layer/blob/main/CONTRIBUTING.md)
+See [Contributing](https://github.com/IDK2-HC/decision-layer/blob/main/CONTRIBUTING.md)
 for implementation ownership and required checks.

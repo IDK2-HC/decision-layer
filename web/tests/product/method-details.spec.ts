@@ -1,58 +1,100 @@
-import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "../fixtures/offline-console";
 
-const manifest = { name: "example.group_metric", version: "1.0.0", kind: "query",
-  description: "Retrieve the largest governed metric values by a grouping dimension.",
-   execution: "semantic_pushdown", outputs: ["table"],
-  roles: { metric: { kind: "measure", required: true, multiple: false, description: "" } },
-  parameters: { limit: { type: "integer", required: false, default: 5, description: "" } } };
+const name = "example.weekly_comparison";
+const prefix = new URL(process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:5210").pathname.replace(/\/$/, "");
+const member = "cube://test/sales/net_revenue";
+const guide = "---\nname: example.weekly_comparison\nversion: 1.0.0\n---\n# 주간 비교\n\n참조: `sales.net_revenue`, `unlisted.balance`, `net_kg`.\n";
+const source = "def analyze(current, previous):\n    return []";
+const roles = {
+  product: { kind: "dimension", required: true, multiple: false, description: "", label: "상품" },
+  revenue: { kind: "measure", required: true, multiple: false, description: "", label: "순매출" },
+};
+const manifest = {
+  name, version: "1.0.0", kind: "stats", implementation: "python", description: "주간 지표를 비교합니다.",
+  execution: "dataframe", roles, parameters: {}, outputs: ["table"],
+  data_inputs: {
+    current: { label: "이번 주", columns: roles, minimum_rows: 1, format: "dataframe", period_role: "current", time_granularity: "week" },
+    previous: { label: "지난 주", columns: roles, minimum_rows: 1, format: "dataframe", period_role: "comparison", period_parameter: "previous_period" },
+  },
+  result_outputs: { strongest: { label: "변화가 가장 큰 상품", keys: { product: "상품" }, order: "큰 순서", columns: { change: null } } },
+};
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("decision-layer.locale", "ko"));
-  await page.route("**/api/me", route => route.fulfill({ json: { subject: "alice" } }));
-  await page.route("**/api/methods/example.group_metric", route => route.fulfill({ json: manifest }));
+async function method(page: Page, overrides: Record<string, unknown> = {}, sourceOverrides: Record<string, unknown> = {}) {
+  const m = { ...manifest, ...overrides };
+  await page.route("**/api/tools", route => route.fulfill({ json: {
+    tools: [{ name, title: "주간 상품 조사", implementation: m.implementation, version: m.version,
+      manifest: m, permissions: {}, asset: null, status: "published" }], proposals: [], scopes: [],
+  } }));
+  await page.route(`**/api/methods/${name}/source`, route => route.fulfill({ json: {
+    implementation: m.implementation, version: m.version, skill_markdown: guide,
+    content: source, input_origin: "author_input_mapping", input_editable: false,
+    permissions: { edit: false, publish: false }, history: [],
+    code: { name, version: m.version, available: true, origin: "installed", files: [{ name: "method.py", content: source, sha256: "a".repeat(64) }] },
+    ...sourceOverrides,
+  } }));
+  await page.route("**/api/semantic/catalog", route => route.fulfill({ json: {
+    objects: [{ ref: member, title: "순매출", kind: "measure", data_type: "number", public: true }],
+  } }));
+  await page.goto(`${prefix}/methods/${name}`);
+}
+
+test("Python source opens first in a single tab row and Skill Markdown links exact visible Cube members", async ({ page }) => {
+  const queryCalls: string[] = [];
+  page.on("request", request => {
+    if (/\/api\//.test(request.url()) && request.method() !== "GET") queryCalls.push(request.url());
+  });
+  await method(page);
+  await expect(page.getByRole("tab", { name: "method.py", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "분석 지침", exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("이 분석의 작성 코드")).toContainText("def analyze");
+  await page.getByRole("tab", { name: "SKILL.md", exact: true }).click();
+  await expect(page.getByRole("tablist")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "원본 파일 보기" })).toHaveCount(0);
+  await expect(page.getByText("Markdown 미리보기", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "주간 비교", exact: true })).toBeVisible();
+  const cubeLinks = page.getByRole("link", { name: "sales.net_revenue", exact: true });
+  await expect(cubeLinks).toHaveCount(1);
+  await expect(cubeLinks).toHaveAttribute("title", "필드 정의 보기");
+  const catalog = new URL(`../catalog?ref=${encodeURIComponent(member)}`, page.url());
+  await expect(cubeLinks).toHaveAttribute("href", catalog.pathname + catalog.search);
+  await expect(page.getByRole("link", { name: "unlisted.balance", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "입력 선택하고 테스트" })).toHaveCount(0);
+  expect(queryCalls).toEqual([]);
 });
 
-test("method details lead directly to selecting inputs and running", async ({ page }, info) => {
-  await page.goto(`/methods/${manifest.name}`);
-  await expect(page.getByRole("link", { name: "입력 선택하고 테스트" })).toHaveAttribute("href", `/recipes/new?method=${manifest.name}`);
-  await expect(page.getByRole("button", { name: "현재 연결에서 실행 조건 확인" })).toHaveCount(0);
+test("I/O shows each table's scope, grain and handoffs from metadata", async ({ page }) => {
+  await method(page);
+  await page.getByRole("tab", { name: "입출력", exact: true }).click();
+  await expect(page.getByText("입력 출처 · 작성자가 설정한 입력 테이블")).toBeVisible();
+  const current = page.getByRole("region", { name: "current", exact: true });
+  const previous = page.getByRole("region", { name: "previous", exact: true });
+  await expect(current.getByRole("heading", { name: "이번 주 current" })).toBeVisible();
+  await expect(current.getByRole("table").getByRole("rowheader", { name: /순매출.*revenue/ })).toBeVisible();
+  await expect(current.getByText("선택한 그룹마다 한 행", { exact: true })).toBeVisible();
+  await expect(previous.getByText("previous_period", { exact: true })).toBeVisible();
+  await expect(page.getByText("변화가 가장 큰 상품", { exact: false })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath("method-inputs.png"), fullPage: true });
+  await page.getByRole("tab", { name: "method.py", exact: true }).click();
+  await expect(page.getByLabel("이 분석의 작성 코드")).toContainText("def analyze");
+  await page.getByRole("tab", { name: "SKILL.md", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "주간 비교", exact: true })).toBeVisible();
 });
 
-test("Skill is readable guidance and cannot be mistaken for an executable Recipe step", async ({ page }) => {
-  const skill = { ...manifest, name: "guide.breakdown", implementation: "skill", execution: "agent_guided", roles: {}, parameters: {}, outputs: [] };
-  await page.route("**/api/methods/guide.breakdown", route => route.fulfill({ json: skill }));
-  const content = "---\nname: guide.breakdown\nversion: 1.0.0\ndescription: Review groups\nsuggested_methods: [query.aggregate]\n---\nDiscover the metric. Stop when scope is ambiguous.";
-  await page.route("**/api/methods/guide.breakdown/source", route => route.fulfill({ json: {
-    implementation:"skill", version:"1.0.0", content, permissions:{edit:false,publish:false}, history:[] } }));
-  await page.goto("/methods/guide.breakdown");
-  await page.getByRole("tab", { name: "분석 지침", exact: true }).click();
-  await expect(page.getByLabel("Skill Markdown 원본")).toHaveText(content);
+test("advisory Skill opens the rendered document and copies the complete SKILL.md", async ({ page }) => {
+  await method(page, { implementation: "skill", agent_executable: false, data_inputs: {}, roles: {}, outputs: [], result_outputs: {} },
+    { content: guide, code: null, input_origin: "skill_frontmatter" });
+  const skill = page.getByRole("tab", { name: "SKILL.md", exact: true });
+  await expect(skill).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "주간 비교", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "분석 절차 만들기" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "현재 연결에서 실행 조건 확인" })).toHaveCount(0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-});
-
-test("ordinary function inputs explain grain and binding separately from calculation options", async ({ page }) => {
-  const native = { ...manifest, kind:"stats", execution:"dataframe", data_inputs: {
-    data: {measures:["outcome"], dimensions:[], entity:"unit", format:"dataframe", minimum_rows:1,
-      column_args:["outcome", "treatment", "confounders"],
-      period_role:"current", filters_parameter:"population_filters", columns: {
-        treatment:{kind:"dimension",required:true},
-        confounders:{kind:"dimension",accepted_kinds:["dimension","measure"],multiple:true,required:true},
-      }},
-  }};
-  await page.route("**/api/methods/example.group_metric", route => route.fulfill({json:native}));
-  await page.route("**/api/methods/example.group_metric/source", route => route.fulfill({json:{
-    implementation:"python",version:"1.0.0",permissions:{edit:false,publish:false},content:"def analyze(data):\n    return data",code:null,history:[],
-  }}));
-  await page.goto(`/methods/${manifest.name}`);
-  await expect(page.getByRole("region", {name:"data", exact:true})).toBeVisible();
-  await expect(page.getByText("선택한 ID마다 한 행", {exact:true})).toBeVisible();
-  await expect(page.getByText("confounders", {exact:true}).first()).toBeVisible();
-  await expect(page.getByText("추가 필터", {exact:false})).toBeVisible();
-  await expect(page.getByText("population_filters", {exact:true})).toBeVisible();
-  await expect(page.getByRole("link", {name:"입력 선택하고 테스트"})).toHaveAttribute("href", "/recipes/new?method=example.group_metric");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("tab", { name: "입출력", exact: true }).click();
+  await expect(page.getByText("별도로 선언된 입력이 없습니다.")).toBeVisible();
+  await skill.click();
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => {
+    sessionStorage.setItem("method-source-copy", value);
+  } } }));
+  await page.getByRole("button", { name: "SKILL.md 복사" }).click();
+  await expect(page.getByRole("status")).toContainText("Markdown을 복사했습니다.");
+  expect(await page.evaluate(() => sessionStorage.getItem("method-source-copy"))).toBe(guide);
 });

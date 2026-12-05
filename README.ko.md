@@ -42,10 +42,7 @@ decision-layer demo
 
 Windows PowerShell에서는 `.\.venv\Scripts\Activate.ps1`로 가상환경을 활성화합니다.
 
-데모는 PostgreSQL, Cube, 샘플 데이터와 Decision Layer 관리자 화면을 준비합니다. 스크립트로 분석 절차를 실행하고 결과를 기록하므로 회사 데이터나 LLM API 키 없이 살펴볼 수 있습니다. 첫 실행은 이미지와 데이터를 내려받으므로 몇 분 이상 걸릴 수 있습니다.
-
-- **[Recipe](http://127.0.0.1:8000/ui/recipes):** 저장된 분석 절차를 확인합니다.
-- **[Run](http://127.0.0.1:8000/ui/runs):** 1월과 2월의 실행 기록을 열어 결과와 쿼리를 확인합니다.
+데모는 Complete Journey를 PostgreSQL에 적재하고 Cube, Web, Python 격리 워커를 시작합니다. 첫 실행에는 이미지와 데이터를 받는 시간이 필요합니다. 설치가 끝나면 Web의 Recipe 목록에서 네 단계 캠페인 튜토리얼을 열 수 있습니다.
 
 `Ctrl+C`로 종료합니다. 같은 폴더에서 `decision-layer demo`를 다시 실행하면 기존 데이터와 실행 기록을 유지한 채 시작합니다.
 
@@ -55,35 +52,7 @@ Windows PowerShell에서는 `.\.venv\Scripts\Activate.ps1`로 가상환경을 �
 
 Claude Code, Codex 등 MCP 클라이언트를 연결하면 직접 질문할 수 있습니다. 모델 연결과 사용 권한은 AI 클라이언트에서 준비합니다.
 
-데모 서버를 켜 둔 상태에서 새 터미널을 열고, **설치에 사용한 가상환경**을 활성화하세요. 사용하는 클라이언트에 MCP 어댑터를 등록합니다.
-
-<details>
-<summary><strong>Claude Code</strong></summary>
-
-```bash
-claude mcp add --scope user \
-  --env DL_API_URL=http://127.0.0.1:8000 \
-  --env DL_WEB_URL=http://127.0.0.1:8000/ui \
-  --transport stdio decision-layer -- "$(command -v decision-layer-mcp)"
-```
-
-</details>
-
-<details>
-<summary><strong>Codex</strong></summary>
-
-```bash
-codex mcp add decision-layer \
-  --env DL_API_URL=http://127.0.0.1:8000 \
-  --env DL_WEB_URL=http://127.0.0.1:8000/ui \
-  -- "$(command -v decision-layer-mcp)"
-```
-
-</details>
-
-AI 클라이언트를 다시 시작하고, 사용할 수 있는 지표와 분석 방법을 보여 달라고 요청하세요. 이어서 위의 샘플 질문을 실행하고, 답변의 Run 링크에서 분석 과정을 확인합니다.
-
-[Claude Desktop 연결·설정·문제 해결 →](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/mcp.md)
+데모의 터미널에 표시된 MCP 연결 명령을 사용하세요. Agent에게 **2001년 1~6월의 캠페인 8**을 대상으로 튜토리얼을 실행하고, 이전 구매 패턴을 반영한 두 가구 집단의 이후 수취액 차이를 비교해 달라고 합니다. 응답의 Run 링크에서 후보 선택, 전달 값, 조회 근거와 OLS 결과를 확인합니다.
 
 ## 왜 Decision Layer인가요?
 
@@ -115,74 +84,7 @@ Skill로 분석 지침을 전달하고, Decision Layer에 저장한 Recipe를 �
 
 ## 우리 팀의 분석 방법 추가하기
 
-새 터미널에서 같은 가상환경을 활성화하고 팀의 분석 정의를 관리할 프로젝트를 만듭니다. 데모는 켜둔 채 진행할 수 있습니다.
-
-```bash
-decision-layer init my_team
-cd my_team
-decision-layer new python rank_groups
-```
-
-`methods/rank_groups/method.py`에 계산 함수와 필요한 데이터 항목을 작성합니다.
-
-```python
-from decision_layer.methods import Column, DataInput, python_method
-
-
-def rank_groups(data, descending=True):
-    """Rank observed groups by a selected metric, retaining ties."""
-    return data.assign(
-        rank=data["value"].rank(method="min", ascending=not descending)
-    )
-
-
-METHOD = python_method(
-    rank_groups,
-    name="my_team.rank_groups",
-    version="1.0.0",
-    inputs={
-        "data": DataInput(
-            columns={
-                "value": Column(source="measure"),
-                "group": Column(source="dimension"),
-            }
-        )
-    },
-)
-```
-
-이 Method를 사용할 때 연결된 시멘틱 카탈로그에서 `value`에 사용할 지표와 `group`에 사용할 차원을 선택합니다. Decision Layer가 해당 정의와 권한으로 데이터를 조회하고, 함수를 호출한 뒤 실행 내용을 기록합니다.
-
-```bash
-decision-layer check
-decision-layer list
-```
-
-새 프로젝트의 Method는 데모와 별도로 관리됩니다. 두 서버를 함께 실행하려면 새 프로젝트에 다른 포트를 지정하세요.
-
-```bash
-decision-layer serve --reload --port 8001
-```
-
-[새 프로젝트의 관리자 화면](http://127.0.0.1:8001/ui/)을 엽니다. MCP로 사용하려면 클라이언트 설정의 `DL_API_URL`을 `http://127.0.0.1:8001`, `DL_WEB_URL`을 `http://127.0.0.1:8001/ui`로 변경합니다. 기본 포트 8000을 사용하려면 데모를 종료한 뒤 `decision-layer serve --reload`로 실행하세요.
-
-[Cube를 연결](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/cube.md)한 뒤 관리자 화면에서 Method를 선택하거나, 연결한 Agent에게 사용을 요청하세요. 반복 분석에 적용하기 전에 계산 함수의 변경 내용을 검토하고 테스트합니다.
-
-프로젝트에서 수정할 수 있는 정의를 함께 관리합니다.
-
-```text
-my_team/
-├── decision-layer.yaml
-├── methods/
-│   ├── metric_lookup/SKILL.md
-│   ├── drilldown/SKILL.md
-│   └── rank_groups/method.py
-└── recipes/
-```
-
-이 파일들을 Git으로 관리하세요. 완료된 Run에서 **Recipe로 등록**을 선택하거나 관리자 화면에서 Recipe를 만들 수 있습니다. 이전 단계에서 선택한 결과가 다음 조회 대상을 정해야 한다면, 단계 간 입력을 명시적으로 연결합니다.
-
-[프로젝트 가이드](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/method-projects.md) · [Recipe 만들기](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/recipes.md) · [Python 작성 예제](https://github.com/IDK2-HC/decision-layer/tree/main/examples/methods/authoring)
+`SKILL.md`에 절차와 결과를 적고, Python 계산에는 `method.py`에 `analyze(data)`를 작성합니다. Agent에서 검토한 파일을 `save_method`로 저장하고 Recipe에 연결합니다. Web은 저장 시 실행 계획을 검증합니다. 실행과 재개는 Agent에서 하며, Web에서 Run 근거를 확인할 수 있습니다.
 
 ## 현재 지원 범위
 

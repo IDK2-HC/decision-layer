@@ -6,22 +6,25 @@ from hashlib import sha256
 from importlib.resources import files
 import json
 import os
+import re
 from pathlib import Path
-import shutil
 import socket
 import subprocess
-import sys
-import time
 
 import httpx
 
 from ..project import Project
 from ..project_scaffold import init_project
-from .replay import walkthrough
+from . import campaign_tutorial
+from .container_runtime import (
+    ContainerRuntime,
+    LocalEngine,
+    prepare_context,
+    prepare_mcp_token,
+)
 
 MARKER = ".decision-layer-demo.json"
 OWNER = {"format": 1, "owner": "decision-layer-demo"}
-SECRET = "local-quickstart-secret-change-me-0123456789"
 DATASET = "complete-journey"
 DATASET_FILE = ".decision-layer/demo-dataset.json"
 JOURNEY_ASSETS = tuple(
@@ -114,7 +117,8 @@ def require_managed(root: Path) -> None:
 def prepare(root: Path) -> Project:
     root = root.resolve()
     selected_dataset = dataset(root)
-    if root.exists() and any(entry.name != ".venv" for entry in root.iterdir()):
+    fresh = not root.exists() or all(entry.name == ".venv" for entry in root.iterdir())
+    if not fresh:
         require_managed(root)
         project = Project.find(root)
         from .upgrade import upgrade_empty_demo
@@ -146,7 +150,20 @@ def prepare(root: Path) -> Project:
     )
     # Persist the choice before copying assets so an interrupted first preparation
     # cannot be mistaken for a legacy project on the next start.
-    (root / DATASET_FILE).write_text(json.dumps({"dataset": selected_dataset}) + "\n")
+    dataset_file = root / DATASET_FILE
+    tutorial = fresh or (
+        dataset_file.is_file()
+        and json.loads(dataset_file.read_text()).get("tutorial", False)
+    )
+    dataset_file.write_text(
+        json.dumps({"dataset": selected_dataset, "tutorial": tutorial}) + "\n"
+    )
+    if (
+        tutorial
+        and selected_dataset == DATASET
+        and not campaign_tutorial.installed(project)
+    ):
+        campaign_tutorial.install(project)
     for relative, source in _asset_pairs(project, selected_dataset):
         destination = root / relative
         # These paths are managed sample files, never arbitrary user symlink targets.
@@ -159,44 +176,52 @@ def prepare(root: Path) -> Project:
     return project
 
 
-def require_docker() -> None:
-    if not shutil.which("docker"):
-        raise ValueError(
-            "Install Docker with Compose v2 and start it, then run decision-layer demo again."
-        )
-    for args in (["compose", "version"], ["info"]):
-        try:
-            result = subprocess.run(
-                ["docker", *args], capture_output=True, text=True, timeout=30
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError(
-                "Docker did not respond. Start Docker and try again."
-            ) from exc
-        if result.returncode:
-            raise ValueError(
-                "Docker with Compose v2 must be running and accessible. Start Docker, then run decision-layer demo again."
-            )
+def require_docker() -> LocalEngine:
+    return LocalEngine.discover()
 
 
-def compose(root: Path, cube_port: int, *args, check=True, capture_output=False):
+def compose(
+    root: Path,
+    cube_port: int,
+    *args,
+    check=True,
+    engine: LocalEngine | None = None,
+    containers: ContainerRuntime | None = None,
+):
     root = root.resolve()
     project = "decision-layer-demo-" + sha256(str(root).encode()).hexdigest()[:12]
+    engine = containers.engine if containers else engine
+    overlay = ["--file", str(containers.context / "compose.yaml")] if containers else []
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("DL_", "CUBE_", "ANALYTICA_", "COMPOSE_"))
+    }
+    environment["DL_DEMO_CUBE_PORT"] = str(cube_port)
+    if containers:
+        environment.update(
+            containers.environment(
+                "journey" if dataset(root) == DATASET else "quickstart"
+            )
+        )
     result = subprocess.run(
         [
             "docker",
+            *(["--context", engine.context] if engine else []),
             "compose",
+            "--env-file",
+            os.devnull,
             "--project-name",
             project,
             "--file",
             str(compose_file(root)),
+            *overlay,
             "--project-directory",
             str(compose_file(root).parent),
             *args,
         ],
         cwd=root,
-        env={**os.environ, "DL_DEMO_CUBE_PORT": str(cube_port)},
-        capture_output=capture_output,
+        env=environment,
         text=True,
     )
     if check and result.returncode:
@@ -206,24 +231,40 @@ def compose(root: Path, cube_port: int, *args, check=True, capture_output=False)
     return result
 
 
-def prepare_data(root: Path, cube_port: int) -> None:
+def prepare_data(root: Path, cube_port: int, containers: ContainerRuntime) -> None:
     """Load and independently verify the full archive before Cube starts."""
+    compose(
+        root,
+        cube_port,
+        "up",
+        "--detach",
+        "--wait",
+        "--wait-timeout",
+        "300",
+        "postgres",
+        containers=containers,
+    )
+    compose(
+        root,
+        cube_port,
+        "run",
+        "--rm",
+        "--no-deps",
+        "--entrypoint",
+        "python",
+        "app",
+        "-c",
+        "from decision_layer.demo.runtime import load_data; load_data()",
+        containers=containers,
+    )
+
+
+def load_data(root=Path("/project")) -> None:
+    """Run within the demo Compose network before its Cube and app start."""
     from .assets.journey.load import load
     from .assets.journey.verify import verify
 
-    compose(
-        root, cube_port, "up", "--detach", "--wait", "--wait-timeout", "300", "postgres"
-    )
-    result = compose(root, cube_port, "port", "postgres", "5432", capture_output=True)
-    address, separator, port = result.stdout.strip().rpartition(":")
-    if address != "127.0.0.1" or not separator or not port.isdecimal():
-        raise ValueError(
-            "The sample database must have one loopback-only published port."
-        )
-    _port(int(port))
-    database_url = (
-        f"postgresql://demo_loader:local-example-only@127.0.0.1:{port}/journey"
-    )
+    database_url = "postgresql://demo_loader:local-example-only@postgres:5432/journey"
     load(
         database_url,
         cache=root / ".decision-layer/source",
@@ -239,47 +280,26 @@ def prepare_data(root: Path, cube_port: int) -> None:
     )
 
 
-def server_environment(root: Path, cube_port: int) -> dict[str, str]:
-    # A demo must never inherit the user's real source, credentials or project.
-    environment = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("DL_", "CUBE_", "ANALYTICA_"))
-    }
-    environment.update(
-        {
-            "DL_DEPLOYMENT_MODE": "demo",
-            "DL_PROJECT_DIR": str(root),
-            "DL_DATABASE_URL": f"sqlite:///{root / '.decision-layer' / 'runs.db'}",
-            "DL_RECIPES_DIR": str(root / "recipes"),
-            "DL_METHOD_ASSETS_DIR": str(root / ".decision-layer" / "method-assets"),
-            "DL_ALLOW_SERVICE_CREDENTIALS": "true",
-            "DL_HTTP_ALLOWED_HOSTS": "localhost,127.0.0.1,::1",
-            "CUBE_API_URL": f"http://127.0.0.1:{cube_port}/cubejs-api/v1",
-            "CUBE_INSTANCE": "journey" if dataset(root) == DATASET else "quickstart",
-            "CUBE_AUTH_METHOD": "api_secret",
-            "CUBE_API_SECRET": SECRET,
-            "DL_LOCALE": os.environ.get("DL_LOCALE", "en"),
-        }
-    )
-    return environment
+def check_api(client) -> None:
+    response = client.get("/project", timeout=10)
+    if not response.is_success or response.json().get("path") != "/project":
+        raise ValueError("The demo Web console is not ready.")
 
 
-def wait_for_api(process, client, root: Path) -> None:
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise ValueError(
-                "The demo API stopped before it was ready. See the server output above."
-            )
-        try:
-            response = client.get("/project", timeout=2)
-            if response.is_success and response.json().get("path") == str(root):
-                return
-        except (httpx.HTTPError, ValueError):
-            pass
-        time.sleep(0.2)
-    raise ValueError("The demo API did not become ready within 60 seconds.")
+def verify_console(root=Path("/project")) -> None:
+    """Check the packaged console and compile the tutorial from inside the app."""
+    import asyncio
+
+    from ..methods.isolation import ensure_isolation_ready
+
+    asyncio.run(ensure_isolation_ready())
+    project = Project.find(root)
+    with httpx.Client(
+        base_url="http://127.0.0.1:8000/api", timeout=30, trust_env=False
+    ) as client:
+        check_api(client)
+        if campaign_tutorial.installed(project):
+            campaign_tutorial.seed_recipe(client, project)
 
 
 def _port(value) -> int:
@@ -300,9 +320,15 @@ def run_demo(action="start", *, directory=None, port=None, cube_port=None) -> in
     )
     if port == cube_port:
         raise ValueError("The Web/API port and Cube port must be different.")
-    require_docker()
+    engine = require_docker()
     if action == "stop":
-        compose(root, cube_port, "stop")
+        context_id = saved.get("runtime")
+        containers = None
+        if isinstance(context_id, str) and re.fullmatch(r"[a-f0-9]{20}", context_id):
+            context = root / ".decision-layer" / "runtime" / context_id
+            if (context / "compose.yaml").is_file():
+                containers = ContainerRuntime(root, engine, context, port)
+        compose(root, cube_port, "stop", engine=engine, containers=containers)
         print(f"Sample containers stopped. Data and Runs remain in {root}.")
         return 0
 
@@ -318,74 +344,78 @@ def run_demo(action="start", *, directory=None, port=None, cube_port=None) -> in
             f"Port {port} is unavailable. Run decision-layer demo --port <available-port>."
         ) from exc
     project = prepare(root)
+    token = prepare_mcp_token(root)
+    containers = ContainerRuntime(root, engine, prepare_context(root), port)
     config_path.write_text(
-        json.dumps({"port": port, "cube_port": cube_port}, indent=2) + "\n"
+        json.dumps(
+            {"port": port, "cube_port": cube_port, "runtime": containers.context.name},
+            indent=2,
+        )
+        + "\n"
     )
     print(
         f"Sample project: {root}\nMethods: {project.methods_dir}\nPreparing PostgreSQL and Cube. First startup downloads Docker images and sample data.",
         flush=True,
     )
-    process = None
     try:
+        compose(
+            root, cube_port, "build", "worker", "broker", "app", containers=containers
+        )
+        containers.pin_worker()
         if dataset(root) == DATASET:
-            prepare_data(root, cube_port)
-        compose(root, cube_port, "up", "--detach", "--wait", "--wait-timeout", "300")
-        process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "decision_layer.console:create_console",
-                "--factory",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-            ],
-            cwd=root,
-            env=server_environment(root, cube_port),
+            prepare_data(root, cube_port, containers)
+        compose(
+            root,
+            cube_port,
+            "up",
+            "--detach",
+            "--wait",
+            "--wait-timeout",
+            "300",
+            "cube",
+            "broker",
+            "app",
+            containers=containers,
         )
-        with httpx.Client(
-            base_url=f"http://127.0.0.1:{port}/api", timeout=150, trust_env=False
-        ) as client:
-            wait_for_api(process, client, root)
-            if dataset(root) == "synthetic":
-                from .legacy_replay import walkthrough as legacy_walkthrough
-
-                evidence = legacy_walkthrough(client)
-            else:
-                evidence = walkthrough(client)
-        (root / ".decision-layer" / "evidence.json").write_text(
-            json.dumps(evidence, indent=2) + "\n"
+        compose(
+            root,
+            cube_port,
+            "exec",
+            "-T",
+            "app",
+            "python",
+            "-c",
+            "from decision_layer.demo.runtime import verify_console; verify_console()",
+            containers=containers,
         )
         print(
-            f"\nAdmin: http://127.0.0.1:{port}/ui/recipes\nRuns:  http://127.0.0.1:{port}/ui/runs",
+            f"\nWeb: http://127.0.0.1:{port}/ui/recipes\nRuns: http://127.0.0.1:{port}/ui/runs"
+            f"\nMCP for your agent: {containers.mcp_command(token)}"
+            "\nConnect your agent and ask it to run the campaign comparison tutorial."
+            "\nPress Ctrl+C to stop sample containers. Data and Runs are kept.",
             flush=True,
         )
-        for month in (
-            key for key in ("january", "february", "march") if key in evidence
-        ):
-            print(
-                f"{month.title()}: http://127.0.0.1:{port}/ui/runs/{evidence[month]['id']}",
-                flush=True,
+        result = compose(
+            root, cube_port, "wait", "app", check=False, containers=containers
+        )
+        if result.returncode:
+            compose(
+                root,
+                cube_port,
+                "logs",
+                "--tail",
+                "40",
+                "app",
+                "broker",
+                check=False,
+                containers=containers,
             )
-        print(
-            "\nPress Ctrl+C to stop the server and sample containers; data and Runs are kept.",
-            flush=True,
-        )
-        return process.wait()
+        return result.returncode
     except KeyboardInterrupt:
         return 0
     except (httpx.HTTPError, RuntimeError) as exc:
         raise ValueError(
-            f"Sample walkthrough failed: {exc}. Data and Runs remain in {root}."
+            f"Sample services could not start: {exc}. Data and Runs remain in {root}."
         ) from exc
     finally:
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        compose(root, cube_port, "stop", check=False)
+        compose(root, cube_port, "stop", check=False, containers=containers)

@@ -1,6 +1,6 @@
 from pathlib import Path
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.dev import MethodSession
@@ -78,7 +78,7 @@ async def test_python_runs_in_server_worker():
 
 def test_skill_discovery_snapshots_and_non_execution(provider):
     settings = Settings(database_url='memory', allow_service_credentials=True, cube_api_secret='test-secret-at-least-32-characters', cube_service_groups=('ecommerce',))
-    with TestClient(create_app(settings, provider)) as client:
+    with AgentTestClient(create_app(settings, provider)) as client:
         guide = client.get('/methods/test.reference/guide').json()
         assert guide['enforcement'] == 'advisory' and len(guide['sha256']) == 64
         assert client.get('/method-guides/cube-query').json()['package_version']
@@ -112,7 +112,7 @@ async def test_mcp_loads_guide_and_forwards_snapshot_selection(monkeypatch):
         return {'implementation':'skill'} if path == '/methods/test.reference' else {'markdown':'guide'}
     monkeypatch.setattr(server, '_call', call)
     monkeypatch.setattr(server, 'METHODS', set())
-    assert (await server.describe_method('test.reference'))['guide']['markdown'] == 'guide'
+    assert (await server.get_method('test.reference'))['guide']['markdown'] == 'guide'
     await server.start_analysis('Question', goals=[], guide='test.reference')
     assert calls[-1][1]['json']['guide'] == 'test.reference'
 
@@ -124,7 +124,7 @@ def test_custom_python_method_api_and_recipe_ownership(provider, tmp_path):
     settings=Settings(database_url='memory', allow_service_credentials=True,
         cube_api_secret='test-secret-at-least-32-characters', cube_service_groups=('ecommerce',),
         method_modules=('examples.methods.authoring.plain_python',), recipes_dir=str(tmp_path))
-    with TestClient(create_app(settings, provider)) as client:
+    with AgentTestClient(create_app(settings, provider)) as client:
         assert client.get('/methods/workshop.rank').status_code == 200
         # The native alias 'value' can become a reusable Recipe primary metric.
         from tests.support.semantic import CAT
@@ -134,12 +134,15 @@ def test_custom_python_method_api_and_recipe_ownership(provider, tmp_path):
         assert response.status_code == 200, response.text
         assert response.json()['status'] == 'success', response.text
         assert client.post(f"/runs/{run['id']}:complete", json={"summary":"Ranked observed groups"}).status_code == 200
-        draft=client.post(f"/runs/{run['id']}/recipe",json={})
-        assert draft.status_code == 200, draft.text
-        assert draft.json()['semantic_scope']['primary_metric'] == RR
-        assert client.post('/recipes:validate',json=draft.json()).status_code == 200
-        assert client.get(f"/recipes/{draft.json()['name']}/edit").status_code == 200
-    with TestClient(create_app(Settings(database_url='memory'), provider)) as other:
+        proposed = client.get(f"/runs/{run['id']}/recipe-candidate")
+        assert proposed.status_code == 200, proposed.text
+        candidate = proposed.json()['recipe']
+        assert candidate['semantic_scope']['primary_metric'] == RR
+        assert client.post('/recipes:validate', json=candidate).status_code == 200
+        saved = client.put(f"/recipes/{candidate['name']}", json={'recipe': candidate})
+        assert saved.status_code == 200, saved.text
+        assert client.get(f"/recipes/{candidate['name']}/edit").json() == saved.json()
+    with AgentTestClient(create_app(Settings(database_url='memory'), provider)) as other:
         assert other.get('/methods/workshop.rank').status_code == 400
 
 
@@ -170,3 +173,53 @@ def reference_skill(monkeypatch):
     monkeypatch.setattr(registry, '_methods', dict(registry._methods))
     monkeypatch.setattr(registry, '_versions', dict(registry._versions))
     registry.register(skill)
+
+
+def test_inactive_ui_history_cannot_replace_deployed_files(tmp_path):
+    import json
+    from decision_layer.methods.assets import MethodAssets
+    from decision_layer.methods.registry import MethodRegistry
+    def text(version):
+        return f'---\nname: custom.instructions\nversion: {version}\ndescription: Check the period\n---\nCheck the selected period.'
+    registry = MethodRegistry()
+    deployed = SkillMethod(text('1.0.0'))
+    registry.register(deployed)
+    entry = {'name': 'custom.instructions', 'version': '1.0.1', 'implementation': 'skill', 'content': text('1.0.1')}
+    path = tmp_path/'published.json';path.write_text(json.dumps([entry]));before = path.read_bytes()
+    assets = MethodAssets(tmp_path, registry, activate_publications=False)
+    assert registry.get('custom.instructions') is deployed
+    assert registry.get('custom.instructions', '1.0.1').guide.markdown == deployed.guide.markdown
+    assert assets.history() == [entry] and path.read_bytes() == before
+
+
+def test_retirement_hides_managed_and_project_methods_without_removing_versions(cube_meta, tmp_path):
+    import json
+    from tests.support.semantic import FakeProvider
+
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    managed = "test.archived"
+    replacement = "analysis.metric_lookup"
+    content = (
+        f"---\nname: {managed}\nversion: 0.1.0\ndescription: Previous lookup\n"
+        "query_execution: true\n---\nRead the bound measure.\n"
+    )
+    (assets / "published.json").write_text(json.dumps([{
+        "name": managed, "version": "0.1.0", "implementation": "skill",
+        "content": content, "space": None,
+    }]))
+    marker = assets / "retired.json"
+    marker.write_text(json.dumps({managed: replacement, "analysis.drilldown": replacement}))
+    settings = Settings(
+        database_url="memory", method_assets_dir=str(assets),
+        allow_service_credentials=True, cube_api_secret="test-secret-at-least-32-characters",
+    )
+    with AgentTestClient(create_app(settings, FakeProvider(cube_meta))) as client:
+        assert {managed, "analysis.drilldown"}.isdisjoint(item["name"] for item in client.get("/methods").json())
+        names = {item["name"] for item in client.get("/tools").json()["tools"]}
+        assert replacement in names and {managed, "analysis.drilldown"}.isdisjoint(names)
+        assert client.get(f"/methods/{managed}?version=0.1.0").json()["retired_by"] == replacement
+
+    marker.unlink()
+    with AgentTestClient(create_app(settings, FakeProvider(cube_meta))) as client:
+        assert {managed, "analysis.drilldown"} <= {item["name"] for item in client.get("/methods").json()}

@@ -3,8 +3,7 @@ import type { Translate } from "@/lib/i18n";
 /** Recipe editor values and selectors, independent of React rendering. */
 import { ApiError, type Recipe, type RoleSpec, type SemanticObject } from "@/lib/api";
 
-export const blank = (): Recipe => ({ name: "", version: "1.0.0", description: "", status: "draft", mode: "pipeline", routing: { use_for: [], do_not_use_for: [] }, semantic_scope: { primary_metric: "", related_metrics: [], preferred_dimensions: [], required_filters: [] }, steps: [], allowed_methods: [], validators: [], limits: { max_steps: 12, max_queries: 30 } });
-export const bump = (version: string) => version.replace(/\d+$/, n => String(Number(n) + 1));
+export const blank = (): Recipe => ({ name: "", version: "1.0.0", description: "", status: "draft", mode: "pipeline", authoring: "natural", routing: { use_for: [], do_not_use_for: [] }, semantic_scope: { primary_metric: "", related_metrics: [], preferred_dimensions: [], required_filters: [] }, steps: [], allowed_methods: [], validators: [], limits: { max_steps: 12, max_queries: 30 } });
 export const refs = (value: unknown): string[] => Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
 export const newName = (metric: string) => `${metric.split("/").pop()?.replaceAll("_", "-") || "analysis"}-${crypto.randomUUID().slice(0, 6)}`;
 export const previewDates = (): [string, string] => {
@@ -47,4 +46,4 @@ export const roleLabels: Record<string, string> = {
   metric: "Analysis metric", related: "Related metrics", dimensions: "Breakdown order", conditions: "Comparison conditions",
   treatment: "Comparison subject", treatment_measure: "Comparison basis metric", entity: "Analysis unit",
 };
-export const parameterLabel = (name: string, t: Translate) => ({ filters: t("Query conditions"), subject: t("Comparison subject"), peers: t("Peer group conditions"), drill_path: t("Analysis scope"), granularity: t("Time unit"), vs_previous: t("Compare with the previous period of equal length"), top_n: t("Groups to show"), min_count: t("Minimum group count"), rank_by: t("Ranked by") } as Record<string, string>)[name] || name;
+export const parameterLabel = (name: string, t: Translate) => ({ filters: t("Query conditions"), subject: t("Comparison subject"), peers: t("Peer group conditions"), drill_path: t("Analysis scope"), granularity: t("Time unit"), vs_previous: t("Compare with the previous period of equal length"), top_n: t("Groups to show"), min_count: t("Minimum group count"), rank_by: t("Ranked by"), comparison_period: t("Comparison period"), comparison: t("Comparison period"), population: t("Population conditions") } as Record<string, string>)[name] || name;

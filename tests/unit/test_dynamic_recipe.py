@@ -189,6 +189,415 @@ def test_full_precision_ties_and_projection_validation():
         resolve({**source("groups"), "project": "sql"}, None, {"groups": result([10])})
 
 
+def shared_selection_recipe():
+    named = {"source": "selection", "name": "meeting_candidates"}
+    return Recipe(
+        name="shared-selection", version="1.0.0", description="Investigate the same candidate in two steps",
+        semantic_scope={"primary_metric": RR}, mode="pipeline",
+        selections={"meeting_candidates": source("groups", "filters")},
+        steps=[
+            PlanStep(id="groups", method="test.groups", bindings={"metric": RR, "dimensions": [CAT]}),
+            PlanStep(id="compare", method="test.filtered_rank", bindings={"value": RR, "group": CAT},
+                     params={"selected_filters": named}),
+            PlanStep(id="check", method="test.filtered_rank", bindings={"value": RR, "group": CAT},
+                     params={"selected_filters": [named, {"member": SELLER, "operator": "notEquals", "values": ["S99"]}]}),
+        ],
+    )
+
+
+@pytest.fixture
+def selection_registry():
+    from decision_layer.methods import DataInput, python_method
+    from examples.methods.authoring.plain_python import rank_groups
+
+    own = registry.copy()
+    own.register(python_method(rank_groups, name="test.filtered_rank", version="1.0.0", inputs={
+        "data": DataInput(measures=["value"], dimensions=["group"], filters_parameter="selected_filters"),
+    }))
+    return own
+
+
+async def test_shared_selection_round_trips_and_records_both_query_inputs(provider, tmp_path, selection_registry):
+    recipe = shared_selection_recipe()
+    store = RecipeStore(tmp_path, "cube", "local", registry=selection_registry)
+    store.save(recipe, None)
+    saved = store.get(recipe.name)
+    assert saved.selections == recipe.selections
+    assert saved.steps[1].params == recipe.steps[1].params
+    assert saved.steps[2].params == recipe.steps[2].params
+    assert [step.uses for step in saved.steps] == [[], ["groups"], ["groups"]]
+    engine = RunEngine(provider, store, MemoryRunStore(), registry=selection_registry)
+    try:
+        run = await engine.start(CREDS, CallerInfo(subject="analyst"), recipe=recipe.name,
+                                 question="Investigate the leading group twice", scope={"date_range": list(Q3)})
+        assert run.status == "completed"
+        expected = {"member": CAT, "operator": "equals", "values": ["A"]}
+        for consumer in run.steps[1:]:
+            assert consumer.step.params["selected_filters"][0] == expected
+            resolution = consumer.input_resolutions[0]
+            assert resolution["source"] == {"source": "selection", "name": "meeting_candidates"}
+            assert resolution["selection"]["step_id"] == "groups"
+            assert resolution["selection"]["output"] == "ranked_groups"
+        assert provider.calls == 3
+        assert candidate_from_run(run, [0, 1, 2], registry=selection_registry).recipe.selections == recipe.selections
+    finally:
+        engine.jobs.shutdown()
+
+
+async def test_shared_selection_uses_current_invocations_producer(provider, tmp_path, selection_registry):
+    from decision_layer.core.models import AnalysisGoal, RecipeSelection
+
+    recipe = shared_selection_recipe()
+    store = RecipeStore(tmp_path, "cube", "local", registry=selection_registry)
+    store.save(recipe, None)
+    engine = RunEngine(provider, store, MemoryRunStore(), registry=selection_registry)
+    caller = CallerInfo(subject="analyst")
+    try:
+        run = await engine.start(CREDS, caller, recipe=None, question="Explore then use the procedure",
+                                 goals=[AnalysisGoal(id="compare", description="Compare groups", semantic_refs=[RR])],
+                                 scope={"date_range": list(Q3)})
+        await engine.step(CREDS, caller, run.id, recipe.steps[0])
+        run = await engine.use_recipe(CREDS, caller, run.id, recipe.name,
+                                      RecipeSelection(reason="Reuse the comparison", goal_ids=["compare"]), {})
+        assert run.recipe_invocation.completed
+        assert [record.step.id for record in run.steps] == ["groups", "recipe_1_groups", "recipe_1_compare", "recipe_1_check"]
+        assert run.recipe_snapshot.selections["meeting_candidates"].step_id == "groups"
+        assert all(record.input_resolutions[0]["selection"]["step_id"] == "recipe_1_groups" for record in run.steps[2:])
+        promoted = candidate_from_run(run, [1, 2, 3], registry=selection_registry).recipe
+        assert promoted.selections["meeting_candidates"].step_id == "recipe_1_groups"
+    finally:
+        engine.jobs.shutdown()
+
+
+def test_shared_selection_rejects_unknown_forward_and_non_filter_references(selection_registry):
+    recipe = shared_selection_recipe()
+    validate_recipe(recipe, registry=selection_registry)
+
+    orphan = recipe.model_copy(update={"selections": {}})
+    with pytest.raises(RecipeEditError, match="declared in the Recipe"):
+        validate_recipe(orphan, registry=selection_registry)
+
+    later = recipe.model_copy(update={"steps": [recipe.steps[1], recipe.steps[0], recipe.steps[2]]})
+    with pytest.raises(RecipeEditError, match="earlier step"):
+        validate_recipe(later, registry=selection_registry)
+
+    wrong_type = recipe.model_copy(deep=True)
+    wrong_type.steps[1].params = {"descending": recipe.steps[1].params["selected_filters"]}
+    with pytest.raises(RecipeEditError, match="condition list"):
+        validate_recipe(wrong_type, registry=selection_registry)
+
+
+def test_shared_selection_never_widens_to_unfiltered_when_candidate_is_unavailable():
+    recipe = shared_selection_recipe()
+    named = recipe.steps[1].params["selected_filters"]
+    for earlier in (result([]), result([10], complete=False)):
+        with pytest.raises(UnresolvedExpression, match="no complete eligible selection"):
+            resolve(named, recipe, {"groups": earlier})
+    with pytest.raises(AmbiguousSelection):
+        resolve(named, recipe, {"groups": result([10, 10])})
+
+
+def agent_selection_recipe():
+    from decision_layer.core.models import StepSelectionSource
+
+    recipe = shared_selection_recipe()
+    recipe.steps[0].purpose = "Investigate a group other than the largest group."
+    recipe.selections["meeting_candidates"] = StepSelectionSource(
+        source="step", step_id="groups", output="ranked_groups", select="agent", project="filters",
+        label="Group to investigate",
+    )
+    return recipe
+
+
+def linked_rank_recipe(registry):
+    from decision_layer.methods import DataInput, python_method
+    from examples.methods.authoring.plain_python import rank_groups
+
+    required = python_method(rank_groups, name="test.required_filtered_rank", version="1.0.0", inputs={
+        "data": DataInput(measures=["value"], dimensions=["group"], filters_parameter="selected_filters"),
+    })
+    required.manifest.parameters["selected_filters"] = ParamSpec(type="filters", required=True)
+    registry.register(required)
+    recipe = shared_selection_recipe()
+    recipe.selections = {}
+    recipe.steps[1].method = "test.required_filtered_rank"
+    for step in recipe.steps[1:]:
+        step.uses = ["groups"]
+        step.params = {}
+    return recipe
+
+
+def natural_rank_recipe(registry):
+    recipe = linked_rank_recipe(registry)
+    for step in recipe.steps:
+        step.uses = []
+    recipe.steps[0].purpose = "Rank categories for the meeting."
+    recipe.steps[1].purpose = "Compare the chosen categories."
+    recipe.steps[2].purpose = "Inspect the same chosen @ecom_product.category_nm categories."
+    recipe.steps.append(recipe.steps[2].model_copy(update={"id": "inventory", "purpose": "Review inventory coverage."}))
+    return recipe
+
+
+async def test_purpose_only_handoff_uses_one_choice_and_keeps_independent_inventory_unfiltered(provider, tmp_path, selection_registry):
+    from decision_layer.core.models import AgentSelectionChoice
+
+    recipe = natural_rank_recipe(selection_registry)
+    store = RecipeStore(tmp_path, "cube", "local", registry=selection_registry)
+    store.save(recipe, None)
+    initial_yaml = next(tmp_path.glob("*.yaml")).read_text()
+    assert "selections:" not in initial_yaml and "uses:" not in initial_yaml
+    engine = RunEngine(provider, store, MemoryRunStore(), registry=selection_registry)
+    caller = CallerInfo(subject="analyst")
+    period = {"date_range": list(Q3), "filters": [{"member": SELLER, "operator": "notEquals", "values": ["S99"]}]}
+    try:
+        run = await engine.start(CREDS, caller, recipe=recipe.name, question="Prepare meeting", scope=period)
+        request = run.awaiting_wiring
+        assert request["step_id"] == "compare" and request["uses"][0]["step_id"] == "groups"
+        choice_name, details = next(iter(request["selections"].items()))
+        assert details["step_id"] == "groups" and details["output"] == "ranked_groups"
+        choice = AgentSelectionChoice(ranks=[2], reason="Investigate the second eligible category")
+        run, _ = await engine.step(CREDS, caller, run.id, PlanStep(id="compare", method="test.required_filtered_rank"),
+                                   selection_choices={choice_name: choice})
+        assert run.status == "completed" and not run.awaiting_wiring
+        assert len(run.recipe_invocation.selection_choices) == 1
+        assert not run.recipe_snapshot.selections and all(not step.uses for step in run.recipe_snapshot.steps)
+        for record in run.steps[1:3]:
+            recorded = record.input_resolutions[0]["selection"]
+            assert (recorded["step_id"], recorded["ranks"], recorded["reason"]) == ("groups", [2], choice.reason)
+            assert record.step.params["selected_filters"][0]["values"] == ["B"]
+        assert run.steps[3].step.bindings["group"] == CAT
+        assert run.steps[3].step.params["selected_filters"] == [] and not run.steps[3].input_resolutions
+        for attempt in run.query_attempts[1:3]:
+            assert {(item.member, item.operator, tuple(item.values)) for item in attempt.spec.filters} == {
+                (SELLER, "notEquals", ("S99",)), (CAT, "equals", ("B",)),
+            }
+        assert [item.member for item in run.query_attempts[3].spec.filters] == [SELLER]
+
+        promoted = candidate_from_run(run, [0, 1, 2, 3], registry=selection_registry).recipe
+        assert not promoted.selections and all(not step.uses for step in promoted.steps)
+        assert all("selected_filters" not in step.params for step in promoted.steps[1:3])
+        assert [step.purpose for step in promoted.steps] == [step.purpose for step in recipe.steps]
+        store.save(promoted, None)
+        promoted_yaml = next(tmp_path.glob(f"{promoted.name}*.yaml")).read_text()
+        assert "selections:" not in promoted_yaml and "uses:" not in promoted_yaml and choice_name not in promoted_yaml
+        with pytest.raises(RunPromotionError, match="Include the earlier steps"):
+            candidate_from_run(run, [1, 2, 3], registry=selection_registry)
+    finally:
+        engine.jobs.shutdown()
+
+
+async def test_linked_rank_without_recipe_selection_asks_once_and_keeps_scope(provider, tmp_path, selection_registry):
+    from decision_layer.core.models import AgentSelectionChoice
+
+    recipe = linked_rank_recipe(selection_registry)
+    store = RecipeStore(tmp_path, "cube", "local", registry=selection_registry)
+    store.save(recipe, None)
+    assert "selections:" not in next(tmp_path.glob("*.yaml")).read_text()
+    engine = RunEngine(provider, store, MemoryRunStore(), registry=selection_registry)
+    caller = CallerInfo(subject="analyst")
+    period = {"date_range": list(Q3), "filters": [{"member": SELLER, "operator": "notEquals", "values": ["S99"]}]}
+    try:
+        run = await engine.start(CREDS, caller, recipe=recipe.name, question="Prepare meeting", scope=period)
+        request = run.awaiting_wiring
+        assert request["step_id"] == "compare" and not request["open_inputs"]
+        selection, details = next(iter(request["selections"].items()))
+        assert details["step_id"] == "groups" and details["output"] == "ranked_groups"
+        assert not run.recipe_snapshot.selections and not run.recipe_snapshot.steps[1].params
+        choice = AgentSelectionChoice(ranks=[2], reason="Investigate the second eligible group")
+        run, _ = await engine.step(CREDS, caller, run.id, PlanStep(id="compare", method="test.required_filtered_rank"),
+                                   selection_choices={selection: choice})
+        assert run.status == "completed" and not run.awaiting_wiring
+        assert len(run.recipe_invocation.selection_choices) == 1 and not run.recipe_snapshot.selections
+        assert [record.input_resolutions[0]["selection"]["ranks"] for record in run.steps[1:]] == [[2], [2]]
+        assert [record.step.params["selected_filters"][0]["values"] for record in run.steps[1:]] == [["B"], ["B"]]
+        for attempt in run.query_attempts[1:]:
+            assert {(item.member, item.operator, tuple(item.values)) for item in attempt.spec.filters} == {
+                (SELLER, "notEquals", ("S99",)), (CAT, "equals", ("B",)),
+            }
+        promoted = candidate_from_run(run, [0, 1, 2], registry=selection_registry).recipe
+        assert not promoted.selections and all("selected_filters" not in step.params for step in promoted.steps[1:])
+        assert [step.uses for step in promoted.steps[1:]] == [["groups"], ["groups"]]
+        with pytest.raises(RunPromotionError, match="Include the earlier steps"):
+            candidate_from_run(run, [1, 2], registry=selection_registry)
+    finally:
+        engine.jobs.shutdown()
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+@pytest.mark.parametrize("purpose_only", [False, True])
+async def test_linked_rank_refuses_incomplete_or_ambiguous_route(provider, tmp_path, selection_registry, monkeypatch, ambiguous, purpose_only):
+    recipe = natural_rank_recipe(selection_registry) if purpose_only else linked_rank_recipe(selection_registry)
+    if ambiguous:
+        if not purpose_only:
+            recipe.steps[1].uses.append("another_ranking")
+        recipe.steps.insert(1, recipe.steps[0].model_copy(update={"id": "another_ranking"}))
+    else:
+        monkeypatch.setattr("tests.support.query_methods.MAX_GROUPS", 2)
+    store = RecipeStore(tmp_path, "cube", "local", registry=selection_registry)
+    store.save(recipe, None)
+    engine = RunEngine(provider, store, MemoryRunStore(), registry=selection_registry)
+    try:
+        run = await engine.start(CREDS, CallerInfo(subject="analyst"), recipe=recipe.name,
+                                 question="Prepare meeting", scope={"date_range": list(Q3)})
+        assert run.status == "failed" and run.awaiting_wiring is None
+        assert provider.calls == (2 if ambiguous else 1)
+        assert ("Multiple ranked" if ambiguous else "no complete eligible selection") in run.steps[-1].result.warnings[0]
+    finally:
+        engine.jobs.shutdown()
+
+
+@pytest.mark.parametrize("purpose_only", [False, True])
+async def test_linked_rank_reads_the_current_invocations_producer(provider, tmp_path, selection_registry, purpose_only):
+    from decision_layer.core.models import AgentSelectionChoice, AnalysisGoal, RecipeSelection
+
+    recipe = natural_rank_recipe(selection_registry) if purpose_only else linked_rank_recipe(selection_registry)
+    store = RecipeStore(tmp_path, "cube", "local", registry=selection_registry)
+    store.save(recipe, None)
+    engine = RunEngine(provider, store, MemoryRunStore(), registry=selection_registry)
+    caller = CallerInfo(subject="analyst")
+    try:
+        run = await engine.start(CREDS, caller, recipe=None, question="Explore then reuse",
+                                 goals=[AnalysisGoal(id="compare", description="Compare groups", semantic_refs=[RR])],
+                                 scope={"date_range": list(Q3)})
+        await engine.step(CREDS, caller, run.id, recipe.steps[0])
+        run = await engine.use_recipe(CREDS, caller, run.id, recipe.name,
+                                      RecipeSelection(reason="Use the saved procedure", goal_ids=["compare"]), {})
+        name, preview = next(iter(run.awaiting_wiring["selections"].items()))
+        assert preview["step_id"] == "recipe_1_groups"
+        done, _ = await engine.step(CREDS, caller, run.id,
+                                    PlanStep(id="recipe_1_compare", method="test.required_filtered_rank"),
+                                    selection_choices={name: AgentSelectionChoice(ranks=[1], reason="Inspect the leader")})
+        assert done.recipe_invocation.completed
+        assert done.recipe_invocation.selection_choices[name].step_id == "recipe_1_groups"
+        assert all(record.input_resolutions[0]["selection"]["step_id"] == "recipe_1_groups" for record in done.steps[2:4])
+    finally:
+        engine.jobs.shutdown()
+
+
+async def test_optional_only_or_explicit_filter_links_do_not_start_a_choice(provider, tmp_path, selection_registry):
+    recipe = linked_rank_recipe(selection_registry)
+    recipe.steps[1].params = {"selected_filters": []}
+    store = RecipeStore(tmp_path, "cube", "local", registry=selection_registry)
+    store.save(recipe, None)
+    engine = RunEngine(provider, store, MemoryRunStore(), registry=selection_registry)
+    try:
+        run = await engine.start(CREDS, CallerInfo(subject="analyst"), recipe=recipe.name,
+                                 question="Inspect context", scope={"date_range": list(Q3)})
+        assert run.status == "completed" and run.awaiting_wiring is None
+        assert not run.recipe_invocation.selection_choices
+        assert all(not record.input_resolutions for record in run.steps[1:])
+        assert provider.calls == 3
+    finally:
+        engine.jobs.shutdown()
+
+
+@pytest.mark.parametrize("purpose_only", [False, True])
+async def test_link_only_preview_pauses_and_resumes_with_no_stored_recipe_selection(provider, tmp_path, selection_registry, purpose_only):
+    from decision_layer.core.models import AgentSelectionChoice
+
+    recipe = natural_rank_recipe(selection_registry) if purpose_only else linked_rank_recipe(selection_registry)
+    engine = RunEngine(provider, RecipeStore(tmp_path, "cube", "local", registry=selection_registry),
+                       MemoryRunStore(), registry=selection_registry)
+    caller = CallerInfo(subject="analyst")
+    try:
+        run = await engine.preview(CREDS, caller, recipe, 1, {"date_range": list(Q3)}, origin="mcp")
+        assert run.awaiting_wiring and run.recipe_invocation
+        alias = next(iter(run.awaiting_wiring["selections"]))
+        done, _ = await engine.step(CREDS, caller, run.id, PlanStep(id="compare", method="test.required_filtered_rank"),
+                                    selection_choices={alias: AgentSelectionChoice(ranks=[1], reason="Check the leader")})
+        assert done.status == "completed" and not done.awaiting_wiring
+        assert [record.step.id for record in done.steps] == ["groups", "compare"]
+        assert not done.recipe_snapshot.selections
+    finally:
+        engine.jobs.shutdown()
+
+
+async def test_agent_selects_once_and_later_steps_reuse_the_recorded_candidates(provider, tmp_path, selection_registry):
+    from decision_layer.core.models import AgentSelectionChoice
+
+    recipe = agent_selection_recipe()
+    store = RecipeStore(tmp_path, "cube", "local", registry=selection_registry)
+    store.save(recipe, None)
+    saved = store.get(recipe.name)
+    assert "count" not in saved.selections["meeting_candidates"].model_dump(exclude_none=True)
+    engine = RunEngine(provider, store, MemoryRunStore(), registry=selection_registry)
+    caller = CallerInfo(subject="analyst")
+    try:
+        run = await engine.start(CREDS, caller, recipe=recipe.name, question="Review an eligible group",
+                                 scope={"date_range": list(Q3)})
+        assert provider.calls == 1
+        assert [record.step.id for record in run.steps] == ["groups"]
+        assert run.awaiting_wiring["step_id"] == "compare"
+        prompt = run.awaiting_wiring["selections"]["meeting_candidates"]
+        assert prompt["purpose"] == recipe.steps[0].purpose
+        assert [(item["rank"], item["path"][0]["value"]) for item in prompt["candidates"]] == [(1, "A"), (2, "B")]
+
+        step = PlanStep(id="compare", method="test.filtered_rank")
+        with pytest.raises(InvalidBinding, match="shared selections requested"):
+            await engine.step(CREDS, caller, run.id, step)
+        with pytest.raises(UnresolvedExpression, match="verified ranking"):
+            await engine.step(CREDS, caller, run.id, step, selection_choices={
+                "meeting_candidates": AgentSelectionChoice(ranks=[3], reason="Not a returned candidate"),
+            })
+        pending = await engine.store.get(run.id)
+        assert not pending.recipe_invocation.selection_choices
+        assert pending.awaiting_wiring["step_id"] == "compare"
+        assert provider.calls == 1
+
+        choice = AgentSelectionChoice(ranks=[2], reason="Investigate the eligible alternative")
+        run, _ = await engine.step(CREDS, caller, run.id, step, selection_choices={"meeting_candidates": choice})
+        selected = run.recipe_invocation.selection_choices["meeting_candidates"]
+        assert run.status == "completed" and run.awaiting_wiring is None
+        assert selected.candidates[0].path[0].value == "B"
+        assert selected.ranks == [2] and selected.reason == choice.reason
+        assert [record.step.params["selected_filters"][0]["values"] for record in run.steps[1:]] == [["B"], ["B"]]
+        assert [record.input_resolutions[0]["selection"]["ranks"] for record in run.steps[1:]] == [[2], [2]]
+        with pytest.raises(InvalidBinding, match="not waiting"):
+            await engine.step(CREDS, caller, run.id, step, selection_choices={"meeting_candidates": choice})
+
+        again = await engine.start(CREDS, caller, recipe=recipe.name, question="Review another week",
+                                   scope={"date_range": list(Q3)})
+        assert again.awaiting_wiring["step_id"] == "compare"
+        assert again.recipe_invocation.selection_choices == {}
+    finally:
+        engine.jobs.shutdown()
+
+
+async def test_preview_can_resume_at_agent_selection_without_running_later_steps(provider, tmp_path, selection_registry):
+    from decision_layer.core.models import AgentSelectionChoice
+
+    recipe = agent_selection_recipe()
+    engine = RunEngine(provider, RecipeStore(tmp_path, "cube", "local", registry=selection_registry),
+                       MemoryRunStore(), registry=selection_registry)
+    caller = CallerInfo(subject="analyst")
+    try:
+        run = await engine.preview(CREDS, caller, recipe, 1, {"date_range": list(Q3)}, origin="mcp")
+        assert run.recipe_invocation is not None and run.awaiting_wiring["step_id"] == "compare"
+        done, _ = await engine.step(CREDS, caller, run.id, PlanStep(id="compare", method="test.filtered_rank"),
+                                    selection_choices={"meeting_candidates": AgentSelectionChoice(ranks=[2], reason="Try the second group")})
+        assert done.status == "completed" and done.awaiting_wiring is None
+        assert [record.step.id for record in done.steps] == ["groups", "compare"]
+        assert provider.calls == 2
+    finally:
+        engine.jobs.shutdown()
+
+
+async def test_incomplete_agent_ranking_blocks_before_any_consumer_query(provider, tmp_path, selection_registry, monkeypatch):
+    recipe = agent_selection_recipe()
+    monkeypatch.setattr("tests.support.query_methods.MAX_GROUPS", 2)
+    store = RecipeStore(tmp_path, "cube", "local", registry=selection_registry)
+    store.save(recipe, None)
+    engine = RunEngine(provider, store, MemoryRunStore(), registry=selection_registry)
+    try:
+        run = await engine.start(CREDS, CallerInfo(subject="analyst"), recipe=recipe.name,
+                                 question="Review an eligible group", scope={"date_range": list(Q3)})
+        assert run.status == "failed" and not run.awaiting_wiring
+        assert "no complete eligible selection" in run.steps[-1].result.warnings[0]
+        assert provider.calls == 1
+    finally:
+        engine.jobs.shutdown()
+
+
 async def test_truncated_provider_population_refuses_selection(provider, tmp_path, monkeypatch):
     monkeypatch.setattr("tests.support.query_methods.MAX_GROUPS", 2)
     run = await execute(provider, tmp_path)

@@ -2,7 +2,7 @@
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.core.models import AnalysisGoal, GoalOutcome, PlanStep, RecipeSelection, RunConclusion, RunFinding
@@ -42,14 +42,14 @@ def test_delete_run_endpoint_preserves_registered_recipe(provider, tmp_path):
     settings = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="test-secret-at-least-32-characters",
                         cube_service_groups=("ecommerce",), database_url="memory", recipes_dir=str(tmp_path),
                         allow_service_credentials=True)
-    client = TestClient(create_app(settings, provider))
+    client = AgentTestClient(create_app(settings, provider))
     run = client.post("/runs", json={"question": "Inspect change", "scope": SCOPE}).json()
     result = client.post(f"/runs/{run['id']}/steps", json={"method": "test.series", "bindings": {"metric": RR}})
     assert result.status_code == 200
     assert client.post(f"/runs/{run['id']}:complete", json={"summary": "Done"}).status_code == 200
-    draft = client.post(f"/runs/{run['id']}/recipe", json={}).json()
-    assert draft["status"] == "draft"
-    assert client.post(f"/recipes/{draft['name']}/publish", json={"base_version": draft["version"]}).status_code == 200
+    candidate = client.get(f"/runs/{run['id']}/recipe-candidate").json()["recipe"]
+    response = client.put(f"/recipes/{candidate['name']}", json={"recipe": candidate})
+    assert response.status_code == 200, response.json()
     response = client.delete(f"/runs/{run['id']}")
     assert response.status_code == 204
     assert client.get(f"/runs/{run['id']}").status_code == 404
@@ -71,7 +71,7 @@ def test_registration_accepts_calculated_refusal_but_reexecution_still_refuses(p
     settings = Settings(cube_api_url="http://x", cube_instance="local",
                         cube_api_secret="test-secret-at-least-32-characters", database_url="memory",
                         recipes_dir=str(tmp_path), allow_service_credentials=True)
-    client = TestClient(create_app(settings, provider))
+    client = AgentTestClient(create_app(settings, provider))
     run = client.post("/runs", json={"question": "Compare the groups", "scope": SCOPE}).json()
     path = f"/runs/{run['id']}"
     step = client.post(path + "/steps", json={"method": "test.series", "purpose": "Check comparison",
@@ -80,46 +80,46 @@ def test_registration_accepts_calculated_refusal_but_reexecution_still_refuses(p
     assert client.post(path + ":complete", json={"summary": "Not comparable"}).status_code == 200
     candidate = client.get(path + "/recipe-candidate", params={"indices": 0})
     assert candidate.status_code == 200, candidate.json()
-    response = client.post(path + "/recipe", json={})
-    assert response.status_code == 200, response.json()
-    recipe = response.json()
+    recipe = candidate.json()["recipe"]
     assert len(recipe["steps"]) == 1
-    assert client.post(path + "/recipe").json() == recipe
-    recipe = client.post(f"/recipes/{recipe['name']}/publish", json={"base_version": recipe["version"]}).json()
+    assert client.get("/recipes").json() == []
+    saved = client.put(f"/recipes/{recipe['name']}", json={"recipe": recipe})
+    assert saved.status_code == 200, saved.json()
     replay = client.post("/runs", json={"recipe": recipe["name"], "scope": SCOPE}).json()
     assert replay["steps"][0]["result"]["status"] == "refused", replay
     assert client.get(path).json()["steps"][0]["result"]["status"] == "refused"
 
 
-def test_one_click_registration_replays_settings_and_is_idempotent(provider, tmp_path):
+def test_run_candidate_is_read_only_and_saved_recipe_replays_settings(provider, tmp_path):
     settings = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="test-secret-at-least-32-characters",
                         cube_service_groups=("ecommerce",), database_url="memory", recipes_dir=str(tmp_path),
                         allow_service_credentials=True)
-    client = TestClient(create_app(settings, provider))
+    client = AgentTestClient(create_app(settings, provider))
     scope = {**SCOPE, "time_dimension": "cube://local/ecom_order/order_dt",
              "filters": [{"member": CAT, "operator": "equals", "values": ["A"]}]}
     source = client.post("/runs", json={"question": "Which groups are highest?", "scope": scope}).json()
-    endpoint = f"/runs/{source['id']}/recipe"
-    assert client.post(endpoint).status_code == 422
+    endpoint = f"/runs/{source['id']}/recipe-candidate"
+    assert client.get(endpoint).status_code == 422
     result = client.post(f"/runs/{source['id']}/steps", json={"method": "test.groups", "purpose": "Inspect groups",
         "bindings": {"metric": RR, "dimensions": [CAT]}, "params": {"top_n": 5, "min_count": 10}})
     assert result.json()["status"] == "success", result.json()
     source = client.post(f"/runs/{source['id']}:complete", json={"summary": "Reviewed"}).json()
-    response = client.post(endpoint)
+    response = client.get(endpoint)
     assert response.status_code == 200, response.json()
-    recipe = response.json()
+    recipe = response.json()["recipe"]
     assert recipe["status"] == "draft"
     assert recipe["steps"][0]["params"] == source["steps"][0]["step"]["params"]
     assert not recipe["steps"][0]["purpose"]
     assert recipe["source_question"] is None
     assert recipe["steps"][0]["method_version"] == "2.0.0"
     assert recipe["semantic_scope"]["required_filters"] == []
-    assert recipe["default_scope"]["date_range"] is None
-    assert client.post(endpoint, json={"reviewed": True}).status_code == 422
-    assert client.post(endpoint, json={}).json() == recipe
+    assert (recipe["default_scope"] or {}).get("date_range") is None
+    assert client.get(endpoint).json() == response.json()
     assert client.get("/recipes").json() == []
-    recipe = client.post(f"/recipes/{recipe['name']}/publish", json={"base_version": recipe["version"]}).json()
-    assert recipe["status"] == "published" and recipe["version"] == "1.0.1"
+    saved = client.put(f"/recipes/{recipe['name']}", json={"recipe": recipe})
+    assert saved.status_code == 200, saved.json()
+    recipe = saved.json()
+    assert recipe["status"] == "published" and recipe["version"] == "1.0.0"
     assert len(client.get("/recipes").json()) == 1
     replay = client.post("/runs", json={"recipe": recipe["name"], "scope": scope}).json()
     assert replay["status"] == "completed", replay
@@ -129,16 +129,16 @@ def test_one_click_registration_replays_settings_and_is_idempotent(provider, tmp
     assert replay["steps"][0]["result"]["provenance"]["queries"][0]["native_query"] == source["steps"][0]["result"]["provenance"]["queries"][0]["native_query"]
     cleared = client.post("/runs", json={"recipe": recipe["name"], "scope": {"date_range": None}}).json()
     assert cleared["plan"]["scope"]["date_range"] is None
-    recipe["version"] = "1.0.2"
+    recipe["version"] = "1.0.1"
     recipe["steps"][0]["method_version"] = "0.0.0"
     # An unavailable pin is rejected during authoring; it cannot replace the valid published Recipe.
-    assert client.put(f"/recipes/{recipe['name']}", json={"recipe": recipe, "base_version": "1.0.1"}).status_code == 422
-    assert client.get(f"/recipes/{recipe['name']}").json()["version"] == "1.0.1"
-    assert client.delete(f"/recipes/{recipe['name']}?base_version=1.0.0").status_code == 409
-    assert client.delete(f"/recipes/{recipe['name']}?base_version=1.0.1").status_code == 204
+    assert client.put(f"/recipes/{recipe['name']}", json={"recipe": recipe, "base_version": "1.0.0"}).status_code == 422
+    assert client.get(f"/recipes/{recipe['name']}").json()["version"] == "1.0.0"
+    assert client.delete(f"/recipes/{recipe['name']}?base_version=0.9.0").status_code == 404
+    assert client.delete(f"/recipes/{recipe['name']}?base_version=1.0.0").status_code == 204
     assert client.get("/recipes").json() == []
     assert client.get(f"/runs/{source['id']}").json() == source
-    assert client.get(f"/runs/{replay['id']}").json()["recipe_snapshot"]["version"] == "1.0.1"
+    assert client.get(f"/runs/{replay['id']}").json()["recipe_snapshot"]["version"] == "1.0.0"
     assert client.post("/runs", json={"recipe": recipe["name"]}).status_code == 404
 
 
@@ -271,7 +271,7 @@ def test_mcp_rest_execution_cannot_bypass_question_run_contract(provider, tmp_pa
     settings = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="test-secret-at-least-32-characters",
                         cube_service_groups=("ecommerce",), database_url="memory", recipes_dir=str(tmp_path),
                         allow_service_credentials=True)
-    client = TestClient(create_app(settings, provider), headers={"X-Decision-Layer-Client": "mcp"})
+    client = AgentTestClient(create_app(settings, provider), headers={"X-Decision-Layer-Client": "mcp"})
     denied = client.post("/methods/test.series:run", json={"bindings": {"metric": RR}, "scope": SCOPE})
     assert denied.status_code == 422 and denied.json()["error"]["code"] == "ANALYSIS_CONTRACT_REQUIRED"
     assert client.get("/runs").json() == []
@@ -281,11 +281,10 @@ def test_mcp_rest_execution_cannot_bypass_question_run_contract(provider, tmp_pa
     assert client.post(path + "/steps", json={"method": "test.series", "bindings": {"metric": RR}}).status_code == 422
     assert client.post(path + "/steps", json={"method": "test.series", "goal_ids": ["answer"], "purpose": "Check change", "bindings": {"metric": RR}}).status_code == 200
     assert client.post(path + ":complete", json={"summary": "Done"}).status_code == 422
-    assert client.post(path + "/recipe").status_code == 422
+    assert client.get(path + "/recipe-candidate").status_code == 422
     assert client.get(path).json()["status"] == "open"
     assert client.post(path + ":complete", json={"conclusion": {"answer": "Reviewed", "findings": [{"text": "Change result", "step_indices": [0]}], "goal_outcomes": [outcome.model_dump(mode="json") for outcome in MCP_OUTCOMES]}}).status_code == 200
-    assert client.post(path + "/recipe", json={"reviewed": True}).status_code == 422
-    assert client.post(path + "/recipe", json={}).json()["status"] == "draft"
+    assert client.get(path + "/recipe-candidate").json()["recipe"]["status"] == "draft"
     assert len(client.get("/runs").json()) == 1
 
 
@@ -310,7 +309,7 @@ async def test_structured_conclusion_and_distinct_authors_survive_storage(provid
 def test_rest_conclusion_contract_and_attribution_do_not_enter_recipe(provider, tmp_path):
     settings = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="test-secret-at-least-32-characters",
                         cube_service_groups=("ecommerce",), database_url="memory", recipes_dir=str(tmp_path), allow_service_credentials=True)
-    client = TestClient(create_app(settings, provider))
+    client = AgentTestClient(create_app(settings, provider))
     author = {"client_name": "example-client", "model_id": "explicit-model"}
     run = client.post("/runs", json={"question": "Inspect change", "scope": SCOPE, "author": author}).json()
     path = f"/runs/{run['id']}"
@@ -470,7 +469,7 @@ def test_api_runs(provider):
     s = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="s",
                  cube_service_groups=("ecommerce",), database_url="memory", recipes_dir=str(REPO_RECIPES),
                  allow_service_credentials=True)
-    c = TestClient(create_app(s, provider))
+    c = AgentTestClient(create_app(s, provider))
     assert {r["name"] for r in c.get("/recipes").json()} >= {"return-rate-investigation", "sales-change-diagnosis"}
     run = c.post("/runs", json={"recipe": "return-rate-investigation", "question": "왜?", "scope": SCOPE},
                  headers={"X-Decision-Layer-Client": "web"}).json()
@@ -523,7 +522,7 @@ method_parameters:
     settings = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="s",
                         cube_service_groups=("ecommerce",), database_url="memory", recipes_dir=str(recipes_dir),
                         allow_service_credentials=True)
-    client = TestClient(create_app(settings, provider))
+    client = AgentTestClient(create_app(settings, provider))
     run = client.post("/runs", json={"recipe": "governed-trend", "scope": SCOPE}).json()
     bad = client.post(f"/runs/{run['id']}/steps", json={"method": "test.series", "bindings": {"metric": RR},
                                                       "params": {"granularity": "month"}})
@@ -540,16 +539,15 @@ def test_api_previews_an_unsaved_recipe_without_publishing_it(provider):
     settings = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="s",
                         cube_service_groups=("ecommerce",), database_url="memory", recipes_dir=str(REPO_RECIPES),
                         allow_service_credentials=True)
-    client = TestClient(create_app(settings, provider))
+    client = AgentTestClient(create_app(settings, provider))
     original = RecipeStore(REPO_RECIPES, "cube", "local").get("return-rate-drilldown")
     draft = original.model_copy(update={"name": "preview-only", "description": "Unsaved preview"})
-    response = client.post("/recipes:preview", json={"recipe": draft.model_dump(mode="json"),
-                                                      "step_index": 1, "scope": SCOPE},
-                           headers={"X-Decision-Layer-Client": "web"})
+    request = {"recipe": draft.model_dump(mode="json"), "step_index": 1, "scope": SCOPE}
+    response = client.post("/recipes:preview", json=request)
     assert response.status_code == 200
     run = response.json()
     assert run["preview"] and run["recipe_snapshot"]["name"] == "preview-only"
-    assert run["origin"] == "web"
+    assert run["origin"] == "api"
     assert len(run["steps"]) == 2 and run["steps"][1]["result"]["provenance"]["queries"]
     assert "preview-only" not in {item["name"] for item in client.get("/recipes").json()}
 

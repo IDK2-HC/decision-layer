@@ -4,7 +4,7 @@ from dataclasses import replace
 import importlib.util
 import time
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.core.models import PlanStep, Recipe, SemanticScope
@@ -68,7 +68,7 @@ def test_rest_input_maps_normalize_to_recorded_canonical_bindings(monkeypatch):
     scenario = next(item for item in scenarios() if item.name == "by_group")
     provider = scenario.provider()
     settings = Settings(cube_api_url="http://fixture", cube_api_secret="fixture", database_url="memory", allow_service_credentials=True)
-    with TestClient(create_app(settings, provider)) as client:
+    with AgentTestClient(create_app(settings, provider)) as client:
         response = client.post("/methods/example.group_metric:run", json={
             "measures": scenario.arguments["measures"], "dimensions": scenario.arguments["dimensions"],
             "params": {"limit": 3}, "scope": {"date_range": list(FEB), "time_dimension": DATE}})

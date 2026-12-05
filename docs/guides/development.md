@@ -6,7 +6,7 @@ covers changes to Decision Layer itself. Use Python 3.11+ and Node.js 22.
 ## Install and run
 
 ```bash
-git clone https://github.com/haechangcho/decision-layer.git
+git clone https://github.com/IDK2-HC/decision-layer.git
 cd decision-layer
 make setup
 make setup-web
@@ -56,13 +56,13 @@ PLAYWRIGHT_BASE_URL=http://127.0.0.1:5210 npm run test:e2e
 ```
 
 Browser tests mock API responses. For live data integration, use the
-[Complete Journey example](https://github.com/haechangcho/decision-layer/tree/main/examples/complete-journey).
+[Complete Journey example](https://github.com/IDK2-HC/decision-layer/tree/main/examples/complete-journey).
 
 ## Submit your change
 
 Run `make format-methods` and include relevant test results in your PR. Include
 screenshots for screen changes and inputs with expected results for analysis changes.
-See [CONTRIBUTING.md](https://github.com/haechangcho/decision-layer/blob/main/CONTRIBUTING.md)
+See [CONTRIBUTING.md](https://github.com/IDK2-HC/decision-layer/blob/main/CONTRIBUTING.md)
 for issue reports and review expectations.
 
 ## UI layout verification
@@ -70,7 +70,7 @@ for issue reports and review expectations.
 Run `npm --prefix web run test:e2e -- ui-layout-audit.spec.ts` with the local
 Web server running. The console audit covers 1440px desktop, 817px compact
 and 390px mobile layouts with controlled API fixtures. It checks the five main
-pages, Method/Recipe details, navigation, long names, query/SQL insets,
+pages, Method/Recipe details, navigation, shared-login chrome, long names, query/SQL insets,
 local code scrolling, copy feedback and modal focus/escape behavior. Existing
 product scenarios also cover loading, empty, denied, retry, Recipe editing and
 Run evidence flows.

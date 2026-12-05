@@ -2,7 +2,7 @@
 
 from importlib.resources import files
 import json
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +11,7 @@ import yaml
 
 from decision_layer.cli import main
 from decision_layer.demo import runtime
+from decision_layer.project_scaffold import init_project
 from tests.support.projects import legacy_project
 
 
@@ -40,7 +41,7 @@ def test_sample_resources_and_rerun_preserve_runs_and_methods(tmp_path):
     compose = yaml.safe_load(runtime.compose_file(root).read_text())
     assert set(compose["services"]) == {"postgres", "cube"}
     assert "build" not in compose["services"]["cube"]
-    assert compose["services"]["postgres"]["ports"] == ["127.0.0.1::5432"]
+    assert "ports" not in compose["services"]["postgres"]
     assert (
         "journey_postgres:/var/lib/postgresql/data"
         in compose["services"]["postgres"]["volumes"]
@@ -93,18 +94,27 @@ def test_demo_environment_excludes_real_source_credentials_and_project(
         "ANALYTICA_CUBE_URL",
     ):
         monkeypatch.setenv(key, "real-company-configuration")
-    environment = runtime.server_environment(tmp_path, 4410)
-    assert environment["CUBE_API_URL"] == "http://127.0.0.1:4410/cubejs-api/v1"
-    assert environment["CUBE_API_SECRET"] == runtime.SECRET
-    assert environment["DL_PROJECT_DIR"] == str(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        runtime.subprocess,
+        "run",
+        lambda *args, **kwargs: calls.append((args, kwargs))
+        or SimpleNamespace(returncode=0),
+    )
+    containers = runtime.ContainerRuntime(
+        tmp_path,
+        runtime.LocalEngine("test-engine", "/var/run/docker.sock"),
+        tmp_path / "runtime",
+        8420,
+    )
+    runtime.compose(tmp_path, 4410, "up", "app", containers=containers)
+    environment = calls[0][1]["env"]
+    assert environment["DL_DEMO_ROOT"] == str(tmp_path)
+    assert environment["DL_DEMO_INSTANCE"] == "journey"
+    assert environment["DL_DEMO_WEB_PORT"] == "8420"
     assert not any(
         value == "real-company-configuration" for value in environment.values()
     )
-    assert (
-        environment["DL_DATABASE_URL"]
-        == f"sqlite:///{tmp_path / '.decision-layer' / 'runs.db'}"
-    )
-    assert environment["DL_ALLOW_SERVICE_CREDENTIALS"] == "true"
 
 
 def test_compose_is_scoped_to_one_demo_and_keeps_volumes(monkeypatch, tmp_path):
@@ -118,7 +128,10 @@ def test_compose_is_scoped_to_one_demo_and_keeps_volumes(monkeypatch, tmp_path):
     for root in (tmp_path / "first", tmp_path / "second"):
         runtime.compose(root, 4410, "stop")
     commands = [call[0][0] for call in calls]
-    assert commands[0][3] != commands[1][3]
+    assert (
+        commands[0][commands[0].index("--project-name") + 1]
+        != commands[1][commands[1].index("--project-name") + 1]
+    )
     assert all(
         command[-1] == "stop" and "--volumes" not in command for command in commands
     )
@@ -136,13 +149,11 @@ def test_stop_uses_saved_configuration_without_starting_an_api(monkeypatch, tmp_
         runtime, "compose", lambda *args, **kwargs: calls.append((args, kwargs))
     )
     assert runtime.run_demo("stop", directory=tmp_path) == 0
-    assert calls == [((tmp_path, 4450, "stop"), {})]
+    assert calls == [((tmp_path, 4450, "stop"), {"engine": None, "containers": None})]
 
 
-@pytest.mark.parametrize("failure", ["interrupt", "query_error", "startup_error"])
-def test_startup_failure_or_interrupt_stops_only_its_child_and_sample_services(
-    monkeypatch, tmp_path, failure
-):
+@pytest.mark.parametrize("failure", ["interrupt", "seed_error", "startup_error", None])
+def test_startup_checks_worker_and_seeds_only_a_recipe(monkeypatch, tmp_path, failure):
     console = tmp_path / "installed" / "static"
     console.mkdir(parents=True)
     (console / "index.html").write_text("<html>packaged console</html>")
@@ -155,61 +166,74 @@ def test_startup_failure_or_interrupt_stops_only_its_child_and_sample_services(
     )
     directory = tmp_path / "sample"
     calls = []
-
-    class Process:
-        alive = True
-
-        def poll(self):
-            return None if self.alive else 0
-
-        def terminate(self):
-            calls.append("terminate")
-            self.alive = False
-
-        def wait(self, **kwargs):
-            return 0
-
-    process = Process()
-    monkeypatch.setattr(runtime, "require_docker", lambda: None)
+    monkeypatch.setattr(
+        runtime,
+        "require_docker",
+        lambda: runtime.LocalEngine("local", "/var/run/docker.sock"),
+    )
     monkeypatch.setattr(runtime, "prepare_data", lambda *args: None)
+    monkeypatch.setattr(runtime, "prepare_context", lambda root: root / "built-runtime")
+    monkeypatch.setattr(
+        runtime.ContainerRuntime, "pin_worker", lambda *args: calls.append("pin")
+    )
+    monkeypatch.setattr(runtime, "socket", SimpleNamespace(socket=MagicMock()))
+    monkeypatch.setattr(runtime, "check_api", lambda *args: calls.append("ready"))
+    monkeypatch.setattr(
+        "decision_layer.methods.isolation.ensure_isolation_ready", AsyncMock()
+    )
 
     def compose(*args, **kwargs):
-        calls.append(("compose", args[2:]))
+        calls.append(args[2])
         if failure == "startup_error" and args[2] == "up":
             raise ValueError("container startup failed")
+        if args[2] == "exec":
+            assert args[3:7] == ("-T", "app", "python", "-c")
+            assert args[7].endswith("verify_console()")
+            runtime.verify_console(directory)
+        if failure == "interrupt" and args[2] == "wait":
+            raise KeyboardInterrupt
+        return SimpleNamespace(returncode=0)
+
+    def seed(client, project):
+        calls.append("seed")
+        if failure == "seed_error":
+            raise RuntimeError("failed to save seed")
 
     monkeypatch.setattr(runtime, "compose", compose)
-    monkeypatch.setattr(runtime, "socket", SimpleNamespace(socket=MagicMock()))
-    monkeypatch.setattr(runtime.subprocess, "Popen", lambda *args, **kwargs: process)
-    monkeypatch.setattr(runtime, "wait_for_api", lambda *args: None)
-
-    def walkthrough(client):
-        raise (
-            KeyboardInterrupt
-            if failure == "interrupt"
-            else RuntimeError("query failed")
-        )
-
-    monkeypatch.setattr(runtime, "walkthrough", walkthrough)
-    if failure == "interrupt":
-        assert runtime.run_demo(directory=directory, port=54321) == 0
-    else:
-        with pytest.raises(ValueError, match="startup failed|walkthrough failed"):
+    monkeypatch.setattr(runtime.campaign_tutorial, "installed", lambda *args: True)
+    monkeypatch.setattr(runtime.campaign_tutorial, "seed_recipe", seed)
+    if failure in {"seed_error", "startup_error"}:
+        with pytest.raises(ValueError, match="startup failed|failed to save seed"):
             runtime.run_demo(directory=directory, port=54321)
-    assert calls[-1] == ("compose", ("stop",))
-    assert ("terminate" in calls) == (failure != "startup_error")
+    else:
+        assert runtime.run_demo(directory=directory, port=54321) == 0
+    assert calls[:3] == ["build", "pin", "up"]
+    if failure != "startup_error":
+        assert calls[3:6] == ["exec", "ready", "seed"]
+    assert calls[-1] == "stop"
+    assert not (directory / ".decision-layer/evidence.json").exists()
+    assert (directory / ".decision-layer/mcp-token").stat().st_mode & 0o777 == 0o600
 
 
-def test_api_startup_failure_does_not_query_another_server(tmp_path):
-    with pytest.raises(ValueError, match="stopped before it was ready"):
-        runtime.wait_for_api(SimpleNamespace(poll=lambda: 1), None, tmp_path)
+def test_api_startup_rejects_another_server():
+    client = SimpleNamespace(
+        get=lambda *args, **kwargs: SimpleNamespace(
+            is_success=True,
+            json=lambda: {"path": "/different"},
+        )
+    )
+    with pytest.raises(ValueError, match="not ready"):
+        runtime.check_api(client)
 
 
 def test_missing_docker_fails_before_creating_a_sample(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(runtime.shutil, "which", lambda name: None)
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr(runtime.subprocess, "run", unavailable)
     directory = tmp_path / "sample"
     assert main(["demo", "--directory", str(directory)]) == 1
-    assert "Install Docker" in capsys.readouterr().err
+    assert "Start a local Docker engine" in capsys.readouterr().err
     assert not directory.exists()
 
 
@@ -224,8 +248,6 @@ def test_invalid_ports_do_not_start_services(monkeypatch, tmp_path, port, cube_p
 
 
 def legacy_demo(root):
-    from decision_layer.project_scaffold import init_project
-
     project = legacy_project(root, empty=True)
     (root / runtime.MARKER).write_text(json.dumps(runtime.OWNER))
     (root / "decision-layer.yaml").write_text("config_version: 1\nname: sample_shop\n")
@@ -276,9 +298,12 @@ def test_old_empty_demo_gains_editable_methods_once_and_preserves_history(tmp_pa
     assert metadata["project"]["optional-dependencies"]["test"]
     target = configured_registry(Settings(project_dir=str(root)))
     assert len(target.manifests()) == 4
-    assert all(item.version == ("2.2.0" if item.implementation == "skill" else "2.1.0")
-               for item in target.manifests())
+    assert all(
+        item.version == ("2.2.0" if item.implementation == "skill" else "2.1.0")
+        for item in target.manifests()
+    )
     from decision_layer.methods import InvalidBinding
+
     with pytest.raises(InvalidBinding):
         target.get("stats.regression_adjustment", "1.1.0")
     source = project.methods_dir / "ols" / "method.py"
@@ -332,8 +357,6 @@ def test_upgrade_preserves_custom_project_dependencies(tmp_path):
 
 
 def test_upgrade_does_not_fill_an_explicitly_empty_project(tmp_path):
-    from decision_layer.project_scaffold import init_project
-
     project = init_project(tmp_path / "sample", "sample_shop", empty=True)
     (project.root / runtime.MARKER).write_text(json.dumps(runtime.OWNER))
     runtime.prepare(project.root)
@@ -403,8 +426,6 @@ def test_default_demo_does_not_reuse_the_old_global_project(tmp_path, monkeypatc
 
 
 def test_legacy_demo_keeps_original_dataset_volume_and_semantic_refs(tmp_path):
-    from decision_layer.project_scaffold import init_project
-
     root = tmp_path / "old"
     project = legacy_project(root)
     (root / runtime.MARKER).write_text(json.dumps(runtime.OWNER))
@@ -419,7 +440,7 @@ def test_legacy_demo_keeps_original_dataset_volume_and_semantic_refs(tmp_path):
     assert not config["services"]["postgres"].get("ports")
     assert (root / "cube/model/sales.yml").is_file()
     assert not (root / "journey").exists()
-    assert runtime.server_environment(root, 4410)["CUBE_INSTANCE"] == "quickstart"
+    assert not runtime.campaign_tutorial.installed(project)
     runtime.prepare(root)
     assert original.read_text().endswith("# user modification\n")
 
@@ -446,19 +467,41 @@ def test_interrupted_asset_copy_retains_new_dataset_choice(tmp_path, monkeypatch
     assert (root / runtime.DEMO_DIR / "NOTICE.md").is_file()
 
 
-@pytest.mark.parametrize(
-    "published",
-    ["0.0.0.0:54321", "[::]:54321", "127.0.0.1:123\n127.0.0.1:456", "127.0.0.1:0"],
-)
-def test_importer_refuses_nonlocal_or_ambiguous_database_port(
-    tmp_path, monkeypatch, published
-):
+def test_importer_only_runs_on_project_compose_network(tmp_path, monkeypatch):
     runtime.prepare(tmp_path)
+    calls = []
+    containers = object()
     monkeypatch.setattr(
-        runtime, "compose", lambda *args, **kwargs: SimpleNamespace(stdout=published)
+        runtime, "compose", lambda *args, **kwargs: calls.append((args, kwargs))
     )
-    with pytest.raises(ValueError, match="loopback|Ports"):
-        runtime.prepare_data(tmp_path, 4410)
+    runtime.prepare_data(tmp_path, 4410, containers)
+    assert calls[0] == (
+        (
+            tmp_path,
+            4410,
+            "up",
+            "--detach",
+            "--wait",
+            "--wait-timeout",
+            "300",
+            "postgres",
+        ),
+        {"containers": containers},
+    )
+    args, kwargs = calls[1]
+    assert args[2:-1] == (
+        "run",
+        "--rm",
+        "--no-deps",
+        "--entrypoint",
+        "python",
+        "app",
+        "-c",
+    )
+    assert args[-1].endswith("load_data()")
+    assert kwargs == {"containers": containers}
+    config = yaml.safe_load(runtime.compose_file(tmp_path).read_text())
+    assert "ports" not in config["services"]["postgres"]
 
 
 def test_source_cache_symlink_is_not_written(tmp_path):
@@ -481,18 +524,13 @@ def test_full_import_uses_ignored_cache_and_writes_verified_reference(
     runtime.prepare(tmp_path)
     calls = []
     monkeypatch.setattr(
-        runtime,
-        "compose",
-        lambda *args, **kwargs: SimpleNamespace(stdout="127.0.0.1:54321\n"),
-    )
-    monkeypatch.setattr(
         load, "load", lambda *args, **kwargs: calls.append((args, kwargs))
     )
     reference = {"households": 2500, "tables": {"transaction_data": 2595732}}
     monkeypatch.setattr(verify, "verify", lambda database_url: reference)
-    runtime.prepare_data(tmp_path, 4410)
+    runtime.load_data(tmp_path)
     assert calls[0][1]["cache"] == tmp_path / ".decision-layer/source"
-    assert calls[0][0][0].endswith("@127.0.0.1:54321/journey")
+    assert calls[0][0][0].endswith("@postgres:5432/journey")
     assert (
         json.loads((tmp_path / ".decision-layer/source-reference.json").read_text())
         == reference

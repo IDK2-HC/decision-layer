@@ -7,7 +7,7 @@
 
 Databricks의 [데이터 준비 예제](https://www.databricks.com/notebooks/segment-p13n/sg_01_data_prep.html)에서 사용한 소매점 데이터입니다.
 고객 가구·상품·거래·캠페인·쿠폰 데이터를 로컬 PostgreSQL에 적재하고 Cube를 통해 분석합니다.
-Databricks 계정, Spark 설치, 수동 로컬 토큰 발급은 필요하지 않습니다.
+Databricks 계정이나 Spark 설치 없이 실행할 수 있습니다.
 
 회사의 dbt 환경은 [공식 Semantic Layer API](../../docs/ko/guides/dbt.md)로 연결합니다. 로컬 dbt API는 제공하지 않습니다.
 
@@ -31,10 +31,10 @@ Databricks 계정, Spark 설치, 수동 로컬 토큰 발급은 필요하지 않
 ```mermaid
 flowchart LR
     A["소매 원본 데이터<br/>PostgreSQL"] --> B["지표·차원 정의<br/>Cube"]
-    B --> C["질문 + 명시적인 분석 범위<br/>Web 또는 MCP"]
+    B --> C["질문 + 명시적인 분석 범위<br/>MCP"]
     C --> D["등록된 Method 실행<br/>Decision Layer API"]
     D --> E["Run<br/>결과·검증·쿼리"]
-    E --> F["분석 절차를 Recipe로 등록<br/>Web·Python·REST·MCP에서 재사용"]
+    E --> F["분석 절차를 Recipe로 등록<br/>Web에서 확인하고 MCP로 재사용"]
 ```
 
 **읽는 순서:** [실행](#실행) → [데이터 구조](#데이터-구조) → [MCP로 질문하기](#mcp로-질문하기) → [캠페인 가구 비교](#캠페인-가구-비교).
@@ -45,6 +45,10 @@ flowchart LR
 
 ```bash
 cd examples/complete-journey
+export DL_LOCAL_MCP_TOKEN_FILE="$PWD/data/mcp-token"
+if [ ! -f "$DL_LOCAL_MCP_TOKEN_FILE" ]; then
+  (umask 077; python -c 'import secrets; print(secrets.token_urlsafe(32))' > "$DL_LOCAL_MCP_TOKEN_FILE")
+fi
 docker compose -p decision-layer-cube up -d --build --wait --wait-timeout 900
 ```
 
@@ -193,7 +197,7 @@ Web은 제공자에 추천 기간이 있으면 사용합니다. 가구 분류는
 
 ## MCP로 질문하기
 
-[MCP 연결 가이드](../../docs/ko/guides/mcp.md)에 따라 `DL_API_URL=http://127.0.0.1:8000`으로 연결합니다.
+[MCP 연결 가이드](../../docs/ko/guides/mcp.md)에 따라 `DL_API_URL=http://127.0.0.1:8000`과 시작할 때 만든 `DL_LOCAL_MCP_TOKEN_FILE`의 경로로 연결합니다.
 
 **1. 수취액 구성 조사**
 

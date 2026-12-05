@@ -1,0 +1,97 @@
+/* Compact flow: small cards, real-size text, quiet lines. */
+.frame { display: grid; gap: 8px; min-width: 0 }
+.viewport { min-width: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fbfbfc }
+.surface { position: relative; min-width: 0; height: clamp(300px, 60dvh, 570px); overflow: hidden }
+.surface:not([data-camera-ready]) :global(.react-flow) { visibility: hidden }
+.surface[data-editing] { height: clamp(350px, 64dvh, 620px) }
+.surface[data-expanded] { height: max(260px, calc(100dvh - 162px)) }
+.surface :global(.react-flow__pane) { cursor: grab }
+.surface :global(.react-flow__pane.dragging) { cursor: grabbing }
+.surface :global(.react-flow__node.dragging) { cursor: grabbing; z-index: 10 }
+.controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--line); background: #fff }
+.controls button, .zoomControls button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: #52525b; font-size: 12px; cursor: pointer }
+.zoomControls { display: flex; align-items: center; gap: 2px; flex-wrap: wrap }
+.zoomControls { justify-content: flex-end; padding: 4px 8px; border-top: 1px solid var(--line); background: var(--panel) }
+.zoomControls button { width: 32px; padding: 0 }
+.controls button:hover, .zoomControls button:hover { background: #f4f4f5; color: #18181b }
+.controls button:focus-visible, .zoomControls button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px }
+.surface :global(.react-flow__node) { cursor: pointer }
+.surface :global(.react-flow__node[role="button"]:focus-visible) { outline: 2px solid var(--brand); outline-offset: 3px; border-radius: 10px }
+
+.step { position: relative; box-sizing: border-box; height: 104px; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 10px 12px 10px 10px; border: 1px solid #e4e4e7; border-left: 3px solid #a1a1aa; border-radius: 10px; background: #fff;
+  box-shadow: 0 1px 2px #18181b0d; transition: opacity .15s, box-shadow .15s, border-color .15s }
+.step:hover { box-shadow: 0 4px 12px #18181b14 }
+.step[data-selected] { border-color: var(--brand); border-left-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 18%, transparent) }
+.step[data-dim], .pill[data-dim] { opacity: .45 }
+.step[data-icon="python"] { border-left-color: #3b82f6 }
+.step[data-icon="ai"] { border-left-color: #8b5cf6 }
+.step[data-icon="missing"] { border-left-color: var(--bad) }
+.step[data-status="success"] { border-left-color: #16a34a }
+.step[data-status="failed"] { border-left-color: #dc2626 }
+.step[data-status="refused"], .step[data-status="needs_input"] { border-left-color: #d97706 }
+.step[data-status="waiting"] { border-left-color: #8b5cf6 }
+.step[data-status="skipped"] { border-left-color: #d4d4d8; background: #fafafa; border-style: dashed }
+.icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: #eff6ff; color: #2563eb }
+.step[data-icon="ai"] .icon { background: #f5f3ff; color: #7c3aed }
+.step[data-icon="missing"] .icon { background: #fef2f2; color: #dc2626 }
+.text { display: grid; gap: 1px; min-width: 0; max-height: 100%; overflow: hidden }
+.text strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; line-height: 1.3; font-weight: 600; color: var(--text); overflow: hidden; overflow-wrap: anywhere }
+.eyebrow { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.meta { font-size: 11px; color: #52525b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums }
+.status { display: grid; place-items: center }
+.status[data-status="success"] { color: #16a34a }
+.status[data-status="failed"] { color: #dc2626 }
+.status[data-status="refused"], .status[data-status="needs_input"] { color: #d97706 }
+.status[data-status="waiting"] { color: #7c3aed }
+.status[data-status="skipped"] { color: #a1a1aa }
+.badge { position: absolute; top: -9px; right: 10px; padding: 1px 7px; border-radius: 999px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; font-size: 10px; font-weight: 600 }
+
+.pill { box-sizing: border-box; height: 46px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border: 1px dashed #cbd5e1;
+  border-radius: 999px; background: #f8fafc; color: #334155; font-size: 12px; transition: opacity .15s }
+.pill > svg { flex: 0 0 auto }
+.pill strong { min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.pill span { color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.pill[data-kind="result"] { border: 1px solid #bbf7d0; background: #f0fdf4; color: #166534 }
+.pill[data-kind="result"][data-status="skipped"] { border-style: dashed; background: #fafafa; color: #71717a }
+.pill[data-selected] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 18%, transparent); border-color: var(--brand) }
+
+.handle { width: 8px !important; height: 8px !important; min-width: 0 !important; min-height: 0 !important; border: 0 !important; background: transparent !important; opacity: 0 }
+/* The dot to drag a line from shows on hover; lines are dropped on the whole card, so the top dot stays hidden. */
+.handle[data-live] { width: 14px !important; height: 14px !important; opacity: 0; background: #fff !important; border: 2px solid #a1a1aa !important; transition: opacity .12s }
+:global(.react-flow__node):hover .handle[data-live]:not([data-side="target"]), :global(.react-flow__node) [data-selected] ~ .handle[data-live] { opacity: 1 }
+.handle[data-live]:not([data-side="target"]):hover { border-color: var(--brand) !important; background: var(--brand) !important }
+.handle[data-side="target"] { opacity: 0 !important }
+
+.edge { stroke: #cbd5e1 !important; stroke-width: 1.5 !important; fill: none }
+.input, .result { stroke-dasharray: 4 4 }
+.narrow { stroke: #94a3b8 !important; stroke-width: 1.8 !important }
+.ai { stroke: #a78bfa !important; stroke-width: 1.6 !important }
+.context { stroke: #cbd5e1 !important; stroke-dasharray: 5 4 }
+.data { stroke: #94a3b8 !important }
+.lit { stroke: #334155 !important; stroke-width: 2.2 !important }
+.edge.pending { stroke: #94a3b8 !important; stroke-dasharray: 2 4 }
+.edge.pending.lit { stroke: #475569 !important }
+.edgeActions { position:absolute; pointer-events:all; display:inline-flex; align-items:center }
+.edgeActions[data-selected] { z-index:2 }
+.edgeLabel { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid #e2e8f0; border-radius: 999px;
+  background: #fff; color: #334155; font-size: 11px; font-weight: 500; white-space: nowrap; cursor: pointer; box-shadow: 0 1px 2px #18181b0d; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+.edgeLabel:hover, .edgeLabel[data-lit] { border-color: #334155; color: #0f172a }
+
+.disconnectEdge { position:absolute; left:100%; top:50%; transform:translateY(-50%); display:grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--muted); visibility:hidden; cursor:pointer; box-shadow:0 2px 6px #18181b15 }
+.edgeActions[data-selected] .disconnectEdge,
+.edgeActions:focus-within .disconnectEdge { visibility:visible }
+@media (hover:hover) {
+  .edgeActions:hover { z-index:2 }
+  .edgeActions:hover .disconnectEdge { visibility:visible }
+}
+.disconnectEdge:hover, .disconnectEdge:focus-visible { color:var(--accent); border-color:var(--accent) }
+
+.foot { font-size: 11px; color: #0f766e; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.hint { position: absolute; left: 8px; right: 8px; bottom: -11px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 1px solid; z-index: 2; pointer-events: none }
+.hint[data-kind="narrow"] { background: #ecfdf5; color: #047857; border-color: #6ee7b7 }
+.hint[data-kind="ai"] { background: #f5f3ff; color: #6d28d9; border-color: #c4b5fd }
+.hint[data-kind="context"] { background: #f4f4f5; color: #52525b; border-color: #d4d4d8 }
+.edgeLabel[data-kind="context"] { border-style: dashed; color: #71717a }
+.edgeLabel[data-kind="pending"] { border-style: dotted }

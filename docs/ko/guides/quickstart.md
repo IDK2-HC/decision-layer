@@ -1,13 +1,11 @@
 ---
 title: 설치하고 시작하기
-description: 샘플을 실행하고 AI를 연결합니다.
+description: 내장 샘플을 시작하고 AI Agent에서 실행합니다.
 ---
 
 # 설치하고 시작하기
 
-**Python 3.11 이상**과 **실행 중인 Docker**가 필요합니다. 빈 폴더에서 실행하세요.
-
-## 1. 설치하고 실행하기
+**Python 3.11 이상**과 **Docker Engine·Compose v2**가 필요합니다. 빈 폴더에서 실행하세요.
 
 ```bash
 python3 -m venv .venv
@@ -16,40 +14,23 @@ pip install decision-layer
 decision-layer demo
 ```
 
-샘플 데이터를 준비하고 서버를 실행합니다. 첫 실행은 다운로드와 데이터 적재로 시간이 걸릴 수 있습니다.
+Complete Journey를 내려받아 PostgreSQL에 적재하고 Cube와 Python 격리 워커를 기동합니다. 터미널에 로컬 Web 주소와 MCP 연결 방법이 표시됩니다. 처음 시작하면 튜토리얼 Recipe가 준비되고 분석 기록은 비어 있습니다.
 
-## 2. 화면과 파일 확인하기
+## 캠페인 튜토리얼 실행하기
 
-[관리자 화면](http://127.0.0.1:8000/ui/recipes)에서 준비된 분석을 살펴보고, [실행 기록](http://127.0.0.1:8000/ui/runs)에서 결과와 쿼리를 확인하세요.
+터미널에 표시된 로컬 MCP에 Agent를 연결하세요. 튜토리얼 Recipe로 **캠페인 8의 대상·비대상 가구의 이후 수취액 차이**를 이전 수취액과 구매 빈도로 조정해 달라고 요청합니다. 기간은 **2001년 1~6월**입니다.
 
-작업 폴더에는 수정할 수 있는 Skill과 Python Method가 생성됩니다.
+1. Python이 후보 캠페인을 순위로 정리합니다. Agent는 선택한 캠페인과 이유를 기록합니다.
+2. Skill이 같은 캠페인을 Cube에서 확인하고 조회 근거를 남깁니다.
+3. 격리된 Python이 확인된 캠페인으로 OLS를 계산합니다.
+4. Skill이 결과와 한계, 다음 확인 사항을 기존 근거에 연결합니다.
 
-```text
-작업 폴더/
-├── decision-layer.yaml
-├── recipes/
-└── methods/
-    ├── metric_lookup/SKILL.md
-    ├── drilldown/SKILL.md
-    ├── ols/method.py
-    └── matching/method.py
-```
+Agent가 알려준 Run을 Web에서 열어 후보, 두 전달, 조회 근거와 **2,008개 관측치**, **약 +32.4658의 조정된 연관성**을 확인합니다. 관측 자료의 비교입니다. 선택 실습에서 매칭을 적용하면 겹침이 부족한 경우도 확인할 수 있습니다.
 
-- `SKILL.md`: AI가 따를 분석 지침
-- `method.py`: 계산할 Python 함수
-- `recipes/`: 저장한 분석 절차
+## 내 Method 저장하고 실행하기
 
-파일을 수정하거나 추가하려면 [프로젝트에 등록하기](method-projects.md)를 보세요.
+`SKILL.md`와 `analyze(data)`를 담은 `method.py`를 작성합니다. Agent에 검토한 소스를 `save_method`로 저장해 달라고 요청합니다. Recipe에 추가해 저장한 뒤 Agent로 실행하고 Web에서 근거를 확인합니다. Web의 실행 계획 확인은 메타데이터로 검증합니다.
 
-## 3. AI 연결하기
+`Ctrl+C`로 종료합니다. 같은 폴더에서 `decision-layer demo`를 실행하면 기존 데이터와 Run을 이어서 확인할 수 있습니다.
 
-서버를 켜 두고 [MCP 연결 가이드](mcp.md)를 따라 연결하세요.
-
-> 샘플의 2001년 2월 매출이 가장 큰 상품 부문을 찾고, 그 부문의 매장별 매출을 보여줘.
-
-## 종료하고 다시 실행하기
-
-`Ctrl+C`로 종료합니다. 데이터와 실행 기록은 유지됩니다.
-같은 폴더에서 `decision-layer demo`를 실행하면 다시 시작합니다.
-
-회사 데이터는 [Cube 연결](cube.md), 샘플의 출처와 구성은 [샘플 데이터 안내](https://github.com/haechangcho/decision-layer/blob/main/examples/complete-journey/README.ko.md)를 참고하세요.
+데이터 출처는 [Complete Journey 안내](https://github.com/IDK2-HC/decision-layer/blob/main/examples/complete-journey/README.ko.md)를 참고하세요.

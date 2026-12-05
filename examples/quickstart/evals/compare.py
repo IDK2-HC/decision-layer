@@ -10,7 +10,6 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 import random
-import sys
 import tempfile
 import time
 
@@ -86,7 +85,9 @@ async def main():
       'semantic': {'command':str(ROOT/'.venv/bin/python'),'args':[str(Path(__file__).with_name('cube_mcp.py'))],'env':{'BENCH_CUBE_URL':os.environ.get('BENCH_CUBE_URL','http://127.0.0.1:4100/cubejs-api/v1')}},
       'recipe': {'command':str(ROOT/'.venv/bin/decision-layer-mcp'),'env':{'DL_API_URL':os.environ.get('DL_API_URL','http://127.0.0.1:8100'),'DL_WEB_URL':'http://localhost:3100'}}}
     for condition,server in configs.items():
-        await asyncio.wait_for(preflight(server, {'get_catalog','query_metrics'} if condition=='semantic' else {'find_recipes','start_run'}),45)
+        expected = ({'get_catalog', 'query_metrics'} if condition == 'semantic'
+                    else {'find_recipes', 'get_recipe', 'start_analysis', 'get_run'})
+        await asyncio.wait_for(preflight(server, expected), 45)
         (output/f'{condition}-mcp.json').write_text(json.dumps({'mcpServers':{'benchmark':server}}))
     (output/'protocol.json').write_text(json.dumps({'procedure':PROCEDURE,'cases':CASES,'repeats':args.repeats,
        'script_version':'1.0','seed':42,'effort':'medium','personal_settings_and_skills':'disabled','requested_model':args.model,'budget_usd_per_trial':2,'max_turns':20,'timeout_seconds':300,

@@ -30,6 +30,7 @@ def compile_function(
     option_checks=(),
     provides=(),
     label=None,
+    labels=None,
 ) -> tuple[MethodManifest, dict[str, TypeAdapter]]:
     if not inspect.isfunction(fn) or inspect.iscoroutinefunction(fn):
         raise ValueError("Register an ordinary synchronous Python function")
@@ -138,6 +139,18 @@ def compile_function(
         ):
             raise ValueError(
                 "Dependencies require package names and version constraints"
+            )
+    # Display names for options, tables and their period/condition inputs (ADR-161).
+    for key, text in (labels or {}).items():
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"labels[{key!r}] must be non-empty text")
+        if key in params:
+            params[key] = params[key].model_copy(update={"label": text.strip()})
+        elif key in inputs:
+            inputs[key] = inputs[key].model_copy(update={"label": text.strip()})
+        elif key not in roles:
+            raise ValueError(
+                f"labels names {key!r}, which is not an option, table or column of this Method"
             )
     manifest = MethodManifest(
         name=name,

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.cli import main
 from decision_layer.core.models import DatasetSpec, TimeScope
@@ -120,7 +120,7 @@ async def test_starter_executes_through_mcp_rest_and_spawned_worker(
         cube_service_groups=("ecommerce",),
         recipes_dir=str(tmp_path / "recipes"),
     )
-    with TestClient(create_app(settings, provider)) as client:
+    with AgentTestClient(create_app(settings, provider)) as client:
 
         async def call(verb, path, **kwargs):
             response = client.request(verb, path, **kwargs)
@@ -131,7 +131,7 @@ async def test_starter_executes_through_mcp_rest_and_spawned_worker(
         monkeypatch.setattr(server, "METHODS", set())
         methods = (await server.list_methods())["methods"]
         assert {item["name"] for item in methods} == EXPECTED
-        manifest = await server.describe_method(method)
+        manifest = await server.get_method(method)
         assert manifest["version"] == "2.1.0"
         assert "entity_id" in manifest["roles"]
         run = client.post(

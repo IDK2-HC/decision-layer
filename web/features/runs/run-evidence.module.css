@@ -55,3 +55,13 @@
 .rawDialog button { display:grid; place-items:center; width:32px; height:32px; padding:0; border:0; background:transparent; color:var(--muted); cursor:pointer; }
 .rawDialog pre { max-height:65vh; overflow:auto; padding:16px; background:var(--bg); font-size:12px; line-height:1.6; }
 @media(max-width:700px) { .settings dl>div,.sources dl>div { grid-template-columns:110px minmax(0,1fr); gap:12px; }.sources li { grid-template-columns:45px minmax(0,1fr); }.sources li>small { grid-column:2; } }
+
+.cubeLink { margin-inline-start: 8px; font-size: 12px; white-space: nowrap }
+.boundInput + .boundInput { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--dl-border); }
+.boundInput h4 { margin: 0 0 6px; }
+
+.inputTables > h4 { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.boundInput h5 { margin: 0 0 8px; font-size: 12px; }
+.inputTables + .otherFields { margin-top: 14px; }
+.fieldsHeading { display: flex; gap: 4px 12px; justify-content: space-between; flex-wrap: wrap; align-items: baseline }
+.fieldsHeading a { color: var(--link); font-size: 12px; font-weight: 600 }

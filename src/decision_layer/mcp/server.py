@@ -1,26 +1,21 @@
-"""Thin MCP server: exposes the Decision Layer REST API to MCP clients (Claude Desktop / Code).
-
-It holds no analysis logic. Every number comes from a registered Method run on the
-Decision Layer server, so the client model chooses *what* to run, never *how* to compute.
-
-    DL_API_URL    Decision Layer API base (default http://localhost:5200)
-    DL_TOKEN  optional bearer passed through to the selected semantic provider; without it the
-                     server uses its service credentials (local/dev only)
-    DL_LOCALE language of instructions, tool descriptions and API messages (default en)
-"""
+"""Decision Layer tools dispatch through the authenticated MCP transport."""
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import time
 from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 from pydantic import Field, model_validator
 from mcp.server.mcpserver import Context, MCPServer
+from starlette.types import ASGIApp
 
 from ..core.models import (
+    AgentSelectionChoice,
     AnalysisGoal,
     ExecutionAuthor,
     Recipe,
@@ -29,12 +24,14 @@ from ..core.models import (
     RunConclusion,
 )
 from ..core.titles import RunTitle
-from ..service import RunConclusionReview
 from ..core.periods import PeriodChoice
+from ..methods.assets import MethodWriteRequest
 from ..service import (
     BlockedAnalysisRequest,
     RemediationCreateRequest,
     RemediationRetryRequest,
+    RunConclusionReview,
+    ScopeIn,
 )
 
 from .presentation import (
@@ -58,11 +55,13 @@ from .instructions import DOCS, SECTIONS
 
 # Deployment / experiment knobs (ADR-032):
 #   DL_MCP_METHODS   comma list of Methods to expose (default: all)
-#   DL_MCP_RECIPES   "off" hides Recipe tools, retaining question-scoped analysis
+#   DL_MCP_RECIPES   "off" disables Recipe execution and authoring
+#   DL_MCP_PROFILE   "extended" also exposes maintenance and remediation tools
 #   DL_MCP_RULES     "relaxed" (default, ADR-032): simple arithmetic allowed, judgements only from results;
 #                           "strict": numbers only as returned
 METHODS = {m.strip() for m in env("DL_MCP_METHODS", "").split(",") if m.strip()}
 RECIPES = env("DL_MCP_RECIPES", "on").lower() != "off"
+EXTENDED = env("DL_MCP_PROFILE", "default").lower() == "extended"
 RULES = env("DL_MCP_RULES", "relaxed").lower()
 
 
@@ -105,40 +104,62 @@ def instructions() -> str:
                 "Recipe execution is disabled in this client profile. Use find_recipes to review candidates and record skipped recipe_review reasons before starting with registered Methods."
             )
         )
-    parts.append(
-        _(
-            "Recording is automatic, not a user task. Before replying that an analysis cannot proceed, call report_analysis_blocked with the original question, all goals, classified outcomes and the inspected evidence. For semantic_missing include proposed requirements with unknown refs unset. If a Run already exists, finish that Run rather than starting another. Do not ask whether to record, mention internal tool names as instructions for the user, substitute a different business question, or request approval for private execution records. Return the recorded Run link with the plain-language reason. Model changes and proposal approval still require owner review. Do not claim a record was saved if the tool failed. Discovery-only catalog browsing is not an analysis question."
+    if EXTENDED:
+        parts.append(
+            "Extended profile: use report_analysis_blocked for a blocked investigation that needs a Run or semantic improvement proposal. For existing Runs, use recorded evidence and leave unknown references unset."
         )
+    parts.append(
+        "Skill Method query stages are agent-executed. Start them with run_step, or start a Recipe that pauses at its first Skill. When needs_input.reason_code is AGENT_EXECUTION_REQUIRED, read its core_guide (shared execution protocol) and guide (analysis procedure), and use run_skill_query then finish_skill_step; do not ask the user to execute tools. get_run includes the active Skill, bound inputs and per-query logs. Finish resumes the next Recipe step automatically, including Python calculations. Never start another step while a Skill is active. Export observed selections by query_id/row/dimension; preserve selected_group.evidence.filters for subsequent populations. Reading prose is not validation; only actual query checks are verified. get_method provides authoring, cube-query and analysis-core references. Use list_methods for the installed Methods; removed names and versions cannot be executed."
     )
     parts.append(
-        "For semantic improvements, combine goals blocked by the same missing definition in one proposal using related_goal_ids. Keep distinct definitions separate. Provide concise actions and optional model_drafts derived only from inspected APIs, with placeholders and unresolved details for unknown physical schema. Never use local project files as evidence of API-visible definitions or claim that a proposed YAML is verified or applied."
+        "Every Recipe Run: when a step stops, never guess or substitute another calculation; report the stopped step and its reason. When the question names no period, start the Recipe without one; the server applies the period its tools declare (for example the last closed week) or asks for it."
     )
     parts.append(
-        "Skill Method query stages are agent-executed. Start them with run_step, or start a Recipe that pauses at its first Skill. When needs_input.reason_code is AGENT_EXECUTION_REQUIRED, read its core_guide (shared execution protocol) and guide (analysis procedure), and use run_skill_query then finish_skill_step; do not ask the user to execute tools. get_run includes the active Skill, bound inputs and per-query logs. Finish resumes the next Recipe step automatically, including Python calculations. Never start another step while a Skill is active. Export observed selections by query_id/row/dimension; preserve selected_group.evidence.filters for subsequent populations. Reading prose is not validation; only actual query checks are verified. get_method_guide provides authoring, cube-query and analysis-core references. Use list_methods for the installed Methods; removed names and versions cannot be executed."
+        "A Recipe step can leave its inputs to you (AGENT_WIRING_REQUIRED, awaiting_wiring in the Run). Connect it with run_step using that step_id and method: follow its instruction, bind every @-named field, keep its fixed inputs, pass dates as the Recipe's named periods ({\"source\": \"input\", \"name\": ...}) and read earlier results by reference, never by copying values: rows of an earlier table ({\"source\": \"rows\", \"step_id\", \"column\", \"top\" or \"rows\"}) or a declared selection ({\"source\": \"step\", ...}) in its condition list. The server reads the values, records your choice and resumes the Recipe. If the step cannot be connected faithfully, finish the Run with the stop and its reason instead of substituting another analysis."
+    )
+    parts.append(
+        "For ranked choices, read awaiting_wiring.selections for the actual candidates from this Run. The server may infer the source from the Method contracts and the step instruction. Call run_step with selection_choices: use each provided name as a key and send the selected ranks and a concrete reason tied to the instruction and observed results. The pipeline records and reuses the selection in later steps when applicable."
+    )
+    parts.append(
+        "For team analysis, inspect get_my_permissions and pass the appropriate space to start_analysis. Team guidance cannot override semantic definitions, access or execution checks."
     )
     return "\n\n".join(parts)
 
 
 INSTRUCTIONS = instructions()
 mcp = MCPServer(name="decision-layer", instructions=INSTRUCTIONS)
-WAIT_SECONDS = 45  # per call; longer analyses continue with wait_for_run
+WAIT_SECONDS = 45  # per call; get_run(wait=True) can continue waiting
+
+
+def extended_tool(**kwargs: Any):
+    return mcp.tool(**kwargs) if EXTENDED else (lambda func: func)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+REQUEST_TOKEN: contextvars.ContextVar[str | None] = contextvars.ContextVar("dl_mcp_token", default=None)
+REQUEST_LOCALE: contextvars.ContextVar[str | None] = contextvars.ContextVar("dl_mcp_locale", default=None)
+REQUEST_API: contextvars.ContextVar[tuple[ASGIApp, str] | None] = contextvars.ContextVar("dl_mcp_api", default=None)
+
+
 def _client() -> httpx.AsyncClient:
-    headers = {"Accept-Language": LOCALE, "X-Decision-Layer-Client": "mcp"}
-    if token := env("DL_TOKEN"):
+    dispatch = REQUEST_API.get()
+    if dispatch is None:
+        raise RuntimeError("Decision Layer tools require an authenticated MCP transport.")
+    app, base_url = dispatch
+    headers = {"Accept-Language": REQUEST_LOCALE.get() or LOCALE, "X-Decision-Layer-Client": "mcp"}
+    if token := REQUEST_TOKEN.get():
         headers["Authorization"] = f"Bearer {token}"
     return httpx.AsyncClient(
-        base_url=env("DL_API_URL", "http://localhost:5200"),
+        transport=httpx.ASGITransport(app=app),
+        base_url=base_url,
         headers=headers,
-        timeout=120,
     )
-
 
 async def _call(method: str, path: str, **kwargs: Any) -> Any:
     async with _client() as c:
         r = await c.request(method, path, **kwargs)
+    if r.status_code == 204:
+        return {"status": "ok"}
     body = r.json()
     if r.status_code >= 400:
         return (
@@ -147,6 +168,98 @@ async def _call(method: str, path: str, **kwargs: Any) -> Any:
             else {"error": {"status": r.status_code, "body": body}}
         )
     return body
+
+
+@mcp.tool(description=_(DOCS["save_method"]))
+async def save_method(name: str, method: MethodWriteRequest) -> dict:
+    if not allowed(name):
+        return _not_exposed(name)
+    return await _call("PUT", f"/methods/{quote(name, safe='')}/source",
+                       json=method.model_dump(mode="json", exclude_unset=True))
+
+
+@mcp.tool(description=_(DOCS["archive_method"]))
+async def archive_method(name: str, base_version: str) -> dict:
+    if not allowed(name):
+        return _not_exposed(name)
+    return await _call("DELETE", f"/methods/{quote(name, safe='')}", params={"base_version": base_version})
+
+
+def _recipe_disabled() -> dict:
+    return {"error": {"code": "RECIPE_NOT_EXPOSED", "message": "Recipes are not available in this MCP profile."}}
+
+
+def _recipe_method_error(recipe: dict) -> dict | None:
+    names = [step["method"] for step in recipe.get("steps", [])] + recipe.get("allowed_methods", [])
+    if recipe.get("answer"):
+        names.append(recipe["answer"]["method"])
+    return next((_not_exposed(name) for name in names if not allowed(name)), None)
+
+
+@mcp.tool(description=_(DOCS["get_recipe"]))
+async def get_recipe(name: str | None = None, version: str | None = None, from_run: str | None = None) -> dict:
+    if not RECIPES:
+        return _recipe_disabled()
+    if (name is None) == (from_run is None) or from_run and version:
+        return {"error": "Supply a Recipe name with an optional version, or the Run to use as a candidate."}
+    if from_run is not None:
+        result = await _call("GET", f"/runs/{quote(from_run, safe='')}/recipe-candidate")
+        return _recipe_method_error(result.get("recipe", result)) or result
+    path = f"/recipes/{quote(name, safe='')}"
+    result = await _call("GET", path, **({"params": {"version": version}} if version else {}))
+    return _recipe_method_error(result) or result
+
+
+@mcp.tool(description=_(DOCS["save_recipe"]))
+async def save_recipe(recipe: Recipe, base_version: str | None = None, note: str | None = None) -> dict:
+    if not RECIPES:
+        return _recipe_disabled()
+    document = recipe.model_dump(mode="json")
+    if error := _recipe_method_error(document):
+        return error
+    return await _call("PUT", f"/recipes/{quote(recipe.name, safe='')}", json={
+        "recipe": document, "base_version": base_version, "note": note,
+    })
+
+
+@mcp.tool(description=_(DOCS["preview_recipe"]))
+async def preview_recipe(name: str, version: str, scope: ScopeIn) -> dict:
+    recipe = await get_recipe(name, version)
+    if "error" in recipe:
+        return recipe
+    if recipe.get("mode") != "pipeline" or not recipe.get("steps"):
+        return {"error": "Only a pipeline with steps can be previewed."}
+    if scope.date_range is None:
+        return {"error": "Specify the dates for the full Recipe preview."}
+    body = {
+        "recipe": Recipe.model_validate(recipe).model_dump(mode="json"),
+        "step_index": len(recipe["steps"]) - 1,
+        "scope": scope.model_dump(mode="json"),
+    }
+    return _running_or(await _call("POST", "/recipes:preview", json=body,
+                                   params={"wait": WAIT_SECONDS}), _compact_run)
+
+
+@mcp.tool(description=_(DOCS["archive_recipe"]))
+async def archive_recipe(name: str, base_version: str) -> dict:
+    if not RECIPES:
+        return _recipe_disabled()
+    recipe = await get_recipe(name, base_version)
+    if "error" in recipe:
+        return recipe
+    return await _call("DELETE", f"/recipes/{quote(name, safe='')}", params={"base_version": base_version})
+
+
+@mcp.tool(description="List your own recent Runs for reuse suggestions. Use get_run for a specific record. The list omits answers, raw data and query values.")
+async def list_my_runs(limit: int = Field(default=10, ge=1, le=30)) -> dict:
+    runs = await _call("GET", "/runs", params={"limit": limit})
+    if isinstance(runs, dict):
+        return runs
+    return {"runs": [{
+        "run_id": item["id"], "title": item.get("title"), "status": item["status"],
+        "recipe": item["plan"].get("recipe"), "space": item.get("space"),
+        "methods": [step["step"]["method"] for step in item["steps"]],
+    } for item in runs if not item.get("preview")]}
 
 
 @mcp.tool(description=_(DOCS["get_semantic_catalog"]))
@@ -159,6 +272,7 @@ async def list_methods() -> dict:
     ms = await _call("GET", "/methods")
     if isinstance(ms, dict):
         return ms
+    ms = [m for m in ms if not m.get("retired_by")]  # retired tools only serve past Runs
     return {
         "methods": [
             {
@@ -177,21 +291,22 @@ async def list_methods() -> dict:
     }
 
 
-@mcp.tool(description=_(DOCS["describe_method"]))
-async def describe_method(name: str) -> dict:
+@mcp.tool(description=_(DOCS["get_method"]))
+async def get_method(name: str, version: str | None = None, source: bool = False) -> dict:
+    if name in ("authoring", "cube-query", "analysis-core"):
+        return await _call("GET", f"/method-guides/{name}")
     if not allowed(name):
         return _not_exposed(name)
-    manifest = await _call("GET", f"/methods/{name}")
-    if manifest.get("implementation") == "skill":
-        manifest["guide"] = await _call("GET", f"/methods/{name}/guide")
+    path = f"/methods/{quote(name, safe='')}"
+    params = {"params": {"version": version}} if version else {}
+    if source:
+        return await _call("GET", path + "/source", **params)
+    manifest = await _call("GET", path, **params)
+    if manifest.get("implementation") == "skill" or manifest.get("has_guide"):
+        version = manifest.get("version")
+        params = {"params": {"version": version}} if version else {}
+        manifest["guide"] = await _call("GET", path + "/guide", **params)
     return manifest
-
-
-@mcp.tool(
-    description="Read a version-matched advisory guide: authoring, cube-query or analysis-core. It never grants permissions or counts as executed validation."
-)
-async def get_method_guide(name: str) -> dict:
-    return await _call("GET", f"/method-guides/{name}")
 
 
 class MCPAnalysisGoal(AnalysisGoal):
@@ -221,14 +336,14 @@ def _not_exposed(name: str) -> dict:
 
 @mcp.tool(
     description=_(
-        "Find Recipe candidates from the original question and typed goals. Discover canonical refs with get_semantic_catalog. If a question-only search is empty, inspect list_recipes and retry with grounded goals. Compare use_for, do_not_use_for and procedure before selecting. No suitable Recipe is a valid outcome."
+        "Find Recipe candidates from the original question and typed goals. Discover canonical refs with get_semantic_catalog. If a question-only search is empty, retry with grounded goals. Compare use_for, do_not_use_for and procedure before selecting. No suitable Recipe is a valid outcome."
     )
 )
 async def find_recipes(
     question: str,
     goals: list[MCPAnalysisGoal] | None = None,
     inputs: dict[str, Any] | None = None,
-    limit: int = 5,
+    limit: int = 20,
 ) -> dict:
     return await _call(
         "POST",
@@ -242,7 +357,7 @@ async def find_recipes(
     )
 
 
-@mcp.tool(description=_(DOCS["list_recipes"]))
+@extended_tool(description=_(DOCS["list_recipes"]))
 async def list_recipes() -> dict:
     rs = await _call("GET", "/recipes")
     if isinstance(rs, dict):
@@ -262,6 +377,7 @@ async def list_recipes() -> dict:
                 "name": r["name"],
                 "version": r["version"],
                 "mode": r["mode"],
+                "title": r.get("title") or "",
                 "description": r["description"],
                 "description_role": "source_question"
                 if r.get("origin_runs")
@@ -300,52 +416,7 @@ def _author(author: ExecutionAuthor | None, ctx: Context | None) -> dict | None:
     return data or None
 
 
-@mcp.tool(description=_(DOCS["start_run"]))
-async def start_run(
-    recipe: str,
-    question: str,
-    date_range: list[str] | None = None,
-    time_dimension: str | None = None,
-    filters: list[dict[str, Any]] | None = None,
-    author: ExecutionAuthor | None = None,
-    ctx: Context = None,
-    inputs: dict[str, Any] | None = None,
-    period: PeriodChoice | None = None,
-    recipe_selection: RecipeSelection | None = None,
-    *,
-    goals: list[MCPAnalysisGoal],
-    recipe_review: list[RecipeReview] | None = None,
-    title: RunTitle | None = None,
-) -> dict:
-    body = {
-        "title": title,
-        "recipe": recipe,
-        "question": question,
-        "author": _author(author, ctx),
-        "goals": [goal.model_dump(mode="json") for goal in goals or []],
-        "recipe_selection": recipe_selection.model_dump(mode="json")
-        if recipe_selection
-        else None,
-        "recipe_review": [item.model_dump(mode="json") for item in recipe_review or []],
-        "scope": {
-            key: value
-            for key, value in {
-                "date_range": date_range,
-                "time_dimension": time_dimension,
-                "filters": filters,
-                "inputs": inputs,
-                "period": period.model_dump(mode="json") if period else None,
-            }.items()
-            if value is not None
-        },
-    }
-    return _running_or(
-        await _call("POST", "/runs", json=body, params={"wait": WAIT_SECONDS}),
-        _compact_run,
-    )
-
-
-@mcp.tool(
+@extended_tool(
     description=_(
         "Use one pipeline Recipe inside an existing open Run. Supply the recorded goals it covers and a selection reason. Earlier query scope is preserved; conflicting shared filters require a new Run."
     )
@@ -356,6 +427,8 @@ async def use_recipe(
     selection: RecipeSelection,
     inputs: dict[str, Any] | None = None,
 ) -> dict:
+    if not RECIPES:
+        return _recipe_disabled()
     return _running_or(
         await _call(
             "POST",
@@ -384,11 +457,24 @@ async def start_analysis(
     goals: list[MCPAnalysisGoal],
     recipe_review: list[RecipeReview] | None = None,
     guide: str | None = None,
+    space: str | None = None,
     title: RunTitle | None = None,
+    recipe: str | None = None,
+    recipe_selection: RecipeSelection | None = None,
+    inputs: dict[str, Any] | None = None,
 ) -> dict:
+    if recipe and not RECIPES:
+        return _recipe_disabled()
+    if recipe and METHODS:
+        name, separator, version = recipe.removeprefix("recipe://").partition("@")
+        selected = await get_recipe(name, version if separator else None)
+        if "error" in selected:
+            return selected
     body = {
         "title": title,
-        "recipe": None,
+        "space": space,
+        "recipe": recipe,
+        "recipe_selection": recipe_selection.model_dump(mode="json") if recipe_selection else None,
         "guide": guide,
         "question": question,
         "author": _author(author, ctx),
@@ -398,10 +484,11 @@ async def start_analysis(
             "date_range": date_range,
             "time_dimension": time_dimension,
             "filters": filters or [],
+            "inputs": inputs or {},
             "period": period.model_dump(mode="json") if period else None,
         },
     }
-    return _compact_run(await _call("POST", "/runs", json=body))
+    return _running_or(await _call("POST", "/runs", json=body, params={"wait": WAIT_SECONDS}), _compact_run)
 
 
 @mcp.tool(
@@ -443,6 +530,7 @@ async def run_step(
     measures: dict[str, str | list[str]] | None = None,
     dimensions: dict[str, str | list[str]] | None = None,
     entity: str | None = None,
+    selection_choices: dict[str, AgentSelectionChoice] | None = None,
 ) -> dict:
     if not allowed(method):
         return _not_exposed(method)
@@ -458,13 +546,23 @@ async def run_step(
         "measures": measures or {},
         "dimensions": dimensions or {},
         "entity": entity,
+        "selection_choices": {name: choice.model_dump(mode="json") for name, choice in (selection_choices or {}).items()},
     }
-    return _running_or(
+    out = _running_or(
         await _call(
             "POST", f"/runs/{run_id}/steps", json=body, params={"wait": WAIT_SECONDS}
         ),
         _compact_result,
     )
+    if step_id and isinstance(out, dict) and out.get("status") not in (None, "running"):
+        # A connected Recipe step resumes the pipeline; say what comes next.
+        run = await _call("GET", f"/runs/{run_id}")
+        if isinstance(run, dict) and "id" in run:
+            compact = _compact_run(run)
+            out["run_next"] = compact.get("next")
+            if compact.get("awaiting_wiring"):
+                out["awaiting_wiring"] = compact["awaiting_wiring"]
+    return out
 
 
 @mcp.tool(
@@ -527,7 +625,7 @@ async def get_skill_query(
 
 
 @mcp.tool(
-    description="Complete or refuse the active Skill stage after inspecting its query evidence. An optional selection must reference a returned query row/dimension, never an invented value. Completion resumes the next Recipe stage. If another Skill is waiting, follow its instructions; only finish the Run after all stages."
+    description="Complete or refuse the active Skill stage after inspecting its query evidence. An optional selection must reference a returned query row/dimension, never an invented value. When the Skill declares outputs (next.outputs in get_run), completing it requires outputs={name: {fields: {key: queried dimension ref}, rows: [{key: returned value, column: value}]}}: key values must appear in that field's returned rows, listed columns take one of their allowed values. Later steps read these tables. Completion resumes the next Recipe stage. If another Skill is waiting, follow its instructions; only finish the Run after all stages."
 )
 async def finish_skill_step(
     run_id: str,
@@ -535,6 +633,7 @@ async def finish_skill_step(
     reason: str,
     status: Literal["completed", "refused"] = "completed",
     selection: dict[str, Any] | None = None,
+    outputs: dict[str, Any] | None = None,
     author: ExecutionAuthor | None = None,
     ctx: Context = None,
 ) -> dict:
@@ -546,6 +645,7 @@ async def finish_skill_step(
                 "status": status,
                 "reason": reason,
                 "selection": selection,
+                "outputs": outputs or {},
                 "author": _author(author, ctx),
             },
             params={"wait": WAIT_SECONDS},
@@ -577,7 +677,7 @@ async def complete_run(
     )
 
 
-@mcp.tool(
+@extended_tool(
     description=_(
         "Prepare a GitHub Method proposal draft only when the user requests it. Requires a recorded method_missing goal. Supply explicitly public, anonymized text. Returns a review link; it does not submit an issue."
     )
@@ -597,14 +697,14 @@ async def prepare_method_proposal(
     )
 
 
-@mcp.tool(description=_(DOCS["share_run"]))
+@extended_tool(description=_(DOCS["share_run"]))
 async def share_run(run_id: str, subjects: list[str]) -> dict:
     return _compact_run(
         await _call("POST", f"/runs/{run_id}:share", json={"subjects": subjects})
     )
 
 
-@mcp.tool(
+@extended_tool(
     description="Record a proposed semantic-model improvement for a recorded Run goal. Include inspected API evidence and a short actionable proposal. When possible provide model_drafts with provider, title, YAML, basis and unresolved details. Use only API-confirmed information; never assume access to local files or warehouse columns. Use placeholders for unknown columns, model names, joins or grain and list them in unresolved. YAML is an unverified external-edit draft, never applied or executed here. Never invent refs; leave unknown requirement refs null. This does not change the semantic model or approve the proposal."
 )
 async def record_semantic_gap(run_id: str, proposal: RemediationCreateRequest) -> dict:
@@ -617,7 +717,7 @@ async def record_semantic_gap(run_id: str, proposal: RemediationCreateRequest) -
     )
 
 
-@mcp.tool(
+@extended_tool(
     description="Record an analysis that cannot answer all requested goals before replying to the user. No user instruction to create a Run or approve logging is needed. One call saves the original question, classified outcomes, evidence-based semantic proposals and conclusion and returns its Run link. For semantic gaps include concise actions and optional model_drafts (provider, title, YAML, basis, unresolved). Derive drafts only from inspected APIs, never local files or assumed warehouse columns. Mark unknown columns, model names, joins and grain with placeholders and unresolved details. Drafts are unverified, never executable here. Use an existing run_id for partial analyses. New records cannot claim supported answers without executed evidence. Missing definitions are caller-reported proposals, not verified facts. No queries, substitute analysis, model edits, approval or public issue submission occur."
 )
 async def report_analysis_blocked(
@@ -630,7 +730,7 @@ async def report_analysis_blocked(
     return _compact_run(await _call("POST", "/analyses:blocked", json=body))
 
 
-@mcp.tool(
+@extended_tool(
     description="Refresh catalog metadata and check an owner-confirmed semantic improvement. Use its current revision from get_run. A metadata pass is not an analysis result or evidence of causal validity."
 )
 async def recheck_semantic_gap(
@@ -645,7 +745,7 @@ async def recheck_semantic_gap(
     )
 
 
-@mcp.tool(
+@extended_tool(
     description="Start a linked new Run after owner review and a fresh catalog check. Keep the original question and goals. Select and review Recipes normally; without a Recipe, replan Methods using current data, never replay old literal selections. Existing scope is preserved unless explicitly changed. Previous conclusions remain unchanged."
 )
 async def retry_after_semantic_update(
@@ -669,71 +769,62 @@ async def retry_after_semantic_update(
     )
 
 
-@mcp.tool(description=_(DOCS["wait_for_run"]))
-async def wait_for_run(run_id: str) -> dict:
+@mcp.tool(description=_(DOCS["get_run"]))
+async def get_run(run_id: str, wait: bool = False) -> dict:
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
-        run = await _call("GET", f"/runs/{run_id}")
-        if "id" not in run:  # an API error body ({"error": …}), not a run
-            return run
+        run = await _call("GET", f"/runs/{quote(run_id, safe='')}")
+        if not wait or "id" not in run:
+            return _compact_run(run)
         if not run.get("running"):
-            break
+            if run.get("error"):
+                return {"run_id": run_id, "status": "failed", "error": run["error"]}
+            return _compact_run(run)
         if time.monotonic() >= deadline:
-            return _running(run_id, run.get("running"))
+            return _running(run_id, run["running"])
         await asyncio.sleep(2)
-    if run.get("error"):  # the job itself failed
-        return {"run_id": run_id, "status": "failed", "error": run["error"]}
-    return _compact_run(run)
 
 
-@mcp.tool(description=_(DOCS["get_run"]))
-async def get_run(run_id: str) -> dict:
-    return _compact_run(await _call("GET", f"/runs/{run_id}"))
+@mcp.tool(description="Show the signed-in account's DL spaces, roles and groups sent to Cube. In shared deployments, use this before choosing a space for authoring or execution. This does not expose other users or impersonate accounts.")
+async def get_my_permissions() -> dict:
+    return await _call("GET", "/me/permissions")
 
 
-@mcp.tool(
-    description="When the user asks to save their completed analysis, save its procedure as a draft. Only the Run owner with editor permission can do this. Return the draft and review its fixed values, filters, period rules and origin links with the user; questions and Run-specific prose are omitted. Saving does not publish or validate the analysis."
-)
-async def save_procedure(run_id: str) -> dict:
-    return await _call("POST", f"/runs/{run_id}/recipe", json={})
+@extended_tool(description="Read a team's deployed Skills. Earlier Note snapshots stay in historical Runs; new analyses use deployed tool files.")
+async def get_team_context(space: str) -> dict:
+    return await _call("GET", f"/spaces/{space}/context")
 
 
-@mcp.tool(
-    description="Publish a reviewed draft only when the user asks to publish it. First inspect the entire draft returned by save_procedure, including fixed values, filters and origin links. Publication requires publisher permission and the current draft version; it creates a new immutable version. A shared Run viewer cannot promote its procedure."
-)
-async def publish_procedure(name: str, base_version: str) -> dict:
-    from urllib.parse import quote
-
-    return await _call(
-        "POST",
-        f"/recipes/{quote(name, safe='')}/publish",
-        json={"base_version": base_version},
-    )
+@extended_tool(description="List deployed common and team analysis instructions and Python functions. Tool definitions are maintained in Git project files; the server has no tool proposal, review or publication workflow.")
+async def get_tool_workspace() -> dict:
+    return await _call("GET", "/tools")
 
 
-if not RECIPES:
-    for tool in (
-        "list_recipes",
-        "start_run",
-        "use_recipe",
-        "save_procedure",
-        "publish_procedure",
-    ):
-        mcp.remove_tool(tool)
-
-
-@mcp.tool(description=_("Rename your own analysis record without changing its original question or results. Use title_revision from get_run as base_revision. Supply a concise title in the user's language."))
+@extended_tool(description=_("Rename your own analysis record without changing its original question or results. Use title_revision from get_run as base_revision. Supply a concise title in the user's language."))
 async def rename_run(run_id: str, title: RunTitle, base_revision: int) -> dict:
     return _compact_run(await _call("PATCH", f"/runs/{run_id}/title", json={"title": title, "base_revision": base_revision}))
 
-@mcp.tool(description=_("Correct a completed Run conclusion using recorded step evidence. Preserve the earlier conclusion and record the correction reason. Use conclusion_revision from get_run as base_revision."))
+@extended_tool(description=_("Correct a completed Run conclusion using recorded step evidence. Preserve the earlier conclusion and record the correction reason. Use conclusion_revision from get_run as base_revision."))
 async def review_run_conclusion(run_id: str, review: RunConclusionReview, ctx: Context | None = None) -> dict:
     body = review.model_dump(mode="json")
     body["author"] = _author(review.author, ctx)
     return _compact_run(await _call("POST", f"/runs/{run_id}/conclusion-reviews", json=body))
 
 def main() -> None:
-    mcp.run("stdio")
+    from .stdio import run_stdio
+
+    if env("DL_LOCAL_MCP_TOKEN_FILE"):
+        run_stdio(INSTRUCTIONS)
+    else:
+        mcp.run("stdio")  # Tool discovery before a local Agent connection is set up.
+
+
+if not RECIPES:
+    for tool in ("get_recipe", "save_recipe", "preview_recipe", "archive_recipe"):
+        mcp.remove_tool(tool)
+    if EXTENDED:
+        for tool in ("list_recipes", "use_recipe"):
+            mcp.remove_tool(tool)
 
 
 if __name__ == "__main__":

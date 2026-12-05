@@ -1,5 +1,5 @@
 """REST test client factory."""
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 from decision_layer.api.app import create_app
 from decision_layer.semantic.providers.cube.provider import CubeProvider
 from decision_layer.settings import Settings
@@ -12,4 +12,4 @@ def client(cube_meta, **settings):
     from dataclasses import replace
     s = replace(s, recipe_editors=settings.get("recipe_editors", ()),
                 recipe_publishers=settings.get("recipe_publishers", ()))
-    return TestClient(create_app(s, CubeProvider(FakeClient(cube_meta, rows_total=3), "local")))
+    return AgentTestClient(create_app(s, CubeProvider(FakeClient(cube_meta, rows_total=3), "local")))

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { ActionMenu } from "@/components/action-menu";
+import { recipeTitle } from "@/lib/recipe-title";
 import { LoaderCircle, Trash2 } from "lucide-react";
 import { api, type Recipe } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -20,7 +22,7 @@ export function RecipeDelete({ recipe, onDeleted }: { recipe: Recipe; onDeleted:
     dialog.current?.showModal();
     let active = true;
     setLatest(null); setError("");
-    api<Recipe>(`/recipes/${encodeURIComponent(recipe.name)}/edit`)
+    api<Recipe>(`/recipes/${encodeURIComponent(recipe.name)}`)
       .then(value => { if (active) setLatest(value); })
       .catch(cause => { if (active) setError(cause instanceof Error ? cause.message : t("Could not load the Recipe.")); });
     return () => { active = false; };
@@ -30,17 +32,20 @@ export function RecipeDelete({ recipe, onDeleted }: { recipe: Recipe; onDeleted:
     if (!latest) return;
     setBusy(true); setError("");
     try {
-      await api(`/recipes/${encodeURIComponent(recipe.name)}?base_version=${encodeURIComponent(latest.version)}`, { method: "DELETE" });
+      const query = new URLSearchParams({ base_version: latest.version });
+      await api(`/recipes/${encodeURIComponent(recipe.name)}?${query}`, { method: "DELETE" });
       dialog.current?.close(); setOpen(false); onDeleted();
     } catch (cause) { setError(t("{error} Check the list again before retrying.", { error: cause instanceof Error ? cause.message : t("Could not archive the Recipe.") })); }
     finally { setBusy(false); }
   }
   return <>
-    <button type="button" className={s.trigger} title={t("Archive Recipe")} aria-label={t("Archive Recipe: {name}", { name: recipe.description || recipe.name })} onClick={() => setOpen(true)}><Trash2 size={17} /></button>
+    <ActionMenu label={t("Recipe actions: {name}", { name: recipeTitle(recipe) })}>{closeMenu =>
+      <button type="button" onClick={() => { closeMenu(); setOpen(true); }}><Trash2 size={16} />{t("Archive Recipe")}</button>
+    }</ActionMenu>
     <dialog ref={dialog} className={s.dialog} aria-labelledby={id} aria-describedby={`${id}-description`} onCancel={event => { event.preventDefault(); close(); }} onClose={() => setOpen(false)}>
       <h2 id={id}>{t("Archive this Recipe?")}</h2>
-      <p className={s.name}>{recipe.description || recipe.name}</p>
-      <p id={`${id}-description`}>{t("Hide from lists and new runs. Versions, drafts and Runs are kept; publishers can restore it.")}</p>
+      <p className={s.name}>{recipeTitle(recipe)}</p>
+      <p id={`${id}-description`}>{t("Hide from lists and new runs. Saved versions and Runs are kept.")}</p>
       {!latest && !error && <p role="status">{t("Checking the latest version…")}</p>}
       {error && <p role="alert" className={s.error}>{error}</p>}
       <div className={s.actions}><button type="button" disabled={busy} onClick={close} autoFocus>{t("Cancel")}</button>

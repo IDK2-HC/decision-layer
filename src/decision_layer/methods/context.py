@@ -66,6 +66,8 @@ class ExecutionContext:
     allowed_measures: set[str] | None = None
     _attempt_count: int = 0
     _started: float = field(default_factory=time.monotonic)
+    run_query_limit: int | None = field(default=None, kw_only=True)
+    before_query: Callable[[], None] | None = field(default=None, kw_only=True)
 
     def obj(self, ref: str) -> SemanticObject:
         o = self.catalog.get(ref)
@@ -74,8 +76,15 @@ class ExecutionContext:
         return o
 
     async def dataset(self, spec: DatasetSpec, *, with_sql: bool = False, label: str | None = None) -> Dataset:
+        if self.before_query:
+            self.before_query()
         if max(self._attempt_count, len(self.queries)) >= self.max_queries:
-            raise QueryBudgetExceeded(_("The query budget ({limit}) is used up", limit=self.max_queries))
+            limit = self.run_query_limit if self.run_query_limit is not None else self.max_queries
+            raise QueryBudgetExceeded(
+                _("The query budget ({limit}) is used up", limit=limit),
+                limit=self.run_query_limit,
+                step_id=self.step_id,
+            )
         if self.execution_policy:
             dates = spec.time.date_range if spec.time else None
             if self.scope.date_range and dates is None:
@@ -130,9 +139,9 @@ class ExecutionContext:
         from .computation import compute
         return await compute(self, fn, args)
 
-    def time_dimension_for(self, metric: str) -> str:
+    def time_dimension_for(self, metric: str, *, use_scope=True) -> str:
         """Explicit scope > the metric cube's only time dimension > optional provider hint > ask."""
-        if self.scope.time_dimension:
+        if use_scope and self.scope.time_dimension:
             if self.obj(self.scope.time_dimension).kind != "time_dimension":
                 raise Refused(_("'{ref}' is not a time dimension", ref=self.scope.time_dimension))
             return self.scope.time_dimension

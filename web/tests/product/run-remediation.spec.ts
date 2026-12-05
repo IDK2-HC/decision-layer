@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../fixtures/offline-console";
 
 test("model suggestions are read-only with copyable YAML and evidence", async ({ page }, info) => {
   const ref = "cube://sample/household/pre_spending";
@@ -32,8 +32,6 @@ test("model suggestions are read-only with copyable YAML and evidence", async ({
   await section.getByRole("button", { name: "YAML 복사", exact: true }).click();
   await expect(section.getByText("복사했습니다", { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("model-improvement.png"), fullPage: true });
-  await expect(section.getByText("현재 카탈로그의 가구 차원을 확인했습니다.")).not.toBeVisible();
-  await section.getByRole("button", { name: "근거 보기", exact: true }).click();
   await expect(section.getByText("현재 카탈로그의 가구 차원을 확인했습니다.")).toBeVisible();
   await expect(section.getByRole("button", { name: "제안 검토" })).toHaveCount(0);
   await expect(section.getByRole("button", { name: "다시 분석 시작" })).toHaveCount(0);

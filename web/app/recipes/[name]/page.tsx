@@ -1,160 +1,238 @@
 "use client";
+import { CubeLink } from "@/components/cube-link";
 import { LoadingState } from "@/components/loading-indicator";
+import { recipeSummary, recipeTitle } from "@/lib/recipe-title";
+import { RecipeNotes } from "@/features/recipes/recipe-notes";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, CalendarDays, Play } from "lucide-react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, ArrowRight, PanelRightOpen, Pencil } from "lucide-react";
 
-import { api, ApiError, type Recipe, type Run, type SemanticObject, type SourceReadiness } from "@/lib/api";
+import { api, type MethodManifest, type Recipe, type SemanticObject } from "@/lib/api";
+import { RecipeRecentRuns, RecipeRunActions } from "@/features/recipes/recipe-run-card";
+import { AnswerPanel } from "@/features/recipes/recipe-periods";
+import { RecipeHistory } from "@/features/recipes/recipe-history";
+import { WorkspaceTabs } from "@/components/workspace-tabs";
+import { InspectorDialog } from "@/components/inspector-dialog";
+import { MethodDetails } from "@/features/methods/method-details";
 import { RecipeEditor } from "@/features/recipes/recipe-editor";
-import { RecipeDelete } from "@/features/recipes/recipe-delete";
-import { RecipeRuntimeInputs } from "@/features/recipes/recipe-runtime-inputs";
-import { RecipeSchedule } from "@/features/recipes/recipe-schedule";
-import { suggestedDateRange, suggestedTimeDimension } from "@/lib/semantic-dates";
+import { RecipeGraph, recipeSteps } from "@/features/recipes/recipe-graph";
+import { OUTCOME } from "@/features/recipes/investigation-map";
+import { parameterLabel } from "@/features/recipes/editor-model";
+import { StepMetricNote, StepWiringNote } from "@/features/recipes/step-panel";
+import { readableInstruction } from "@/features/recipes/wiring";
 import { useApi, useCatalog } from "@/lib/hooks";
 import { type Translate, useT } from "@/lib/i18n";
 import styles from "../../library.module.css";
-import { methodName } from "@/lib/method-name";
-
-function formatDate(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-function datePreset(preset: "month" | "quarter" | "year", referenceDate?: string): [string, string] {
-  const today = referenceDate ? new Date(`${referenceDate}T12:00:00`) : new Date();
-  let start = new Date(today.getFullYear(), today.getMonth(), 1);
-  let end = today;
-  if (preset === "quarter") {
-    const quarterStart = Math.floor(today.getMonth() / 3) * 3;
-    end = new Date(today.getFullYear(), quarterStart, 0);
-    start = new Date(end.getFullYear(), end.getMonth() - 2, 1);
-  } else if (preset === "year") start = new Date(today.getFullYear(), 0, 1);
-  return [formatDate(start), formatDate(end)];
-}
+import { methodName, methodSummary, methodTitle } from "@/lib/method-name";
+import { stepDependencies } from "@/lib/step-dependencies";
 
 function titleFor(ref: string, objects: SemanticObject[], t: Translate) {
   return objects.find((object) => object.ref === ref)?.title ?? t("Name needs checking");
 }
 
 export default function RecipePage() {
-  const t = useT();
   const { name } = useParams<{ name: string }>();
-  const router = useRouter();
-  const { data: recipe, error, loading } = useApi<Recipe>(name === "new" ? null : `/recipes/${encodeURIComponent(name)}`);
-  const { data: readiness } = useApi<SourceReadiness>(name === "new" ? null : "/sources/current/readiness");
-  const { data: policy } = useApi<{ allow_all: boolean }>("/execution-policy");
-  const { objects } = useCatalog();
-  const [dates, setDates] = useState<[string, string]>(() => datePreset("month"));
-  const datesTouched = useRef(false);
-  function chooseDates(value: [string, string]) { datesTouched.current = true; setDates(value); }
-  const [timeDimension, setTimeDimension] = useState("");
-  const [question, setQuestion] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [runError, setRunError] = useState<Error | null>(null);
-  const [allDates, setAllDates] = useState(false);
-  const [inputs, setInputs] = useState<Record<string, unknown>>({});
-  useEffect(() => {
-    if (recipe?.default_scope == null || datesTouched.current) return;
-    setDates(recipe.default_scope.date_range ?? recipe.default_scope.period?.date_range ?? ["", ""]);
-    setAllDates(recipe.default_scope.period?.mode === "all");
-    setTimeDimension(recipe.default_scope.time_dimension ?? "");
-  }, [recipe]);
+  return <RecipeDetails key={name} name={name} />;
+}
 
-  const timeDimensions = useMemo(() => {
-    if (!recipe) return [];
-    const prepared = readiness?.metrics.find((item) => item.metric.ref === recipe.semantic_scope.primary_metric)?.checks.time.dimensions;
-    const metricEntity = objects.find((object) => object.ref === recipe.semantic_scope.primary_metric)?.entity;
-    const all = objects.filter((object) => object.kind === "time_dimension");
-    if (prepared?.length) return all.filter((object) => prepared.includes(object.ref));
-    const sameEntity = all.filter((object) => !!metricEntity && object.entity === metricEntity);
-    return sameEntity.length ? sameEntity : all;
-  }, [objects, readiness, recipe]);
-  const recommendedTime = readiness?.metrics.find((item) => item.metric.ref === recipe?.semantic_scope.primary_metric)?.checks.time.dimensions.length;
-  const selectedTime = timeDimensions.some((object) => object.ref === timeDimension) ? timeDimension : (timeDimensions.length === 1 ? timeDimensions[0].ref : suggestedTimeDimension(objects, recipe?.semantic_scope.primary_metric ?? "")?.ref ?? "");
-  const recommendedPeriod = suggestedDateRange(timeDimensions.find(object => object.ref === selectedTime));
-  const recommendedPeriodKey = recommendedPeriod?.join("/");
-  useEffect(() => {
-    if (!recipe || recipe.default_scope != null || datesTouched.current || !recommendedPeriod) return;
-    setDates(recommendedPeriod);
-  }, [recipe, selectedTime, recommendedPeriodKey]);
-  const needsTime = !!recipe && (recipe.mode === "pipeline"
-    ? recipe.steps.some((step) => step.method === "query.trend" || step.params.vs_previous === true)
-    : recipe.allowed_methods.includes("query.trend"));
-  const useAllDates = allDates && !needsTime;
-  const usePeriodRule = !datesTouched.current && recipe?.default_scope?.period?.mode === "relative";
-  const missingPeriod = !usePeriodRule && !useAllDates && ((needsTime && (!dates[0] || !dates[1] || !selectedTime)) || (timeDimensions.length > 0 && !!dates[0] && !!dates[1] && !selectedTime));
+function RecipeDetails({ name }: { name: string }) {
+  const t = useT();
+  const router = useRouter();
+  const requestedVersion = useSearchParams().get("version");
+  const path = `/recipes/${encodeURIComponent(name)}`;
+  const { data: recipe, error, loading, reload } = useApi<Recipe>(name === "new" ? null :
+    path + (requestedVersion ? `?version=${encodeURIComponent(requestedVersion)}` : ""));
+  const { data: modelStatus } = useApi<{status:"current"|"review"|"unverified";affected_members?:string[];message?:string}>(
+    recipe?.authoring === "natural" && !requestedVersion ? `/recipes/${encodeURIComponent(name)}/model-status` : null,
+  );
+  const { data: methods } = useApi<MethodManifest[]>(name === "new" ? null : "/methods");
+  const methodByName = useMemo(() => new Map(methods?.map(method => [method.name, method])), [methods]);
+  const { objects, loaded: catalogReady } = useCatalog();
+  const [activeTab, setActiveTab] = useState("procedure");
+  const [selected, setSelected] = useState(0);
+  const selectedPlanStep = recipe?.steps[selected];
+  const installedMethod = selectedPlanStep && methodByName.get(selectedPlanStep.method);
+  const pinnedVersion = selectedPlanStep?.method_version !== installedMethod?.version ? selectedPlanStep?.method_version : undefined;
+  const { data: selectedManifest } = useApi<MethodManifest>(selectedPlanStep && pinnedVersion
+    ? `/methods/${encodeURIComponent(selectedPlanStep.method)}?version=${encodeURIComponent(pinnedVersion)}` : null);
+  const [field, setField] = useState<string>();
+  const [editRecipe, setEditRecipe] = useState<Recipe | null>(null);
+  const [editBase, setEditBase] = useState<Recipe>();
+  const [openingEditor, setOpeningEditor] = useState(false);
+  const [editError, setEditError] = useState("");
+  const [methodPanel, setMethodPanel] = useState<string | null>(null);
+  const inspector = useRef<HTMLElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
   const metric = recipe ? titleFor(recipe.semantic_scope.primary_metric, objects, t) : "";
 
-  async function run() {
-    if (!recipe) return;
-    setBusy(true);
-    setRunError(null);
+  // Keep links from older Run reviews pointed at the same step.
+  const linked = useRef<{ edit: boolean; step: number | null } | null>(null);
+  if (linked.current === null) {
+    const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+    const step = Number(params.get("step"));
+    linked.current = { edit: params.get("edit") === "1", step: params.has("step") && Number.isInteger(step) && step >= 0 ? step : null };
+  }
+  useEffect(() => {
+    if (!recipe || !linked.current?.edit || editRecipe) return;
+    linked.current = { ...linked.current, edit: false };
+    const url = new URL(window.location.href);
+    for (const key of ["edit", "step", "run", "pin"]) url.searchParams.delete(key);
+    window.history.replaceState(window.history.state, "", url);
+    if (linked.current.step !== null) setSelected(linked.current.step);
+    void openEditor();
+  }, [recipe]);
+
+  async function openEditor() {
+    setOpeningEditor(true);
+    setEditError("");
     try {
-      const result = await api<Run | { run_id: string }>("/runs", { body: {
-        recipe: `${recipe.name}@${recipe.version}`,
-        question: question.trim() || null,
-        scope: { ...(usePeriodRule ? { period: recipe.default_scope?.period } : useAllDates ? { period: { mode: "all" } } : selectedTime && dates[0] && dates[1] ? { date_range: dates } : { period: { mode: "unresolved" } }), time_dimension: selectedTime || null, inputs },
-      } });
-      const runId = "id" in result ? result.id : result.run_id;
-      router.push(`/runs/${runId}`);
+      const latest = await api<Recipe>(`${path}/edit`);
+      setEditBase(latest);
+      setEditRecipe(requestedVersion && recipe && recipe.version !== latest.version ? recipe : latest);
     } catch (cause) {
-      setRunError(cause instanceof Error ? cause : new Error(t("Could not start the analysis.")));
-      setBusy(false);
+      setEditError(cause instanceof Error ? cause.message : t("Could not open the Recipe editor."));
+    } finally {
+      setOpeningEditor(false);
     }
   }
 
-  if (error) return <div className={styles.page}><p className={styles.error} role="alert">{t("Could not load the Recipe.")} {error.message}</p><Link className={styles.back} href="/recipes"><ArrowLeft size={15} />{t("Recipe list")}</Link></div>;
-  if (name === "new") return <RecipeEditor />;
-  if (loading || !recipe) return <div className={styles.page}><LoadingState /></div>;
+  function closeEditor(published?: Recipe) {
+    setEditRecipe(null);
+    if (published) {
+      setSelected(0);
+      if (requestedVersion) router.replace(path);
+      else reload();
+    } else {
+      requestAnimationFrame(() => editButton.current?.focus());
+    }
+  }
 
+  function selectStep(index: number, input?: string) {
+    setField(input);
+    setSelected(index);
+    if (window.matchMedia("(max-width: 1240px)").matches) {
+      inspector.current?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  if (error && !editRecipe) return <div className={styles.page}><p className={styles.error} role="alert">{t("Could not load the Recipe.")} {error.message}</p><Link className={styles.back} href="/recipes"><ArrowLeft size={15} />{t("Recipe list")}</Link></div>;
+  if (name === "new") return <RecipeEditor />;
+  if (!recipe) return <div className={styles.page}><LoadingState /></div>;
+
+  const pipeline = recipe.mode === "pipeline";
+  const legacyWiring = recipe.authoring !== "natural" &&
+    (Object.keys(recipe.selections ?? {}).length > 0 || recipe.steps.some(step => !!step.uses?.length));
+  const procedure = recipeSteps(recipe);
+  const step = procedure[selected];
+  const manifest = pinnedVersion
+    ? selectedManifest?.name === step?.method && selectedManifest?.version === step?.method_version ? selectedManifest : undefined
+    : step && methodByName.get(step.method);
+  const incoming = recipe.result_links?.filter(link => link.to_method === step?.method && (!field || field === link.parameter)) ?? [];
+  const outgoing = recipe.result_links?.filter(link => link.from_method === step?.method) ?? [];
+  const dependencies = step && stepDependencies(step, recipe.selections);
+  const version = step?.method_version || manifest?.version;
+  const methodType = manifest && t(manifest.agent_executable ? "Skill · AI execution" : manifest.implementation === "skill" ? "Skill instructions" : "Python function");
+
+  const editableSteps = editRecipe ? recipeSteps(editRecipe) : [];
+  const initialStep = selected === OUTCOME ? OUTCOME : step?.id ? editableSteps.findIndex(candidate => candidate.id === step.id && candidate.method === step.method)
+    : !pipeline && step ? editableSteps.findIndex(candidate => candidate.method === step.method)
+    : editRecipe?.version === recipe.version && step ? selected : -1;
+  if (loading && !editRecipe) return <div className={styles.page}><LoadingState /></div>;
+  const tabs = [
+    { value: "procedure", label: t("Analysis procedure") },
+    ...(recipe.instructions ? [{ value: "instructions", label: t("Analysis instructions") }] : []),
+    { value: "history", label: t("Versions and history") },
+  ];
+  const view = tabs.some(tab => tab.value === activeTab) ? activeTab : "procedure";
+
+  const summary = recipeSummary(recipe);
   return <div className={styles.page}>
-    <Link className={styles.back} href="/recipes"><ArrowLeft size={15} />{t("Recipe list")}</Link>
-    <div className={styles.heading}><div><p className={styles.eyebrow}>{t("Analysis procedure")} · v{recipe.version}</p><h1>{recipe.description || recipe.name}</h1></div><div className={styles.recipeActions}><Link className={styles.secondaryLink} href={`/recipes/${encodeURIComponent(recipe.name)}/edit`}>{t("Edit Recipe")} <ArrowRight size={15} /></Link><RecipeDelete recipe={recipe} onDeleted={() => router.push("/recipes")} /></div></div>
-    {recipe.mode === "investigation" && <p className={styles.runNotice}>{t("Choose each next step below, or ask Claude or Codex to use Recipe {name}.", { name: recipe.name })}</p>}
-    <div className={styles.recipeRunGrid}>
-      <section className={styles.recipeRunPanel}>
-        <h2>{t("Analysis conditions")}</h2>
-        <dl className={styles.meta}><div className={styles.metaRow}><dt>{t("Primary metric")}</dt><dd>{metric}</dd></div></dl>
-        <RecipeRuntimeInputs specs={recipe.inputs ?? {}} values={inputs} onChange={setInputs} objects={objects} />
-        {needsTime && timeDimensions.length === 0 && <p className={styles.error} role="alert">{t("No date linked to this metric. Check the semantic model or")} <Link href="/catalog">{t("choose another metric.")}</Link></p>}
-        {!needsTime && policy?.allow_all && <label className="check"><input type="checkbox" checked={allDates} onChange={event => { setAllDates(event.target.checked); if (!event.target.checked && !dates[0]) chooseDates(recommendedPeriod ?? datePreset("month")); }} />{t("All periods")}</label>}
-        {!useAllDates && timeDimensions.length > 0 && <label className={styles.runField}>{t("Date dimension")}
-          <select aria-label={t("Date dimension")} value={selectedTime} onChange={(event) => setTimeDimension(event.target.value)}><option value="">{t("Choose a date dimension")}</option>{timeDimensions.map((object) => <option key={object.ref} value={object.ref}>{object.title}</option>)}</select>
-        </label>}
-        {needsTime && timeDimensions.length > 1 && recommendedTime === 0 && <p className="hint">{t("Choose a date dimension; the model has no default.")}</p>}
-        {!useAllDates && (timeDimensions.length > 0 || needsTime) && <><div className={styles.fieldHeading}><label htmlFor="run-start">{t("Analysis period")}</label><CalendarDays size={15} /></div>
-        <div className={styles.datePresets} role="group" aria-label={t("Quick period choices")}>
-          {recommendedPeriod && <button type="button" onClick={() => chooseDates(recommendedPeriod)}>{t("Suggested period")}</button>}
-          <button type="button" onClick={() => chooseDates(datePreset("month", recommendedPeriod?.[1]))}>{t(recommendedPeriod ? "Latest month" : "This month")}</button>
-          <button type="button" onClick={() => chooseDates(datePreset("quarter", recommendedPeriod?.[1]))}>{t("Last quarter")}</button>
-          <button type="button" onClick={() => chooseDates(datePreset("year", recommendedPeriod?.[1]))}>{recommendedPeriod ? t("Year {year}", { year: recommendedPeriod[1].slice(0, 4) }) : t("This year")}</button>
-        </div>
-        <div className={styles.dateFields}><label className={styles.runField} htmlFor="run-start">{t("Start date")}<input id="run-start" type="date" value={dates[0]} onChange={(event) => chooseDates([event.target.value, dates[1]])} /></label><label className={styles.runField} htmlFor="run-end">{t("End date")}<input id="run-end" type="date" value={dates[1]} onChange={(event) => chooseDates([dates[0], event.target.value])} /></label></div></>}
-        {!useAllDates && recommendedPeriod && <p className="hint">{t("Suggested analysis period: {period}", { period: recommendedPeriod.join(" ~ ") })}{timeDimensions.find(object => object.ref === selectedTime)?.metadata?.calendarType === "mapped" ? ` · ${t("mapped calendar")}` : ""}</p>}
-        {dates[0] > dates[1] && <p className={styles.error} role="alert">{t("The end date must be after the start date. Choose the dates again.")}</p>}
-        {needsTime && !selectedTime && timeDimensions.length > 0 && <p className="hint">{t("Choose a date dimension to start the analysis.")}</p>}
-        <label className={styles.runField} htmlFor="run-question">{t("Analysis note")} <span>{t("optional")}</span><input id="run-question" value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
-        {recipe.semantic_scope.preferred_dimensions.length > 0 && <div className={styles.runContext}><strong>{t("Categories examined")}</strong><p>{recipe.semantic_scope.preferred_dimensions.map((ref) => titleFor(ref, objects, t)).join(" · ")}</p></div>}
-        {runError && <div className={styles.error} role="alert"><strong>{t("Could not start the analysis.")}</strong> {runError.message}<br />
-          {runError instanceof ApiError && (runError.status === 401 || runError.status === 403)
-            ? <><Link href="/sources">{t("Check connection")}</Link> · <Link href="/catalog">{t("Check accessible metrics")}</Link></>
-            : runError instanceof ApiError && runError.status === 422
-              ? t("Check the analysis conditions and run again.")
-              : t("Try again in a moment.")}
-        </div>}
-        <button className={styles.runPrimary} type="button" disabled={busy || (needsTime && timeDimensions.length === 0) || missingPeriod || dates[0] > dates[1]} onClick={run}><Play size={16} />{t(busy ? "Starting analysis…" : recipe.mode === "investigation" ? "Start exploring on the web" : "Analyze with this Recipe")}</button>
-      </section>
-      <aside className={styles.recipeRunAside}>
-        <h2>{t("What this analysis checks")}</h2>
-        <p>{recipe.routing.objective || (recipe.routing.use_for.length ? recipe.routing.use_for.join(" · ") :
-          recipe.origin_runs?.length ? recipe.steps.map(step => methodName(step.method, t)).join(" → ") : recipe.description)}</p>
-        {!!recipe.origin_runs?.length && <div className={styles.runContext}><strong>{t("Original question")}</strong><p>{recipe.source_question || recipe.description}</p></div>}
-        <div className={styles.runContext}><strong>{t("Conditions for this run")}</strong><p>{t("Uses these dates. Fixed step comparisons and conditions still apply.")}</p></div>
-        {recipe.routing.do_not_use_for.length > 0 && <div className={styles.runContext}><strong>{t("Questions that need another procedure")}</strong><p>{recipe.routing.do_not_use_for.join(" · ")}</p></div>}
-        {recipe.status !== "draft" && <RecipeSchedule recipe={recipe} />}
-        <Link href="/runs">{t("View recent runs")} <ArrowRight size={14} /></Link>
+    {!editRecipe && <Link className={styles.back} href="/recipes"><ArrowLeft size={15} />{t("Recipe list")}</Link>}
+    <header className={`${styles.heading} ${styles.recipeHeading}`}>
+      <div><div className={styles.recipeTitle}><h1>{recipeTitle(recipe)}</h1><span>v{recipe.version}</span></div>
+        {summary && <p className={styles.intro}>{summary}</p>}
+      </div>
+      {!editRecipe && <div className={styles.recipeHeaderActions}>
+        {recipe.authoring === "natural" && <button ref={editButton} className="dl-btn dl-btn-secondary" type="button" disabled={openingEditor} onClick={() => void openEditor()}>
+          <Pencil size={14} />{t(requestedVersion ? "Restore this version" : "Edit Recipe")}
+        </button>}
+        {!legacyWiring && <RecipeRunActions recipe={recipe} />}
+      </div>}
+    </header>
+    {!editRecipe && modelStatus && modelStatus.status !== "current" && <div className={styles.intro} role="status">
+      <strong>{t(modelStatus.status === "review" ? "Check Cube changes before running" : "Cube model definition could not be confirmed")}</strong>
+      {modelStatus.message && <p>{modelStatus.message}</p>}
+      {!!modelStatus.affected_members?.length && <p>{modelStatus.affected_members.map(ref => objects.find(object => object.ref === ref)?.title ?? ref).join(" · ")}</p>}
+    </div>}
+    {editRecipe ? <RecipeEditor initial={editRecipe} base={editBase} initialMethods={methods} initialStep={initialStep} onExit={closeEditor} /> : <>
+    {tabs.length > 1 && <WorkspaceTabs id="recipe-detail" label={t("Recipe information")} value={view} onChange={setActiveTab} items={tabs} />}
+    <div className={styles.recipeDetailPanel} role={tabs.length > 1 ? "tabpanel" : undefined} id={`recipe-detail-panel-${view}`} aria-labelledby={tabs.length > 1 ? `recipe-detail-tab-${view}` : undefined}>
+    {view === "procedure" && <>
+    <div className={styles.recipeWorkspace}>
+      <div className={styles.recipeCanvas}>
+        <RecipeGraph recipe={recipe} steps={procedure} methods={methods} titleFor={ref => titleFor(ref, objects, t)} selected={selected} onSelect={selectStep}
+          />
+        {editError && <p className={styles.error} role="alert">{editError}</p>}
+      </div>
+      <div className={styles.recipeSide}>
+      <aside ref={inspector} className={styles.recipeInspector} aria-label={t("Selected analysis details")}>
+        {selected === OUTCOME && recipe.answer ? <AnswerPanel recipe={recipe} methods={methods ?? []} onOpen={setMethodPanel} />
+        : selected === OUTCOME && recipe.synthesis ? <>
+          <h2>{recipe.synthesis.title}</h2>
+          <dl>{Object.entries(recipe.synthesis.contributions).map(([id, reason]) => {
+            const source = pipeline ? procedure.find(item => item.id === id)?.method : id;
+            return <div key={id}><dt><strong>{methodByName.get(source ?? "")?.label || source || id}</strong></dt><dd>{reason}</dd></div>;
+          })}</dl>
+
+        </> : step ? <>
+          <h2 aria-live="polite">{manifest ? methodTitle(manifest, t) : methodName(step.method, t)}</h2>
+          {(methodType || version) && <p className={styles.recipeMethodMeta}>{[methodType, version && `v${version}`].filter(Boolean).join(" · ")}</p>}
+          <p>{readableInstruction(step.purpose, objects) || (manifest && methodSummary(manifest, t))}</p>
+          {pipeline && <>
+            <StepWiringNote step={step} manifest={manifest} recipe={recipe} methods={methods ?? []} />
+            <StepMetricNote step={step} manifest={manifest} recipe={recipe} objects={objects} catalogReady={catalogReady} />
+          </>}
+          {!pipeline && manifest && !field && Object.keys(manifest.roles).length > 0 && <p className={styles.recipeDependency}>
+            <strong>{t("Inputs at run time")}</strong><br/>
+            {Object.entries(manifest.roles).map(([name, role]) => role.label || name).join(" · ")}
+          </p>}
+          {incoming.map(link => <p className={styles.recipeDependency} key={link.parameter}>
+            <strong>{methodByName.get(link.from_method)?.label || link.from_method}</strong><br/>
+            <code>{link.output}</code> → <code>{link.parameter}</code><br/>
+            {link.label || link.output} · {t("Top {count}", { count: link.count })}
+          </p>)}
+          {outgoing.map(link => <p className={styles.recipeDependency} key={link.to_method + link.parameter}>
+            <strong>{t("Output")}</strong> <code>{link.output}</code> → {methodByName.get(link.to_method)?.label || link.to_method} · {parameterLabel(link.parameter, t)}
+          </p>)}
+
+          {procedure.slice(0, selected).map((prior, index) => {
+            const fields = prior.id && dependencies?.get(prior.id);
+            if (!fields) return null;
+            const inputs = [...fields].map(field => manifest?.parameters?.[field]?.label || manifest?.roles?.[field]?.label || field);
+            return <p key={prior.id} className={styles.recipeDependency}>
+              <strong>{t("Result from step {number}", { number: index + 1 })}</strong>
+              {" → "}{inputs.join(" · ")}
+            </p>;
+          })}
+          <button type="button" className={`dl-btn dl-btn-secondary dl-btn-block ${styles.recipeToolButton}`} onClick={() => setMethodPanel(step.method)}><PanelRightOpen size={15} />{t("View analysis tool")}</button>
+        </> : <>
+          <h2 aria-live="polite">{t("Analysis subject")}</h2>
+          <p>{recipe.semantic_scope.primary_metric ? metric : t("No metric chosen yet")} {catalogReady && objects.some(object => object.ref === recipe.semantic_scope.primary_metric) && <CubeLink semanticRef={recipe.semantic_scope.primary_metric} />}</p>
+        </>}
       </aside>
+
+      <RecipeNotes recipe={recipe} methods={methods ?? []} />
+      <RecipeRecentRuns name={recipe.name} />
+      </div>
     </div>
+    <InspectorDialog title={t("Analysis tool")} size="sheet" open={methodPanel !== null} onClose={() => setMethodPanel(null)}>
+      {methodPanel && <MethodDetails key={methodPanel} name={methodPanel} embedded />}
+      {methodPanel && <Link className={styles.recipeToolPage} href={`/methods/${encodeURIComponent(methodPanel)}`}>{t("Open as a full page")} <ArrowRight size={13} /></Link>}
+    </InspectorDialog></>}
+    {view === "history" && <RecipeHistory name={recipe.name} />}
+    {view === "instructions" && <section className={styles.recipeOverview} aria-label={t("Analysis instructions")}><p className={styles.recipeInstructions}>{recipe.instructions}</p></section>}
+    </div></>}
   </div>;
 }

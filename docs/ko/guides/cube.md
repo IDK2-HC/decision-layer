@@ -28,7 +28,7 @@ decision-layer serve
 
 주소는 Decision Layer 서버에서 접근할 수 있어야 합니다.
 실제 Cube는 해당 환경의 사용자 토큰을, 로컬 테스트는 개발용 API secret을 사용합니다.
-서버의 인증 설정은 [.env.example](https://github.com/haechangcho/decision-layer/blob/main/.env.example)을 참고하세요.
+서버의 인증 설정은 [.env.example](https://github.com/IDK2-HC/decision-layer/blob/main/.env.example)을 참고하세요.
 
 ## 연결되지 않을 때
 

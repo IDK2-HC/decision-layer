@@ -14,3 +14,5 @@
 .incomplete { margin:0; color:var(--warning); font-size:12px; line-height:1.6; }
 .emptyRow { display:flex; align-items:center; justify-content:space-between; gap:12px; min-width:0; }
 .emptyRow .add { flex-shrink:0; }
+
+.field { display: grid; gap: 4px; font-size: 12px; color: var(--muted) }

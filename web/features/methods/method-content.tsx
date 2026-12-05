@@ -1,41 +1,64 @@
 "use client";
 import { useT } from "@/lib/i18n";
 
-import { useState } from "react";
-import { InspectorDialog } from "@/components/inspector-dialog";
+import { Children, useState, type ReactNode } from "react";
+import { CubeLink } from "@/components/cube-link";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import type { MethodSource } from "@/lib/api";
 import styles from "./method-content.module.css";
 
-export function MethodMarkdown({ content }: { content: string }) {
-  const t = useT();
+const memberTokens = /(@[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*|\bcube:\/\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+)/g;
+
+export function MethodMarkdown({ content, members }: { content: string; members?: ReadonlyMap<string, string> }) {
+  function linkText(children: ReactNode) {
+    if (!members?.size) return children;
+    return Children.map(children, (child) => typeof child !== "string" ? child : child.split(memberTokens).map((part, index) => {
+      const ref = members.get(part.replace(/^@/, ""));
+      return ref ? <CubeLink key={index} semanticRef={ref}>{part}</CubeLink> : part;
+    }));
+  }
+
   return <div className={styles.document}><Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}
-    components={{ img: ({ alt }) => <span>{alt}</span>, a: ({ children, href }) => <a href={href} rel="noreferrer noopener">{children}</a> }}>{content}</Markdown></div>;
+    components={{
+      img: ({ alt }) => <span>{alt}</span>,
+      a: ({ children, href }) => <a href={href} rel="noreferrer noopener">{children}</a>,
+      p: ({ children }) => <p>{linkText(children)}</p>,
+      li: ({ children }) => <li>{linkText(children)}</li>,
+      strong: ({ children }) => <strong>{linkText(children)}</strong>,
+      em: ({ children }) => <em>{linkText(children)}</em>,
+      td: ({ children }) => <td>{linkText(children)}</td>,
+      code: ({ children, className }) => {
+        const value = typeof children === "string" ? children : "";
+        const ref = !className && members?.get(value.replace(/^@/, ""));
+        return <code className={className}>{ref ? <CubeLink semanticRef={ref}>{value}</CubeLink> : children}</code>;
+      },
+    }}>{content}</Markdown></div>;
 }
 export function MethodCode({ content, language="python" }: { content: string; language?: string }) {
-  const t = useT();
   const longest = Math.max(3, ...(content.match(/`+/g) || []).map(part => part.length));
   const fence = "`".repeat(longest + 1);
-  return <div className={`${styles.document} ${styles.code}`}><Markdown rehypePlugins={[rehypeHighlight]}>{`${fence}${language}\n${content}\n${fence}`}</Markdown></div>;
+  return <div className={`${styles.document} ${styles.code}`}><Markdown rehypePlugins={[rehypeHighlight]} components={{ pre: ({ children }) => <pre tabIndex={0}>{children}</pre> }}>{`${fence}${language}\n${content}\n${fence}`}</Markdown></div>;
 }
-export function SourceEvidence({ source, historical=false }: { source?: MethodSource | null; historical?: boolean }) {
+export function SourceEvidence({ source, historical = false }: { source?: MethodSource | null; historical?: boolean }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
   const [filename, setFilename] = useState("");
-  if (!source?.available || !source.files.length) return <p className={styles.muted}>{historical ? t("No source code was saved for this Run.") : t("Cannot read source code from the installed package.")}</p>;
-  const projectFiles = source.files.length > 1 && source.files[0].name.endsWith(".method");
+  if (!source?.available || !source.files.length) return <p className={styles.muted}>{t(historical ? "No source code was saved for this Run." : "Cannot read source code from the installed package.")}</p>;
   const file = source.files.find(item => item.name === filename) ?? source.files[0];
-  const original = <div className={styles.originalSource}>
-    <label>{t("Source file")}<select aria-label={t("Source file")} value={file.name} onChange={event => setFilename(event.target.value)}>{source.files.map(item => <option key={item.name} value={item.name}>{item.name.startsWith("dl_method_assets.") ? t("Published Python module") : item.name}</option>)}</select></label>
-    <MethodCode content={file.content} /><p className={styles.hash}>SHA-256 {file.sha256}</p>
+  return <div className={styles.originalSource}>
+    <p className={styles.muted}>{t(historical ? "Source saved at execution" : "Source saved at registration")} · v{source.version}</p>
+    {source.files.length > 1 && <label>{t("Source file")}<select value={file.name} onChange={event => setFilename(event.target.value)}>
+      {source.files.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+    </select></label>}
+    <MethodCode content={file.content} language={file.name.endsWith(".md") ? "markdown" : "python"} />
+    <p className={styles.hash}>SHA-256 {file.sha256}</p>
   </div>;
-  return <div aria-label={historical ? t("Execution-time Python code") : t("Current Python code")}>
-    <div className={styles.sourceToolbar}><p className={styles.muted}>{historical ? t("Source saved at execution") : t("Source saved at registration")} / v{source.version}</p>
-      {source.authoring_content && <button type="button" className="ghost" onClick={() => setOpen(true)}>{t("View original file")}</button>}</div>
-    {projectFiles && <div className={styles.codeFiles} role="group" aria-label={t("Code files")}>{source.files.map(item => <button type="button" key={item.name} aria-pressed={item.name === file.name} onClick={() => setFilename(item.name)}>{item.name.split(".").at(-1)}.py</button>)}</div>}
-    {projectFiles ? <MethodCode content={file.content} /> : source.authoring_content ? <div aria-label={t("Authorable analysis code")}><MethodCode content={source.authoring_content} /></div> : original}
-    <InspectorDialog title={t("Original Python file")} open={open} onClose={() => setOpen(false)}><p>{t("Recorded source and helpers; external libraries are not fully included.")}</p>{original}</InspectorDialog>
-  </div>;
+}
+
+export function SourceHashes({ source }: { source?: MethodSource | null }) {
+  if (!source?.available || !source.files.length) return null;
+  return <ul className={styles.fileHashes}>{source.files.map(file => <li key={file.name}>
+    <strong>{file.name}</strong><code className={styles.hash}>SHA-256 {file.sha256}</code>
+  </li>)}</ul>;
 }

@@ -40,6 +40,30 @@ def test_grader_checks_recorded_coverage_not_only_answer_text():
     assert not grade(scenario, {"calls": calls, "answers": ["Forecast unsupported"]})["passed"]
 
 
+def test_recipe_execution_is_counted_from_the_finished_skill_snapshot():
+    ref = "recipe://sales@1.0.0"
+    snapshot = {
+        "run_id": "r", "recipe": ref,
+        "steps": [{"id": "review", "method": "sales.review", "result": {"status": "success"}}],
+    }
+    calls = [
+        {"name": "start_analysis", "input": {"recipe": ref}, "output": {"run_id": "r", "status": "running"}},
+        {"name": "run_step", "input": {"run_id": "r", "step_id": "review", "method": "sales.review"},
+         "output": {"status": "needs_input"}},
+        {"name": "finish_skill_step", "input": {"run_id": "r", "step_id": "review"}, "output": snapshot},
+        {"name": "get_run", "input": {"run_id": "r", "wait": True}, "output": snapshot},
+    ]
+    scenario = {"question": "Sales", "must_call": ["recipe:sales", "sales.review"],
+                "expect_status": ["needs_input", "success"], "require_single_run": True}
+    run = {"calls": calls, "answers": ["Sales reviewed"]}
+    result = grade(scenario, run)
+    assert result["passed"]
+    assert result["executed"] == ["sales.review", "recipe:sales"]
+    assert result["statuses"] == ["needs_input", "success"]
+    calls.append({"name": "run_skill_query", "input": {"run_id": "another-run"}, "output": {}})
+    assert not grade(scenario, run)["checks"]["single_run"]
+
+
 def test_recipe_reuse_requires_completed_invocation_and_recorded_selection():
     ref = "recipe://sales@1.0.0"
     scenario = {"question": "Sales", "must_use_recipe": ref}

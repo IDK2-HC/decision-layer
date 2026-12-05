@@ -27,7 +27,7 @@ const summaries: Record<string, string> = {
   "stats.regression_adjustment": "Analyze the relationship between a variable and the outcome while adjusting for other variables.",
   "stats.binary_matching": "Match observations with similar conditions and compare their outcomes.",
 };
-export const methodSummary = (method: { name: string; description: string }, t: Translate) => summaries[method.name] ? t(summaries[method.name]) : method.description;
+export const methodSummary = (method: { name: string; description: string }, t: Translate) => t(summaries[method.name] || method.description);
 
 const MethodLabels = createContext<{name:string;label?:string;description?:string}[]>([]);
 export function MethodNamesProvider({methods,children}:{methods:{name:string;label?:string;description?:string}[];children:ReactNode}) { return createElement(MethodLabels.Provider,{value:methods},children); }

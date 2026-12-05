@@ -1,5 +1,5 @@
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.settings import Settings
@@ -12,7 +12,7 @@ def client(cube_meta, tmp_path):
     app = create_app(Settings(cube_api_url="http://x", cube_instance="local",
         cube_api_secret="test-secret-at-least-32-characters", database_url="memory",
         recipes_dir=str(tmp_path), allow_service_credentials=True), provider)
-    return TestClient(app), provider
+    return AgentTestClient(app), provider
 
 
 def request():

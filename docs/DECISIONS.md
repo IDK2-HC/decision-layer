@@ -2994,3 +2994,18 @@ analysis availability from an example domain. Replace insurance-specific UI test
 fixtures and the common calculation documentation example with neutral metric,
 category and date names. Business definitions in explicitly loaded sample or user
 semantic models remain source-owned; the framework does not rewrite those assets.
+
+
+## ADR-174 — Run execution is granted by the MCP transport
+
+Web authoring compiles and activates immutable Recipe versions using semantic metadata.
+It reads recorded Runs and offers a client handoff. The console excludes execution
+writes on both its prefixed API and root aliases. The MCP transport grants a private
+invocation capability after authenticating the caller; origin labels do not grant
+this capability. The canonical service retains preview, scope, continuation, and
+completion. Removing Web confirmation preserves historical Run records.
+
+The installed demo prepares the Complete Journey catalog and tutorial without
+launching an analysis. Its release resources include an isolated broker and build
+context to start the worker with Docker Compose. An Agent starts the tutorial from
+the existing MCP profile.

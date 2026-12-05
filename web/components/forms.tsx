@@ -90,7 +90,7 @@ export function ParamInput({ name, spec, value, onChange }: {
   const [bad, setBad] = useState(false);
   const t = useT();
   const label = (
-    <span className="label">{name} <span className="muted">({spec.type}{spec.required ? `, ${t("required")}` : ""})</span></span>
+    <span className="label">{name}{spec.required && <span className="muted"> · {t("required")}</span>}</span>
   );
   const hint = <div className="hint">{spec.description}{spec.default !== undefined && spec.default !== null ? ` · ${t("default {value}", { value: JSON.stringify(spec.default) })}` : ""}</div>;
 

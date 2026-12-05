@@ -59,6 +59,7 @@ async def visible_run(store, provider, creds, caller: CallerInfo, run_id: str) -
     )
     if run.retry_of:
         used.update(semantic_refs(run.retry_of.model_dump(mode="json")))
+    used.update(ref for trial in run.experimental_results for ref in trial.get('result',{}).get('provenance',{}).get('semantic_refs',[]))
     hidden = sorted(used - visible)
     if hidden:
         raise ProviderAccessDenied(

@@ -11,7 +11,7 @@ from decision_layer.methods import InvalidBinding
 
 def recipe():
     return Recipe.model_validate({
-        "name": "orders-test", "version": "1.0.0", "description": "Test recipe",
+        "name": "orders-test", "version": "1.0.0", "title": "Orders", "description": "Test recipe",
         "semantic_scope": {"primary_metric": "cube://local/ecom_order/return_rate"},
         "mode": "pipeline", "steps": [{"id": "trend", "method": "test.series",
             "bindings": {"metric": "$scope.primary_metric"}, "params": {"granularity": "month"}}],
@@ -43,7 +43,7 @@ def test_draft_is_not_listed_or_executable_until_published(tmp_path: Path):
         store.get("orders-test@1.0.0")
 
     published = store.publish("orders-test", "1.0.0")
-    assert published.version == "1.0.1" and published.status == "published"
+    assert published.version == "1.0.0" and published.status == "published"
     assert store.list() == [published]
     assert store.get("orders-test") == published
     assert RecipeStore(tmp_path, "cube", "local").get("orders-test") == published
@@ -51,8 +51,8 @@ def test_draft_is_not_listed_or_executable_until_published(tmp_path: Path):
         store.publish("orders-test", "1.0.0")
 
     next_draft = published.model_copy(update={"version": "1.0.2", "status": "draft"})
-    store.save(next_draft, "1.0.1")
-    assert store.get("orders-test").version == "1.0.1"
+    store.save(next_draft, "1.0.0")
+    assert store.get("orders-test").version == "1.0.0"
     assert store.get("orders-test", include_drafts=True).version == "1.0.2"
 
 

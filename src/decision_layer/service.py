@@ -6,8 +6,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 from .core.titles import RunTitle
 from .core.periods import PeriodChoice, checked_range
+from .core.titles import RunTitle
 
-from .core.models import AnalysisGoal, ExecutionAuthor, Filter, Recipe, RecipeReview, RecipeSelection, RunConclusion, SemanticRequirement, SemanticModelDraft
+from .core.models import AgentSelectionChoice, AnalysisGoal, ExecutionAuthor, Filter, PlannedRecipeHandoff, Recipe, RecipeReview, RecipeSelection, RunConclusion, SemanticRequirement, SemanticModelDraft, StepSelectionSource
 
 
 class ScopeIn(BaseModel):
@@ -45,6 +46,7 @@ class MethodRunRequest(BaseModel):
 
 class RunStartRequest(BaseModel):
     title: RunTitle | None = None
+    space: str | None = Field(default=None, min_length=1, max_length=128)
     guide: str | None = None
     author: ExecutionAuthor | None = None
     recipe: str | None = None                      # name, name@version or recipe://name@version
@@ -67,18 +69,21 @@ class RunScopeRequest(BaseModel):
     base_revision: int = Field(ge=0)
 
 
+class RecipeViewResponse(Recipe):
+    handoffs: list[PlannedRecipeHandoff] = Field(default_factory=list)
+
+
+RecipeViewResponse.model_rebuild()
+
+
 class RecipeSaveRequest(BaseModel):
     recipe: Recipe
     base_version: str | None = None
+    note: str | None = Field(default=None, max_length=500)
 
 
-class RecipePublishRequest(BaseModel):
+class RecipeRestoreRequest(BaseModel):
     base_version: str
-
-
-class RunRecipeRequest(BaseModel):
-    reviewed: bool = False
-    recipe: Recipe | None = None
 
 
 class RecipeYamlRequest(BaseModel):
@@ -102,12 +107,13 @@ class RunStepRequest(BaseModel):
     author: ExecutionAuthor | None = None
     id: str | None = None
     method: str
-    purpose: str | None = Field(default=None, max_length=240)
+    purpose: str | None = Field(default=None, max_length=600)
     bindings: dict[str, Any] = Field(default_factory=dict)
     measures: dict[str, str | list[str]] = Field(default_factory=dict)
     dimensions: dict[str, str | list[str]] = Field(default_factory=dict)
     entity: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)
+    selection_choices: dict[str, AgentSelectionChoice] = Field(default_factory=dict)
     goal_ids: list[str] = Field(default_factory=list)
     exploration: bool = False
 
@@ -116,7 +122,7 @@ class RecipeSearchRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     goals: list[AnalysisGoal] = Field(default_factory=list, max_length=12)
     inputs: dict[str, Any] = Field(default_factory=dict)
-    limit: int = Field(default=5, ge=1, le=20)
+    limit: int = Field(default=20, ge=1, le=50)
 
 
 class MethodProposalRequest(BaseModel):

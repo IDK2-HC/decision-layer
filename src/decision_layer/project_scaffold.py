@@ -40,19 +40,19 @@ def init_project(path: str | Path, name: str | None = None, *, empty=False):
     (root / "README.md").write_text(
         f"# {name}\n\n"
         "Edit Skills and Python calculations in `methods/`. Reusable procedures live in `recipes/`.\n"
-        "Default Method names: analysis.metric_lookup, analysis.drilldown, "
-        "stats.regression_adjustment, stats.binary_matching.\n"
-        "Edit calculations and tests together; increment the Method version when changing behavior.\n\n"
+        + ("" if empty else "Example Methods: analysis.metric_lookup, analysis.drilldown, "
+           "stats.regression_adjustment, stats.binary_matching.\n")
+        + "Edit calculations and tests together; increment the Method version when changing behavior.\n\n"
         "```sh\npython -m pip install -e '.[test]'\n"
         "decision-layer check\ndecision-layer test\ndecision-layer list\n"
         "decision-layer serve --reload\n```\n\n"
         "Tests use synthetic data and need no server or Cube connection.\n"
-        "Actual data execution in the admin UI requires a Cube connection.\n"
-        "Use decision-layer list to locate source files. Web Method publication creates separate server versions; it does not rewrite these files.\n\n"
+        "Connect a Cube and use an authenticated Agent via MCP to execute against data.\n"
+        "Use decision-layer list to locate source files. Agent MCP saves managed Method versions separately.\n\n"
         "`decision-layer new python rank` or `decision-layer new skill investigation` to add a definition.\n"
         "Create a Recipe: decision-layer new recipe review --metric cube://connection/model/metric\n"
         "Use --method <registered-name> to choose its first Method. Replace the metric with a catalog reference.\n"
-        "Recipe files start as drafts; edit the steps and review them in Web before publication.\n"
+        "Review a local Recipe file and save through Web or MCP to validate and activate a version.\n"
         "Keep the project in Git. Package upgrades never overwrite project files.\n"
         "Runs are stored in .decision-layer/decision_layer.db; Recipes in recipes/.\n"
     )
@@ -142,7 +142,7 @@ def new_recipe(project: Project, name: str, metric: str, method: str, registry):
     folder.mkdir(exist_ok=True)
     path = folder / f"{name}.yaml"
     with path.open("x") as output:
-        output.write("# Edit the procedure, run decision-layer check, then review and publish in Web.\n")
+        output.write("# Edit this local procedure, run decision-layer check, then submit it for validated save.\n")
         yaml.safe_dump(recipe.model_dump(mode="json", exclude_defaults=True), output,
                        sort_keys=False, allow_unicode=True)
     return path

@@ -18,6 +18,7 @@ class Column(BaseModel):
     multiple: bool = False
     required: bool = True
     description: str = ""
+    label: str = ""  # shown when a Recipe connects this input
 
     @model_validator(mode="after")
     def valid_source(self):
@@ -39,6 +40,7 @@ class Column(BaseModel):
             multiple=self.multiple,
             required=self.required,
             description=self.description,
+            label=self.label,
         )
 
 

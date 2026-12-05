@@ -1,5 +1,5 @@
 import pytest
-from fastapi.testclient import TestClient
+from tests.support.agent import AgentTestClient
 
 from decision_layer.api.app import create_app
 from decision_layer.core.models import AnalysisGoal, CallerInfo, SemanticObject
@@ -73,7 +73,7 @@ def test_api_model_checks_and_invalid_goals(cube_meta, tmp_path):
     provider = FakeProvider(cube_meta)
     settings = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="test-secret-at-least-32-characters",
         database_url="memory", recipes_dir=str(tmp_path), allow_service_credentials=True)
-    client = TestClient(create_app(settings, provider))
+    client = AgentTestClient(create_app(settings, provider))
     run = client.post("/runs", json={"question": "Compare spending", "goals": [{"id": "compare", "description": "Compare"}], "scope": {"date_range": list(Q3)}}).json()
     path = f"/runs/{run['id']}"
     body = {"goal_id": "unknown", "reason": "Missing", "evidence": "Catalog inspected", "proposal": "Add definition", "requirements": [{"description": "Spend", "kind": "measure", "ref": AMOUNT, "metric_kind": "average"}]}

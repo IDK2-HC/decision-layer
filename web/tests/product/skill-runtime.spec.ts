@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../fixtures/offline-console";
 import korean from "../../../src/decision_layer/i18n/ko.json";
 
 const ref = "cube://journey/campaign_household_outcomes/post_sales_mean";
@@ -28,8 +28,8 @@ test.beforeEach(async ({ page }) => {
 test("waiting Skill refreshes recorded failures without offering premature completion", async ({ page }, info) => {
   let queries: unknown[] = [];
   await page.route("**/api/runs/skill-runtime", route => route.fulfill({ json: run(queries) }));
-  await page.goto("/runs/skill-runtime");
-  await expect(page.getByRole("status")).toContainText("AI 실행 대기 중입니다");
+  await page.goto("runs/skill-runtime");
+  await expect(page.getByRole("heading", { name: "1단계가 AI를 기다리고 있어요" })).toBeVisible();
   await expect(page.locator("main details")).toHaveCount(0);
   await page.getByRole("tab", {name:"쿼리 0개"}).click();
   await expect(page.getByText("아직 실행한 쿼리가 없습니다.", { exact: false })).toBeVisible();
@@ -46,17 +46,19 @@ test("waiting Skill refreshes recorded failures without offering premature compl
   await page.screenshot({ path: info.outputPath("skill-query-log.png"), fullPage: true });
 });
 
-test("query-executing Skill can be selected for a Recipe while its prose remains advisory", async ({ page }) => {
-  await page.route("**/api/methods/analysis.drilldown", route => route.fulfill({ json: manifest }));
-  await page.route("**/api/methods/analysis.drilldown/guide", route => route.fulfill({ json: guide }));
+test("query-executing Skill shows its exact source while prose remains advisory", async ({ page }) => {
+  await page.route("**/api/tools", route => route.fulfill({ json: { tools: [{
+    name: manifest.name, title: "Inspect metric groups", implementation: "skill", version: manifest.version, manifest,
+  }] } }));
   const content = `---\nname: ${guide.name}\nversion: ${guide.version}\ndescription: Inspect metric groups\nquery_execution: true\n---\n${guide.markdown}`;
   await page.route("**/api/methods/analysis.drilldown/source", route => route.fulfill({json:{
     implementation:"skill",version:guide.version,content,permissions:{edit:false,publish:false},history:[],
   }}));
-  await page.goto("/methods/analysis.drilldown");
-  await expect(page.getByRole("link", { name: "분석 절차 만들기" })).toBeVisible();
-  await page.getByRole("tab",{name:"분석 지침",exact:true}).click();
-  await expect(page.getByLabel("Skill Markdown 원본")).toHaveText(content);
+  await page.goto("methods/analysis.drilldown");
+  await expect(page.getByRole("tab", { name: "SKILL.md", exact: true })).toHaveAttribute("aria-selected", "true");
+  const document = page.getByRole("tabpanel", { name: "SKILL.md" });
+  await expect(document.getByText(guide.markdown, { exact: true })).toBeVisible();
+  await expect(document).not.toContainText("query_execution");
 });
 
 test("query inspection preserves errors, results and snapshot evidence without stacked disclosures", async ({ page }) => {
@@ -66,7 +68,7 @@ test("query inspection preserves errors, results and snapshot evidence without s
   ]);
   finished.active_skill_step = "";
   await page.route("**/api/runs/skill-runtime", route => route.fulfill({ json: finished }));
-  await page.goto("/runs/skill-runtime");
+  await page.goto("runs/skill-runtime");
   await expect(page.locator("main details")).toHaveCount(0);
   await expect(page.getByRole("alert").filter({hasText:"선택한 기간과 다릅니다."})).toBeVisible();
   await page.getByRole("button",{name:"실패한 조회 확인"}).click();
@@ -105,7 +107,7 @@ test("routine notices stay off the working view while raw evidence remains avail
   finished.active_skill_step = "";
   Object.assign(finished.steps[0], { result: { ...queryResult, warnings: ["Skill adherence, peer suitability, source completeness and causal assumptions are not verified. Only recorded query checks executed."] } });
   await page.route("**/api/runs/skill-runtime", route => route.fulfill({ json: finished }));
-  await page.goto("/runs/skill-runtime");
+  await page.goto("runs/skill-runtime");
   await page.getByRole("tab", { name: "쿼리 1개" }).click();
   const inspector = page.getByRole("region", { name: "조회 상세" });
   await expect(inspector.getByRole("heading", { name: "Cube 쿼리", exact: true })).toBeVisible();
@@ -117,8 +119,8 @@ test("routine notices stay off the working view while raw evidence remains avail
   await expect(inspector.getByRole("heading", { name: "조회 검사" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /기록된 거래 조회.*read/ })).toHaveCount(0);
   await expect(inspector.getByText("선택한 지표, 기간, 상속된 분석 대상과 시맨틱 레이어 조회 조건을 확인했습니다.")).not.toBeVisible();
-  await expect(page.getByText("이 분석 절차를 Recipe로 저장", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "공유 설정", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "이 Run으로 Recipe 만들기" })).toHaveAttribute("href", /\/recipes\/new\?from_run=skill-runtime&step=0$/);
+  await expect(page.locator("header").getByRole("button", { name: "분석 기록 작업", exact: true })).toBeVisible();
   await page.getByLabel("language").selectOption("en");
   const english = page.getByRole("region", { name: "Query details" });
   await expect(english.getByText(warning, { exact: true })).not.toBeVisible();
@@ -145,7 +147,7 @@ for (const language of ["en", "ko"] as const) {
     Object.assign(finished.steps[0], { result: { ...evidence, artifacts: [primary] } });
     finished.steps[0].skill.status = "completed";
     await page.route("**/api/runs/skill-runtime", route => route.fulfill({ json: finished }));
-    await page.goto("/runs/skill-runtime");
+    await page.goto("runs/skill-runtime");
     await expect(page.getByRole("tab", { name: "실행 검증", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "검증·추가 결과 1개" })).toHaveCount(0);
     await page.getByRole("tab", { name: "쿼리 1개" }).click();
@@ -155,9 +157,7 @@ for (const language of ["en", "ko"] as const) {
     await expect(inspector.getByText(routineWarning, { exact: true })).not.toBeVisible();
     await expect(inspector.getByText(routineCheck, { exact: true })).not.toBeVisible();
     await expect(page.getByLabel("조회 목록", { exact: true })).toHaveCount(0);
-    const actions = page.getByRole("region", { name: "Recipe 등록", exact: true });
-    await expect(actions.getByRole("button", { name: "공유 설정", exact: true })).toBeVisible();
-    await expect(actions.getByRole("heading")).toHaveCount(0);
+    await expect(page.locator("header").getByRole("button", { name: "분석 기록 작업", exact: true })).toBeVisible();
     await inspector.getByRole("button", { name: "요청 원문" }).click();
     const raw = page.getByRole("dialog", { name: "조회 요청 원문" });
     await expect(raw).toContainText(routineWarning);

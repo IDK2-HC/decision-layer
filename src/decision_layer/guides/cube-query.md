@@ -15,7 +15,7 @@ Do not average ratios or sum non-additive metrics to reconstruct an official val
 
 ## Execute the registered analysis
 
-Use `list_methods` and `describe_method` to choose a registered procedure and read
+Use `list_methods` and `get_method` to choose a registered procedure and read
 its inputs. Prefer a suitable existing Recipe. Python Methods receive selected
 bindings; the server builds Cube queries and supplies data to the function.
 

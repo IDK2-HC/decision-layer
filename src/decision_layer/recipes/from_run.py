@@ -59,29 +59,72 @@ def candidate_from_run(run: Run, indices: list[int], registry=registry) -> Recip
     related = list(dict.fromkeys(value for value in metrics[1:] if is_semantic_ref(value) and value != primary))
     steps: list[PlanStep] = []
     review_notes = []
+    selected_ids = {record.step.id for record in selected}
+    aliases = run.recipe_invocation.step_id_map if run.recipe_invocation else {}
+    snapshot_steps = {}
+    for index, step in enumerate(run.recipe_snapshot.steps if run.recipe_snapshot else (), start=1):
+        step_id = step.id or f"step_{index}"
+        snapshot_steps[aliases.get(step_id, step_id)] = step
+    declared_selections = run.recipe_snapshot.selections if run.recipe_snapshot else {}
+    recorded_selections = run.recipe_invocation.selection_choices if run.recipe_invocation else {}
     for index, record in enumerate(selected):
         if record.result.status == "refused":
             review_notes.append(f"{record.step.id or index + 1}: the calculation did not pass validation in this Run. Its settings and validation thresholds are preserved; saving does not endorse the result or add a fallback branch.")
-        original = record.requested_step
-        if original is None and run.recipe_snapshot and record.step.id:
-            original = next((step for step in run.recipe_snapshot.steps if step.id == record.step.id), None)
-        original = original or record.step
+        authored = snapshot_steps.get(record.step.id)
+        original = record.requested_step or authored or record.step
         params = {**record.step.params, **original.params}
+        uses = []
+        for name, value in list(params.items()):
+            if isinstance(value, dict) and value.get("source") == "selection":
+                alias = value.get("name")
+                if alias not in declared_selections and alias in recorded_selections:
+                    params.pop(name)
+                    source_step = recorded_selections[alias].step_id
+                    if source_step not in selected_ids:
+                        raise RunPromotionError(_("Include the earlier steps required by the selected procedure."))
+                    if source_step in original.uses and source_step not in uses:
+                        uses.append(source_step)
+        linked_fields = {f"params.{link.parameter}" for link in
+                         (run.recipe_snapshot.result_links if run.recipe_snapshot else [])
+                         if link.to_method == record.step.method}
+        for resolution in record.input_resolutions:
+            field = resolution.get("field", "")
+            if field in linked_fields and resolution["source"].get("source") == "step":
+                params[field.split(".")[1]] = resolution["source"]
         manifest = registry.get(record.step.method, record.method.rpartition("@")[2] or None).manifest
         for name, spec in manifest.parameters.items():
             value = params.get(name)
+            if spec.result_port and authored and name not in authored.params:
+                origin = next((item["source"].get("step_id") for item in record.input_resolutions
+                               if item["field"] == f"params.{name}" and item["source"].get("step_id")), None)
+                if origin:
+                    if origin not in selected_ids:
+                        raise RunPromotionError(_("Include the earlier steps required by the selected procedure."))
+                    params.pop(name, None)
+                    continue
             if spec.type == "drill_path" and value and not is_dynamic(value):
                 review_notes.append(f"{original.id or index + 1}.{name}: fixed group values require review; the original selection rule is not recorded.")
             if spec.type == "date_range" and value and not is_dynamic(value):
                 review_notes.append(f"{original.id or index + 1}.{name}: this fixed period will be reused on every execution.")
-        steps.append(PlanStep(id=original.id or f"step_{index + 1}", method=record.step.method,
+        authored_purpose = bool(authored and authored.purpose == original.purpose
+                                and original.purpose_context is None and not run.recipe_snapshot.origin_runs)
+        steps.append(PlanStep(id=record.step.id or f"step_{index + 1}", method=record.step.method,
                               method_version=record.method.rpartition("@")[2] or None,
-                              purpose=original.purpose if original.purpose_context == "procedure" else "",
+                              purpose=original.purpose if original.purpose_context == "procedure" or authored_purpose else None,
                               purpose_context=original.purpose_context or ("procedure" if run.recipe_snapshot and not run.recipe_snapshot.origin_runs else "source_run"),
-                              bindings=original.bindings, params=params))
+                              bindings=original.bindings, params=params, uses=uses))
     if run.plan.scope.get("date_range") or run.plan.scope.get("filters"):
         review_notes.append("Run period and shared filters are execution context, not automatically fixed Recipe rules. Review the scope before publishing.")
+    from .wiring import selection_names
+
+    used_selections = selection_names([step.params for step in steps])
+    selections = {
+        name: ref.model_copy(update={"step_id": aliases.get(ref.step_id, ref.step_id)})
+        for name, ref in (run.recipe_snapshot.selections.items() if run.recipe_snapshot else [])
+        if name in used_selections
+    }
     recipe = Recipe(name=f"analysis-{run.id[-8:].lower()}", version="1.0.0", status="draft",
+                    title=_("Reusable analysis procedure"),
                     description="Reusable analysis procedure (review before publication)",
                     origin_runs=[run.id],
                     source_question=None,
@@ -90,6 +133,7 @@ def candidate_from_run(run: Run, indices: list[int], registry=registry) -> Recip
                                                  required_filters=run.recipe_snapshot.semantic_scope.required_filters if run.recipe_snapshot else []),
                     default_scope=run.recipe_snapshot.default_scope.model_copy(deep=True) if run.recipe_snapshot and run.recipe_snapshot.default_scope else RunDefaults(time_dimension=run.plan.scope.get("time_dimension")),
                     inputs=run.recipe_snapshot.inputs if run.recipe_snapshot else {},
+                    selections=selections,
                     method_parameters={name: policy for name, policy in (run.recipe_snapshot.method_parameters.items() if run.recipe_snapshot else [])
                                        if name in {step.method for step in steps}},
                     validators=run.recipe_snapshot.validators if run.recipe_snapshot else [],
@@ -103,9 +147,10 @@ def candidate_from_run(run: Run, indices: list[int], registry=registry) -> Recip
     return RecipeCandidate(recipe=recipe, source_run_id=run.id, selected_steps=indices, review_notes=review_notes)
 
 
-def runtime_recipe_from_run(run: Run, registry=registry) -> Recipe:
+def runtime_candidate_from_run(run: Run, registry=registry) -> RecipeCandidate:
     """Construct a new runtime-selection procedure, not a reconstruction of past intent."""
-    recipe = candidate_from_run(run, list(range(len(run.steps))), registry=registry).recipe.model_copy(deep=True)
+    candidate = candidate_from_run(run, list(range(len(run.steps))), registry=registry)
+    recipe = candidate.recipe
     paths: dict[str, list[str]] = {}
     for index, step in enumerate(recipe.steps):
         record = run.steps[index]
@@ -145,4 +190,8 @@ def runtime_recipe_from_run(run: Run, registry=registry) -> Recipe:
         if output and output.candidates:
             paths[step.id] = [condition.member for condition in output.candidates[0].path]
     validate_recipe(recipe, registry=registry)
-    return recipe
+    return candidate
+
+
+def runtime_recipe_from_run(run: Run, registry=registry) -> Recipe:
+    return runtime_candidate_from_run(run, registry=registry).recipe

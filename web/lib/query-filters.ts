@@ -17,14 +17,18 @@ export function filterValue(text: string, type?: string): string | number | bool
 /** UI completeness only; canonical API/provider validation remains authoritative. */
 export function completeFilters(value: unknown, objects: SemanticObject[]): boolean {
   if (value == null) return true;
-  if (!Array.isArray(value)) return typeof value === "object" && ["step", "input"].includes(String((value as { source?: string }).source));
+  if (!Array.isArray(value)) return typeof value === "object" && ["step", "input", "rows", "selection"].includes(String((value as { source?: string }).source));
   return value.every(item => {
     if (!item || typeof item !== "object") return false;
+    if (["step", "input", "rows", "selection"].includes(String((item as { source?: string }).source))) return true;
     const field = objects.find(object => object.ref === item.member);
-    if (!field || field.public === false || !filterOperators(field.data_type).includes(item.operator) || !Array.isArray(item.values)) return false;
-    if (["set", "notSet"].includes(item.operator)) return item.values.length === 0;
-    if (!item.values.length) return false;
-    return item.values.every((value: unknown) => {
+    const presence = ["set", "notSet"].includes(item.operator);
+    // A presence check has no values; stored Recipes may omit the empty list.
+    const values = Array.isArray(item.values) ? item.values : presence && item.values == null ? [] : null;
+    if (!field || field.public === false || !filterOperators(field.data_type).includes(item.operator) || !values) return false;
+    if (presence) return values.length === 0;
+    if (!values.length) return false;
+    return values.every((value: unknown) => {
       if (field.data_type === "number") return (typeof value === "number" || typeof value === "string" && value.trim() !== "") && Number.isFinite(Number(value));
       if (field.data_type === "boolean") return typeof value === "boolean" || value === "true" || value === "false";
       return typeof value === "string" ? value.trim() !== "" : typeof value === "boolean" || typeof value === "number" && Number.isFinite(value);

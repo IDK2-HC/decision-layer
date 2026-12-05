@@ -1,0 +1,7 @@
+.start { display:grid; gap:10px; }
+.start label { font-weight:600; }
+.start textarea { width:100%; box-sizing:border-box; resize:vertical; padding:10px; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:6px; font:inherit; }
+.start p { margin:0; }
+.actions { display:flex; flex-wrap:wrap; gap:8px; }
+.load { justify-self:start; min-height:36px; padding:6px 12px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--text); cursor:pointer; }
+.load:disabled { opacity:.5; cursor:default; }

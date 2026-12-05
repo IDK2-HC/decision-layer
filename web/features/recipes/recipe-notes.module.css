@@ -1,0 +1,7 @@
+.notes { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fafafa; font-size: 12px; line-height: 1.5 }
+.notes p { display: flex; gap: 8px; margin: 0; color: var(--text) }
+.notes p > svg { flex: 0 0 auto; margin-top: 2px; color: var(--muted) }
+.notes b { font-weight: 600; margin-right: 4px }
+.notes p[data-warn] { color: #b42318 }
+.notes p[data-warn] > svg { color: #b42318 }
+.notes button { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--text); font-size: 12px; cursor: pointer }

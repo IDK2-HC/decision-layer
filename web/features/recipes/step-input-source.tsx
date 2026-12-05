@@ -1,4 +1,5 @@
 "use client";
+import { describePeriod } from "./recipe-periods";
 import s from "@/components/analysis-canvas.module.css";
 
 import type { MethodManifest, ParamSpec, PlanStep, Result, SemanticObject } from "@/lib/api";
@@ -54,6 +55,7 @@ export function sourceLabel(value: unknown, t: Translate, steps: PlanStep[] = []
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const ref = value as Record<string, unknown>;
   if (ref.source === "input") return t("Runtime input · {name}", { name: String(ref.name) });
+  if (ref.source === "period") return describePeriod(String(ref.expression), t);
   if (ref.source !== "step") return null;
   const index = steps.findIndex(step => step.id === ref.step_id);
   const origin = index >= 0 ? t("Step {number}", { number: index + 1 }) : t("the previous step");
@@ -89,5 +91,6 @@ export function StepInputSource({ value, onChange, steps, methods, inputs, type,
     }) : []), ...(allowed.includes("input") ? Object.entries(inputs ?? {}).filter(([, spec]) => spec.type === type).map(([name, spec]) => ({ value: `input:${name}`, label: t("Runtime input · {name}", { name: spec.label || spec.description || name }) })) : [])];
   if (!options.some(option => option.value === selected)) options.push({ value: selected, label: sourceLabel(value, t) || t("Previous source needs checking") });
   if (options.length <= 1 && selected === "fixed") return null;
-  return <div className={s.refField}><label>{t("{label} source", { label })}<select aria-label={t("{label} source", { label })} disabled={disabled} value={selected} onChange={event => change(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>{ref?.source === "step" && ref.project === "filters" && <label>{t("Number of ranked groups")}<input type="number" min={1} max={20} step={1} disabled={disabled} value={Number(ref.count||1)} onChange={event=>{const count=Number(event.target.value);if(Number.isInteger(count)&&count>=1&&count<=20)onChange({...ref,select:count===1?"first":"top",count});}}/></label>}</div>;
+  return <div className={s.refField}><label>{t("{label} source", { label })}<select aria-label={t("{label} source", { label })} disabled={disabled} value={selected} onChange={event => change(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+    {ref?.source === "step" && ref.project === "filters" && <small>{sourceLabel(ref, t, steps)}</small>}</div>;
 }

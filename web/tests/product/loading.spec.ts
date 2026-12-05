@@ -1,19 +1,31 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../fixtures/offline-console";
+import { toolCatalogue } from "../fixtures/tool-catalogue";
 
-for (const path of ["/recipes", "/runs", "/methods", "/recipes/loading-test", "/runs/loading-test", "/methods/loading-test"]) {
+const routes = [
+  ["/recipes", "/recipes", []],
+  ["/runs", "/runs", []],
+  ["/methods", "/tools", toolCatalogue([])],
+  ["/recipes/loading-test", "/recipes/loading-test", null],
+  ["/runs/loading-test", "/runs/loading-test", null],
+  ["/methods/loading-test", "/methods/loading-test/source", null],
+] as const;
+
+for (const [path, requestPath, data] of routes) {
   test(`shared SVG loading state: ${path}`, async ({ page }, info) => {
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
     await page.route("**/api/**", async route => {
-      const url = new URL(route.request().url());
-      if (url.pathname === `/api${path}`) {
+      const actualPath = new URL(route.request().url()).pathname;
+      if (actualPath === `/api${requestPath}`) {
         await pending;
-        await route.fulfill(path.split("/").length === 2
-          ? { json: [] }
-          : { status: 404, json: { error: { code: "NOT_FOUND", message: "Test item not found" } } });
-      } else {
-        await route.fulfill({ json: url.pathname.includes("catalog") ? { objects: [] } : url.pathname.includes("readiness") ? { metrics: [] } : [] });
+        return route.fulfill(data === null
+          ? { status: 404, json: { error: { code: "NOT_FOUND", message: "Test item not found" } } }
+          : { json: data });
       }
+      if (actualPath === "/api/tools") return route.fulfill({ json: toolCatalogue([]) });
+      if (actualPath === "/api/semantic/catalog") return route.fulfill({ json: { objects: [], hierarchies: {} } });
+      if (actualPath === "/api/sources/current/readiness") return route.fulfill({ json: { metrics: [] } });
+      return route.fulfill({ json: [] });
     });
     try {
       await page.goto(path);

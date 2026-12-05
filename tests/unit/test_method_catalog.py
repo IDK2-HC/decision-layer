@@ -7,7 +7,6 @@ from decision_layer.core.errors import UnknownSemanticObject
 from decision_layer.dev import MethodSession
 from decision_layer.methods import (
     DataInput,
-    Measure,
     Scope,
     Table,
     method,
@@ -58,9 +57,13 @@ def test_api_lists_and_describes_methods_without_a_source_query(
         assert response.status_code == 200
         listed = response.json()
         assert listed
-        detail = client.get(f"/methods/{listed[0]['name']}")
-        assert detail.status_code == 200
-        assert detail.json() == listed[0]
+        registry = client.app.state.method_assets.registry
+        for manifest in listed:
+            detail = client.get(f"/methods/{manifest['name']}")
+            assert detail.status_code == 200
+            detail_manifest = detail.json()
+            assert detail_manifest.pop("has_guide") is hasattr(registry.get(manifest["name"]), "guide")
+            assert detail_manifest == manifest
         assert client.post("/methods:search", json={}).status_code == 404
     assert provider.calls == 0
 

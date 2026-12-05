@@ -72,6 +72,11 @@ def authoring_module(method, module, content):
             elif binding and isinstance(item, ast.Name) and item.id == binding:
                 selected = item
                 break
+    singular = definitions.get("METHOD")
+    exported = getattr(getattr(module, "METHOD", None), "manifest", None)
+    if (selected is None and exported is not None and exported.name == method.manifest.name
+            and isinstance(singular, (ast.Assign, ast.AnnAssign)) and isinstance(singular.value, ast.Call)):
+        selected = singular.value
     if selected is None and binding:
         selected = ast.Name(id=binding, ctx=ast.Load())
     if selected is None and fn is None and type(method).__name__ in definitions:
@@ -136,6 +141,11 @@ def capture_source(method):
         return method.source_snapshot.model_copy(deep=True)
     if method.manifest.implementation == 'skill':
         return None
+    skill_markdown = getattr(method, "skill_markdown", None)
+    guide_files = (
+        [SourceFile(name="SKILL.md", content=skill_markdown, sha256=method.guide.sha256)]
+        if skill_markdown else []
+    )
     fn = getattr(method, 'fn', None)
     module = inspect.getmodule(fn if fn else type(method))
     try:
@@ -173,7 +183,7 @@ def capture_source(method):
         adapter = inspect.getmodule(type(method))
         if fn and adapter and adapter.__name__ not in seen and adapter.__name__.rsplit('.',1)[-1] not in {'python','calculation','authoring'}:
             related.append(source_file(adapter))
-        return MethodSource(name=method.manifest.name, version=method.manifest.version, files=[entry,*related],
+        return MethodSource(name=method.manifest.name, version=method.manifest.version, files=[entry, *related, *guide_files],
             authoring_content=focused, editor_content=focused or template+'\n\n'+export+'\n', available=True)
     except (OSError, TypeError, ValueError, SyntaxError):
-        return MethodSource(name=method.manifest.name, version=method.manifest.version, available=False)
+        return MethodSource(name=method.manifest.name, version=method.manifest.version, available=False, files=guide_files)

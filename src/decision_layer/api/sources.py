@@ -2,15 +2,16 @@
 from __future__ import annotations
 import hmac
 from typing import Annotated
-from fastapi import Depends, Header, Request
-from ..auth import credentials
+from fastapi import Depends, Header, Request, Response
+from ..auth import credentials, identify
 from ..i18n import _
 from ..core.errors import ProviderAccessDenied, ProviderError
 from ..core.models import ProviderCapabilities
 from ..semantic.providers.cube.client import CubeConnectionError
 from ..sources.config import SourceConfigError, SourceConfigInput
 from ..sources.provider import ConfiguredSemanticProvider, make_provider
-from ..i18n import _
+from ..spaces.models import platform_admin
+from ..settings import cube_studio_link
 from fastapi import APIRouter
 from .dependencies import Creds, SourceAdminRequired
 
@@ -36,8 +37,15 @@ def create_router(settings, provider, source_manager):
             raise SourceAdminRequired(_("Enter the source administrator key configured by the server."))
 
     @router.get("/sources/current")
-    async def source_current() -> dict:
-        return await source_manager.view()
+    async def source_current(request: Request, response: Response) -> dict:
+        config = await source_manager.view()
+        response.headers["Cache-Control"] = "private, no-store"
+        studio = cube_studio_link(settings.cube_studio_url) if settings.shared and config["provider"] == "cube" else None
+        if studio:
+            caller = await identify(provider, await request.app.state.login.credentials(request))
+            if platform_admin(caller):
+                config["cube_studio_url"] = studio
+        return config
 
     @router.get("/sources/providers")
     async def source_providers() -> list[dict]:

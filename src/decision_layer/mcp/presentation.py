@@ -12,7 +12,7 @@ def _running(run_id: str, running: Any) -> dict:
         "run_id": run_id,
         "status": "running",
         "running": running,
-        "next": _("Still computing. Wait for the result with wait_for_run(run_id)."),
+        "next": _("Still computing. Use get_run(run_id, wait=true) to wait for the result."),
     }
 
 
@@ -166,6 +166,7 @@ def _compact_run(run: dict) -> dict:
         "run_id": run["id"],
         "title": run.get("title"),
         "title_revision": run.get("title_revision", 0),
+        "experimental_results": [{k:v for k,v in item.items() if k != "source"} for item in run.get("experimental_results", [])],
         "conclusion_revision": len(run.get("conclusion_history", [])),
         "conclusion_history": run.get("conclusion_history", []),
         "status": run["status"],
@@ -174,6 +175,9 @@ def _compact_run(run: dict) -> dict:
         + "/runs/"
         + run["id"],
         "owner": run["caller"].get("subject"),
+        "space": run.get("space"),
+        "team_notes": run.get("team_notes", []),
+        "team_notes_omitted": run.get("team_notes_omitted", 0),
         "shared_with": run.get("shared_with") or [],
         "question": run["plan"].get("question"),
         "scope": run["plan"].get("scope"),
@@ -206,6 +210,7 @@ def _compact_run(run: dict) -> dict:
                 "requested_step": s.get("requested_step"),
                 "input_resolutions": s.get("input_resolutions", []),
                 "invocation_id": s.get("invocation_id"),
+                "agent_wired": s.get("agent_wired", False),
                 "goal_ids": s["step"].get("goal_ids", []),
                 "author": s.get("author"),
                 "result": _skill_result_summary(s["result"])
@@ -220,6 +225,7 @@ def _compact_run(run: dict) -> dict:
             step.pop("requested_step", None)
             step.pop("input_resolutions", None)
     out["active_skill_step"] = run.get("active_skill_step")
+    out["awaiting_wiring"] = run.get("awaiting_wiring")
     if run.get("active_skill_step") and not run.get("running"):
         out["next"] = {
             "tools": ["run_skill_query", "finish_skill_step"],
@@ -227,6 +233,22 @@ def _compact_run(run: dict) -> dict:
             "step_id": run["active_skill_step"],
             "note": "The agent must read core_guide for tool protocol and guide for the analysis procedure, then execute queries; this is not a request for the user to operate tools.",
         }
+        active = next((x for x in run["steps"] if (x.get("step") or {}).get("id") == run["active_skill_step"]), None)
+        declared = (((active or {}).get("skill") or {}).get("manifest") or {}).get("result_outputs") or {}
+        if declared:
+            out["next"]["outputs"] = declared
+            out["next"]["note"] += " Complete it with outputs filled from returned query rows; later steps read them."
+    elif run.get("awaiting_wiring") and not run.get("running"):
+        wiring = run["awaiting_wiring"]
+        out["next"] = {
+            "tool": "run_step",
+            "run_id": run["id"],
+            "step_id": wiring.get("step_id"),
+            "method": wiring.get("method"),
+            "note": "This Recipe step leaves its inputs to you. Read awaiting_wiring (instruction, open_inputs, uses, periods) and connect it with run_step; the server keeps fixed inputs and resumes the Recipe. This is not a request for the user.",
+        }
+        if wiring.get("selections"):
+            out["next"]["note"] += " For shared selections, read awaiting_wiring.selections and selection_help, then submit selection_choices with ranks and a reason for each name."
     elif run.get("needs_input"):
         out["next"] = {
             "tool": "set_run_scope",
@@ -234,7 +256,7 @@ def _compact_run(run: dict) -> dict:
             "base_revision": run.get("scope_revision", 0),
         }
     elif run.get("running"):
-        out["next"] = {"tool": "wait_for_run", "run_id": run["id"]}
+        out["next"] = {"tool": "get_run", "run_id": run["id"], "wait": True}
     elif run["status"] == "open":
         out["next"] = {
             "tools": ["run_step", "complete_run"] if run["steps"] else ["run_step"],
@@ -247,7 +269,19 @@ def _compact_run(run: dict) -> dict:
         limits = recipe.get("limits") or {}
         out["recipe_guide"] = {
             "mode": recipe["mode"],
+            **({"synthesis": recipe["synthesis"]} if recipe.get("synthesis") else {}),
+            **({"answer": {**recipe["answer"], "how": "Write the complete_run conclusion by following this Skill's guide in method_guides. Cite the step for every finding and add no number that no step or recorded query produced."}}
+               if recipe.get("answer") else {}),
+            **({"period": "Pass the period the question asks about as the run scope: a named period {\"mode\": \"relative\", \"preset\": \"last_complete_week\" | \"this_week\" | \"last_complete_month\" | \"this_month\", \"timezone\": \"Asia/Seoul\"} or explicit dates. Without a period in the question, follow the Recipe instructions. Do not pass time_dimension: each cube counts its data by its own declared date. Steps compute their periods from the Run's period, e.g. {\"source\": \"period\", \"expression\": \"period - 1\"}."}
+               if recipe.get("mode") == "pipeline" else {}),
+            **({"result_links": recipe["result_links"],
+                "linked_inputs": "Run the source Method first. Omit connected parameters when calling the target. The server selects values from the source result."}
+               if recipe.get("result_links") else {}),
             "instructions": recipe.get("instructions"),
+            "rules": [
+                "If a step stops (a tie, missing data, a refused period or a failed query), do not fill it in or compute it another way. Report the step and its reason in the answer and the conclusion's limitations.",
+                "Without a period in the question, pass no period: the server uses the period the Recipe's tools declare, or asks for one.",
+            ],
             "allowed_methods": recipe.get("allowed_methods")
             or sorted({s["method"] for s in recipe.get("steps") or []}),
             "semantic_scope": recipe["semantic_scope"],

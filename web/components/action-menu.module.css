@@ -1,0 +1,51 @@
+.trigger {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.trigger:hover { background: var(--hover); }
+
+.panel {
+  position: fixed;
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block, flip-inline;
+  inset: auto;
+  margin: 6px 0 0;
+  justify-self: end;
+  min-width: 152px;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--dl-shadow);
+}
+
+.panel button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.panel button:disabled { color: var(--muted); cursor: default; }
+.panel button:hover:not(:disabled) { background: var(--hover); }
+.trigger:focus-visible, .panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

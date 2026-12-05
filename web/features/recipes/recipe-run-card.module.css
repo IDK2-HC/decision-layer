@@ -1,0 +1,22 @@
+.recent { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel) }
+.setup { display: grid; gap: 14px }
+.setup p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted) }
+.scheduleFields { display: flex; flex-wrap: wrap; gap: 12px }
+.setup label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; min-width: 0 }
+.scheduleFields label { flex: 1 1 112px }
+.scheduleFields select, .scheduleFields input, .copyFallback { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--panel); color: var(--text) }
+.setup .timeZone { margin-top: -6px; font-size: 12px }
+.scheduleClients { display: flex; flex-wrap: wrap; gap: 8px }
+.copyFallback { font-weight: 400; resize: vertical }
+.recent ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px }
+.recent li a { display: grid; gap: 2px; padding: 8px; margin: 0 -8px; border-radius: 8px; color: var(--text); text-decoration: none }
+.recent li a:hover { background: var(--hover) }
+.recent li strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.recent li span { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums }
+.recent li em { font-style: normal; padding: 0 6px; border-radius: 999px; background: #f4f4f5; color: #52525b; font-size: 10.5px; font-weight: 600 }
+.recent li em[data-status="completed"] { background: #ecfdf5; color: #047857 }
+.recent li em[data-status="failed"] { background: #fef2f2; color: #b91c1c }
+.recent li em[data-status="partial"] { background: #fff6e0; color: var(--warn) }
+.empty { margin: 0; color: var(--muted); font-size: 12px }
+.all { font-size: 12px; color: var(--muted) }
+.runActions { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; padding-top:12px; border-top:1px solid var(--line); }

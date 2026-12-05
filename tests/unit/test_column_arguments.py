@@ -182,7 +182,7 @@ async def test_optional_column_arguments_have_explicit_absent_values(
 
 
 async def test_rest_worker_and_mcp_share_the_column_contract(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
+    from tests.support.agent import AgentTestClient
     from decision_layer.api.app import create_app
     from decision_layer.settings import Settings
     from decision_layer.mcp import server
@@ -196,7 +196,7 @@ async def test_rest_worker_and_mcp_share_the_column_contract(tmp_path, monkeypat
         method_modules=("tests.support.methods.column_arguments",),
         recipes_dir=str(tmp_path),
     )
-    with TestClient(create_app(settings, data_provider())) as client:
+    with AgentTestClient(create_app(settings, data_provider())) as client:
 
         async def call(verb, path, **kwargs):
             response = client.request(verb, path, **kwargs)
@@ -205,7 +205,7 @@ async def test_rest_worker_and_mcp_share_the_column_contract(tmp_path, monkeypat
 
         monkeypatch.setattr(server, "_call", call)
         monkeypatch.setattr(server, "METHODS", set())
-        manifest = await server.describe_method("workshop.rank_columns")
+        manifest = await server.get_method("workshop.rank_columns")
         assert manifest["data_inputs"]["data"]["column_args"] == ["value", "group"]
         run = client.post(
             "/runs",

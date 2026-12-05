@@ -1,4 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../fixtures/offline-console";
+
+const uiPrefix = process.env.PLAYWRIGHT_UI_PREFIX || "";
 
 const base = { id: "recipe-run", origin: "mcp", plan: { question: "어느 부문의 매출이 가장 높은가?", scope: {} },
   steps: [], caller: { subject: "alice", groups: [] }, shared_with: [], status: "completed", validation: [],
@@ -11,7 +13,7 @@ test("list distinguishes Recipe execution from direct analysis and searches by R
   await page.goto("/runs");
   await expect(page.getByLabel("Recipe로 실행: 상품 부문별 매출 비교, 버전 1.2.0")).toBeVisible();
   await expect(page.getByText("탐색", { exact: true })).toBeVisible();
-  await page.getByRole("textbox", { name: "실행 기록 검색" }).fill("상품 부문별 매출 비교");
+  await page.getByRole("textbox", { name: "분석 기록 검색" }).fill("상품 부문별 매출 비교");
   await expect(page.getByText("탐색", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Recipe로 실행: 상품 부문별 매출 비교, 버전 1.2.0")).toBeVisible();
 });
@@ -25,7 +27,7 @@ test("detail shows the executed Recipe version and link even if its current defi
   const procedure = page.getByLabel("사용한 분석 절차");
   await expect(procedure).toContainText("Recipe로 실행");
   await expect(procedure).toContainText("실행 당시 버전 1.2.0");
-  await expect(procedure.getByRole("link")).toHaveAttribute("href", `/recipes/${encodeURIComponent(recipeRun.recipe_snapshot.name)}`);
+  await expect(procedure.getByRole("link")).toHaveAttribute("href", `${uiPrefix}/recipes/${encodeURIComponent(recipeRun.recipe_snapshot.name)}`);
   await page.screenshot({ path: testInfo.outputPath("recipe-execution.png"), fullPage: true });
 });
 
@@ -65,7 +67,7 @@ test("detail explains why an available Recipe was skipped", async ({ page }, inf
   const review = page.getByRole("region", { name: "Recipe 선택 이유" });
   await expect(review).toContainText("사용하지 않음");
   await expect(review).toContainText("이번 질문은 순위가 아니라 월별 추이를 확인합니다.");
-  await expect(review.getByRole("link")).toHaveAttribute("href", "/recipes/department-analysis");
+  await expect(review.getByRole("link")).toHaveAttribute("href", uiPrefix + "/recipes/department-analysis");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("recipe-choice.png"), fullPage: true });
 });

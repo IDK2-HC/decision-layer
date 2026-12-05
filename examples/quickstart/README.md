@@ -3,7 +3,8 @@
 A small, synthetic shop makes the reuse behavior visible: Home leads revenue in
 January, Grocery leads in February, and they tie in March. One saved procedure
 must follow the new leader and ask for input when there is no unique leader.
-
+This repository-based fixture is for contributors. For the installed user demo,
+start with [Complete Journey](../../docs/guides/quickstart.md).
 
 ## Install into Claude Code or Codex
 
@@ -55,9 +56,9 @@ an installation-time guarantee. On failure, use the logs command printed by the 
 
 ## What actually runs
 
-1. The public REST API starts a January Run.
-2. Registered `query.drilldown` queries a real Cube server for department revenue.
-3. A second drilldown uses the first step's `ranked_groups` selection to query regions.
+1. An authenticated local MCP client starts a January Run.
+2. The registered `analysis.drilldown` Skill queries the local Cube for department revenue.
+3. A second Skill query uses the department selected from the first step.
 4. The script records an evidence-linked execution summary and registers the Run as a Recipe.
 5. The same saved Recipe runs on February data, selecting Grocery instead of Home.
 6. March's equal leaders require input before a regional query executes.
@@ -80,20 +81,16 @@ The sample describes rankings, not causal explanations of revenue changes.
 
 ## Ask your AI
 
-The scripted demo does not use an LLM. To try natural-language planning, install
-`.` in a local Python 3.11+ environment as described in the
-[MCP guide](../../docs/guides/mcp.md). Point the adapter at API port **8100** and
-set `DL_WEB_URL=http://localhost:3100`. For a stdio client's configuration:
+The scripted demo uses fixed tool calls. To try natural-language planning, point
+your stdio client at the repository bridge. It authenticates to the local MCP
+server using the private credential stored in this fixture's Docker volume.
 
 ```json
 {
   "mcpServers": {
     "decision-layer-demo": {
-      "command": "/absolute/path/decision-layer/.venv/bin/decision-layer-mcp",
-      "env": {
-        "DL_API_URL": "http://localhost:8100",
-        "DL_WEB_URL": "http://localhost:3100"
-      }
+      "command": "bash",
+      "args": ["/absolute/path/decision-layer/scripts/mcp-demo.sh"]
     }
   }
 }
