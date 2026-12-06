@@ -232,7 +232,10 @@ def test_save_preserves_versions_and_runs_and_ignores_legacy_working_draft(cube_
     assert c.put("/recipes/weekly-trend", json=update).status_code == 409
     assert c.delete("/recipes/weekly-trend", params={"base_version": "2.1.0"}).status_code == 409
     assert c.delete("/recipes/weekly-trend", params={"base_version": "2.1.2"}).status_code == 204
-    assert c.get(f"/runs/{prior.json()['id']}").json() == prior.json()
+    reread = c.get(f"/runs/{prior.json()['id']}").json()
+    assert reread.pop("verified_checks")
+    assert isinstance(reread.pop("unverified_or_missing"), list)
+    assert reread == prior.json()
     assert len(transport.loads) == prior_query_count
 
 

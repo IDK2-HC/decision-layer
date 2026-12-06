@@ -73,3 +73,21 @@ query scope, grain and isolation.
 The old public Python registration SDK is retired. Internal query and storage
 models and recorded Method versions are preserved. The MCP interface exposes
 the 20 standard tools. Shared Web services and stored evidence remain available.
+
+## ADR-176 — Required inventory coverage checks are scoped to a target
+
+A pinned pipeline can opt in to the `inventory.coverage.v1` validator using
+a named table-producing Python step, two key columns, an unverified-location
+count column and a mapping from declared goals to product and warehouse pairs.
+Subsequent steps name their configured goals and run from the saved inputs.
+
+A single observed row with count zero passes. Positive counts or a check that
+did not run block the assigned goal. Missing, duplicated or unknown row
+evidence is inconclusive. The engine skips steps for affected goals before
+querying and continues separate passing goals. Direct step requests cannot
+change the pinned pipeline. Completion and revision enforce those decisions
+and require recorded evidence from the same goal.
+
+`get_run` and `complete_run` expose the same performed and unverified checks
+derived from stored execution records. These checks attest to the recorded
+scope. Chat responses remain the responsibility of the connected client.

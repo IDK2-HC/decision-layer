@@ -46,6 +46,13 @@ def refuse_retired(recipe: Recipe, registry=registry) -> None:
 
 
 def validate_recipe(recipe: Recipe, registry=registry, *, allow_uninstalled_versions: bool = False) -> None:
+    from ..runs.inventory_gate import inventory_check, validate_inventory_recipe
+
+    try:
+        validate_inventory_recipe(recipe)
+    except ValueError as error:
+        raise RecipeEditError(str(error), field="validators") from error
+
     def installed_manifest(name, version=None):
         try:
             registry.get(name, version)
@@ -57,6 +64,12 @@ def validate_recipe(recipe: Recipe, registry=registry, *, allow_uninstalled_vers
         if manifest.space and manifest.space != recipe.space:
             raise _invalid("A Recipe must use Skills from its own space.", "space")
         return manifest
+    if gate := inventory_check(recipe):
+        step = next(step for step in recipe.steps if step.id == gate.step_id)
+        manifest = installed_manifest(step.method, step.method_version)
+        if manifest and manifest.implementation != "python":
+            raise RecipeEditError(_("The inventory coverage check needs a Python Method that returns a table."), field="validators")
+
     for index, ref in enumerate(recipe.guides):
         try:
             guide = registry.get(ref.name, ref.version)
@@ -244,7 +257,7 @@ def validate_recipe(recipe: Recipe, registry=registry, *, allow_uninstalled_vers
                     if name not in manifest.parameters or name in policy.fixed:
                         raise _invalid(f"Parameter cannot be selected at runtime: {name}.", f"{field}.runtime_allowed")
     for i, step in enumerate(recipe.steps):
-        if step.exploration or step.goal_ids:
+        if step.exploration or (step.goal_ids and not gate):
             raise _invalid("Run goal links and exploration flags do not belong in reusable Recipe steps.", f"steps[{i}]")
         try:
             manifest = installed_manifest(step.method, step.method_version)

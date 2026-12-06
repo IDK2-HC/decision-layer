@@ -594,7 +594,11 @@ async def get_run(run_id: str, wait: bool = False) -> dict:
             return _compact_run(run)
         if not run.get("running"):
             if run.get("error"):
-                return {"run_id": run_id, "status": "failed", "error": run["error"]}
+                return {
+                    "run_id": run_id, "status": "failed", "error": run["error"],
+                    "verified_checks": run.get("verified_checks", []),
+                    "unverified_or_missing": run.get("unverified_or_missing", []),
+                }
             return _compact_run(run)
         if time.monotonic() >= deadline:
             return _running(run_id, run["running"])

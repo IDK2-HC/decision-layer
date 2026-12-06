@@ -3,8 +3,10 @@
 from __future__ import annotations
 from copy import deepcopy
 from typing import Any
+
 from ..env import env
 from ..i18n import _
+from ..runs.inventory_gate import INVENTORY_VALIDATOR
 
 
 def _running(run_id: str, running: Any) -> dict:
@@ -182,6 +184,8 @@ def _compact_run(run: dict) -> dict:
         "question": run["plan"].get("question"),
         "scope": run["plan"].get("scope"),
         "validation": run.get("validation"),
+        "verified_checks": run.get("verified_checks", []),
+        "unverified_or_missing": run.get("unverified_or_missing", []),
         "summary": run.get("summary"),
         "error": run.get("error"),
         "conclusion": run.get("conclusion"),
@@ -257,6 +261,8 @@ def _compact_run(run: dict) -> dict:
         }
     elif run.get("running"):
         out["next"] = {"tool": "get_run", "run_id": run["id"], "wait": True}
+    elif run["status"] == "open" and any(ref.get("name") == INVENTORY_VALIDATOR for ref in recipe.get("validators", [])):
+        out["next"] = {"tool": "complete_run", "run_id": run["id"]}
     elif run["status"] == "open":
         out["next"] = {
             "tools": ["run_step", "complete_run"] if run["steps"] else ["run_step"],

@@ -6,6 +6,7 @@ from typing import Literal
 from ..i18n import _
 from ..core.models import ExecutionAuthor, PlanStep, Provenance, Result, Run, StepRecord
 from .expressions import resolve
+from .inventory_gate import inventory_check
 from .policy import connected_inputs, enforce_step, parameter_values
 
 
@@ -46,7 +47,7 @@ async def execute_step(
         update={
             "id": step.id or f"step_{len(run.steps) + 1}",
             "goal_ids": run.recipe_invocation.goal_ids
-            if origin == "recipe" and run.recipe_invocation
+            if origin == "recipe" and run.recipe_invocation and not inventory_check(run.recipe_snapshot)
             else step.goal_ids,
         }
     )

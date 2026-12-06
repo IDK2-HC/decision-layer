@@ -80,7 +80,7 @@ def _first_selection(registry, steps: list[dict], step_id: str) -> str | None:
 def readable_step(step: dict, steps: list[dict], registry, provider: str, instance: str) -> dict:
     """Compiled step → readable step. Unknown Methods keep `bindings`/`params`."""
     manifest = _manifest(registry, step)
-    head = {key: step[key] for key in ("id", "method", "method_version", "purpose", "purpose_context", "uses") if step.get(key) is not None and (key == "purpose" or step[key] not in ("", []))}
+    head = {key: step[key] for key in ("id", "method", "method_version", "purpose", "purpose_context", "uses", "goal_ids") if step.get(key) is not None and (key == "purpose" or step[key] not in ("", []))}
     if manifest is None or not manifest.data_inputs:
         out = dict(head)
         if step.get("bindings"):

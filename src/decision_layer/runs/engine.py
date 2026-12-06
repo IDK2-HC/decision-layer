@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
 from ..core.errors import DecisionLayerError
-from ..core.ids import new_id, recipe_ref
+from ..core.ids import method_ref, new_id, recipe_ref
 from ..core.models import (
     AgentSelectionChoice,
     AnalysisGoal,
@@ -29,6 +29,7 @@ from ..core.models import (
     ExecutionAuthor,
     Filter,
     PlanStep,
+    Provenance,
     Recipe,
     RecipeInvocation,
     RecipeReview,
@@ -47,6 +48,13 @@ from ..methods.context import ExecutionContext, NeedsInput, Refused
 from ..recipes.loader import RecipeStore
 from ..semantic.provider import Credentials, SemanticProvider
 from ..validation import builtin as v
+from .inventory_gate import (
+    INVENTORY_VALIDATOR,
+    InventoryGateError,
+    inventory_check,
+    inventory_decisions,
+    inventory_results,
+)
 from .jobs import JobRunner
 from .policy import remaining_queries
 from .store import RunStore, UnknownRun
@@ -422,6 +430,11 @@ class RunEngine:
                 raise InvalidBinding(_("Select at least one goal for this Recipe."))
             if set(selected_ids) - {goal.id for goal in goals}:
                 raise InvalidBinding(_("Recipe selection references an unknown goal."))
+            if (gate := inventory_check(rec)) and set(selected_ids) != set(gate.targets):
+                raise InvalidBinding(
+                    _("Select the goals defined by the Recipe's required inventory check."),
+                    required_goal_ids=list(gate.targets),
+                )
             check = compatibility(
                 rec,
                 [goal for goal in goals if goal.id in selected_ids],
@@ -616,6 +629,8 @@ class RunEngine:
                 raise InvalidBinding(
                     _("Only a pipeline Recipe can be attached to an existing exploration.")
                 )
+            if inventory_check(rec):
+                raise InvalidBinding(_("Start a new Run for a Recipe with a required inventory check."))
             from ..recipes.routing import compatibility, semantic_refs
 
             if refs := sorted(semantic_refs(rec.model_dump(mode="json"))):
@@ -787,6 +802,19 @@ class RunEngine:
 
     async def _step(self, creds, caller, run_id, step, wait, author, input_maps=None, selection_choices=None):
         run = await self._owned(run_id, caller)
+        gate = inventory_check(run.recipe_snapshot)
+        if gate:
+            # Only the saved plan can advance this pipeline. A caller cannot relabel
+            # a refused target or submit a fresh ID with literal input filters.
+            decisions = inventory_decisions(run)
+            raise InventoryGateError(
+                _("This Recipe executes its pinned steps. Review the recorded inventory checks."),
+                run_id=run.id,
+                goal_ids=list(gate.targets),
+                unverified_or_missing=[
+                    value.model_dump(mode="json") for value in decisions.values() if value.status != "pass"
+                ],
+            )
         if run.active_skill_step:
             raise RunBusy(
                 _("Finish the active Skill step before starting another step."),
@@ -1253,11 +1281,17 @@ class RunEngine:
         from ..recipes.handoffs import infer_port_handoffs
         from ..recipes.wiring import infer_ranked_handoff, wiring_request
 
+        gate = inventory_check(run.recipe_snapshot)
+        checked_inventory = False
+        skipped = False
         for index, saved_step in enumerate(run.recipe_snapshot.steps):
             step = saved_step
+            producer = bool(gate and step.id == gate.step_id)
+            if gate and not checked_inventory:
+                step = step.model_copy(update={"goal_ids": list(gate.targets)})
             aliases = run.recipe_invocation.step_id_map if run.recipe_invocation else {}
             if aliases:
-                step = saved_step.model_copy(
+                step = step.model_copy(
                     update={
                         "id": aliases[saved_step.id or f"step_{index + 1}"],
                         "bindings": _recipe_aliases(saved_step.bindings, aliases),
@@ -1269,11 +1303,19 @@ class RunEngine:
                 run.status, run.finished_at = "completed", _now()
                 run.ensure_conclusion()
                 return
+            if checked_inventory:
+                decisions = inventory_decisions(run)
+                if any(goal not in decisions or decisions[goal].status != "pass" for goal in step.goal_ids):
+                    skipped = True
+                    continue
             recorded = next(
                 (r for r in run.steps if r.step.id == (step.id or f"step_{index + 1}")),
                 None,
             )
             if recorded:
+                if producer:
+                    checked_inventory = True
+                    continue
                 if recorded.result.status == "success":
                     continue
                 return
@@ -1281,6 +1323,8 @@ class RunEngine:
                 step = infer_port_handoffs(run, step, index, self.registry)
                 step, inferred = infer_ranked_handoff(run, step, index, self.registry)
                 if self._open(run, step, inferred):
+                    if gate:
+                        raise InvalidBinding(_("A Recipe with required inventory checks needs fully bound steps."))
                     # The agent connects this step's open inputs with run_step, then the pipeline resumes (ADR-154).
                     step = step.model_copy(update={"id": step.id or f"step_{index + 1}"})
                     run.awaiting_wiring = wiring_request(run, step, index, self.registry, inferred)
@@ -1289,16 +1333,27 @@ class RunEngine:
             except (
                 DecisionLayerError
             ) as e:  # a Recipe that can't run as written is a failed run, recorded
-                run.steps.append(
-                    _record(step, Result(status="failed", warnings=[e.message]), _now())
-                )
-                run.status, run.finished_at = "failed", _now()
-                break
+                result = Result(status="failed", warnings=[e.message])
+                if producer:
+                    result.provenance.method = method_ref(step.method, step.method_version)
+                record = _record(step, result, _now())
+                if producer and run.recipe_invocation:
+                    record.invocation_id = run.recipe_invocation.id
+                run.steps.append(record)
+                if not producer:
+                    run.status, run.finished_at = "failed", _now()
+                    break
+            if producer:
+                result.validation = [
+                    value for value in result.validation if value.validator != INVENTORY_VALIDATOR
+                ] + inventory_results(gate, result)
+                checked_inventory = True
+                continue
             if result.status != "success":
                 break  # needs_input / refused: stays open, the caller continues with explicit steps
         else:
             if run.recipe_invocation:
-                run.recipe_invocation.completed = True
+                run.recipe_invocation.completed = not skipped
             if run.preview or (run.origin != "mcp" and not run.interactive):
                 run.status, run.finished_at = "completed", _now()
         run.ensure_conclusion()
@@ -1324,7 +1379,7 @@ class RunEngine:
         )
         if (agent_selects or inferred_choices or planned_ports) and not run.recipe_invocation:
             run.recipe_invocation = RecipeInvocation(recipe=recipe_ref(recipe.name, recipe.version))
-        if agent_selects or inferred_choices or any(
+        if inventory_check(recipe) or agent_selects or inferred_choices or any(
             self.registry.get(
                 step.method, step.method_version
             ).manifest.agent_executable
@@ -1476,7 +1531,7 @@ class RunEngine:
                     )
                 finally:
                     run.validation_queries.extend(ctx.queries)
-            else:
+            elif ref.name != INVENTORY_VALIDATOR:
                 out.append(
                     ValidationResult(
                         validator=ref.name,

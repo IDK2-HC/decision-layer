@@ -9,6 +9,7 @@ from ..recipes.from_run import RecipeCandidate, RunPromotionError, candidate_fro
 from ..service import MethodProposalRequest, RunCompleteRequest, RunScopeRequest, RunShareRequest, RunStartRequest, RunStepRequest, RunUseRecipeRequest
 from ..service import BlockedAnalysisRequest, RemediationCreateRequest, RemediationReviewRequest, RemediationCheckRequest, RemediationRetryRequest
 from ..runs import remediation
+from ..runs.check_evidence import RunResponse, run_response
 from fastapi import APIRouter
 from .agent import require_agent_execution
 from .dependencies import Caller, Creds, JobFailed, NoResult, accepted, run_origin, waited, require_recipe_permission
@@ -63,9 +64,9 @@ def create_router(settings, provider, recipes, engine):
         await check_recipe_semantics(candidate.recipe, provider, creds)
         return candidate
 
-    @router.get("/runs/{run_id}", response_model=Run)
-    async def run_get(run_id: str, creds: Creds, caller: Caller) -> Run:
-        return await engine.get(creds, caller, run_id)
+    @router.get("/runs/{run_id}", response_model=RunResponse)
+    async def run_get(run_id: str, creds: Creds, caller: Caller) -> RunResponse:
+        return run_response(await engine.get(creds, caller, run_id))
 
     @router.post("/runs/{run_id}/remediations", response_model=Run)
     async def remediation_create(run_id: str, req: RemediationCreateRequest, caller: Caller):
@@ -99,9 +100,9 @@ def create_router(settings, provider, recipes, engine):
     async def run_title(run_id: str, req: RunTitleRequest, caller: Caller) -> Run:
         return await engine.rename(caller, run_id, req.title, req.base_revision)
 
-    @router.post("/runs/{run_id}/conclusion-reviews", response_model=Run)
-    async def conclusion_review(run_id: str, req: RunConclusionReview, caller: Caller) -> Run:
-        return await engine.revise_conclusion(caller, run_id, req.conclusion, req.base_revision, req.reason, req.author)
+    @router.post("/runs/{run_id}/conclusion-reviews", response_model=RunResponse)
+    async def conclusion_review(run_id: str, req: RunConclusionReview, caller: Caller) -> RunResponse:
+        return run_response(await engine.revise_conclusion(caller, run_id, req.conclusion, req.base_revision, req.reason, req.author))
 
     @router.get("/runs/{run_id}/result", response_model=Result, responses={202: {"description": "still running"}})
     async def run_result(run_id: str, creds: Creds, caller: Caller):
@@ -135,9 +136,9 @@ def create_router(settings, provider, recipes, engine):
         run = await engine.finish_skill(creds, caller, run_id, step_id, req, wait=waited(settings, wait))
         return JSONResponse(status_code=202, content=run.model_dump(mode="json")) if run.running else run
 
-    @router.post("/runs/{run_id}:complete", dependencies=[Depends(require_agent_execution)], response_model=Run)
-    async def run_complete(run_id: str, req: RunCompleteRequest, caller: Caller) -> Run:
-        return await engine.complete(caller, run_id, req.summary, req.conclusion, req.author)
+    @router.post("/runs/{run_id}:complete", dependencies=[Depends(require_agent_execution)], response_model=RunResponse)
+    async def run_complete(run_id: str, req: RunCompleteRequest, caller: Caller) -> RunResponse:
+        return run_response(await engine.complete(caller, run_id, req.summary, req.conclusion, req.author))
 
     @router.post("/runs/{run_id}:share", response_model=Run)
     async def run_share(run_id: str, req: RunShareRequest, caller: Caller) -> Run:
