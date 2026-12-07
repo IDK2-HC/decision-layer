@@ -29,7 +29,7 @@ candidate. `save_recipe(recipe=...)` activates it in a space the caller manages.
 The console's account preview never changes
 the MCP caller or permits querying as another person.
 
-## Local demo
+## Local demo or project
 
 Keep [`decision-layer demo`](quickstart.md) running. Open another terminal in the
 Python environment used for installation. Copy the `DL_API_URL` and
@@ -44,6 +44,10 @@ export DL_LOCAL_MCP_TOKEN_FILE="/absolute/demo/project/.decision-layer/mcp-token
 Replace the sample values with the printed values. Register your chosen client
 below. The console shows the saved execution plan and completed Run evidence.
 Start or continue an analysis from the connected client.
+
+For your own Cube project, keep `decision-layer serve` running with the
+[local connection settings](cube.md). Use that server's API URL and private
+token-file path below; a demo token does not connect to a separate project.
 
 ## Codex
 

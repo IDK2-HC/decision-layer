@@ -87,7 +87,10 @@ def main(argv=None):
             project = init_project(args.directory, args.name, empty=not args.with_example_methods)
             print(f"Created {project.root / PROJECT_FILE}")
             print(
-                f"Methods: {project.methods_dir}\nNext: cd {project.root}\n  python -m pip install -e '.[test]'\n  decision-layer check\n  decision-layer test"
+                f"Methods: {project.methods_dir}\nNext: cd {project.root}\n"
+                "  python -m pip install -e '.[test]'\n"
+                + ("" if args.with_example_methods else "  decision-layer new python rank\n")
+                + "  decision-layer check\n  decision-layer test"
             )
             return 0
         project = Project.find(args.project or os.environ.get("DL_PROJECT_DIR"))

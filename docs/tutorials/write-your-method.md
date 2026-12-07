@@ -1,7 +1,10 @@
 # Write a Python Method
 
 Use `decision-layer new python rank` inside a project created with
-`decision-layer init`. The new directory contains `SKILL.md` and `method.py`.
+`decision-layer init`. The new directory contains `SKILL.md`, `method.py` and
+`test_method.py`. Install the project's test dependencies with
+`python -m pip install -e '.[test]'`, then use `decision-layer test` to run the
+included synthetic-data checks.
 
 ```yaml
 ---
