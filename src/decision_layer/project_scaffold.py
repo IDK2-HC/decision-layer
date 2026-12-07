@@ -44,10 +44,12 @@ def init_project(path: str | Path, name: str | None = None, *, empty=False):
            "stats.regression_adjustment, stats.binary_matching.\n")
         + "Edit calculations and tests together; increment the Method version when changing behavior.\n\n"
         "```sh\npython -m pip install -e '.[test]'\n"
-        "decision-layer check\ndecision-layer test\ndecision-layer list\n"
+        + ("decision-layer new python rank\n" if empty else "")
+        + "decision-layer check\ndecision-layer test\ndecision-layer list\n"
         "decision-layer serve --reload\n```\n\n"
         "Tests use synthetic data and need no server or Cube connection.\n"
         "Connect a Cube and use an authenticated Agent via MCP to execute against data.\n"
+        "Follow https://decision-layer-docs.vercel.app/guides/cube for connection and local Agent authentication settings.\n"
         "Use decision-layer list to locate source files. Agent MCP saves managed Method versions separately.\n\n"
         "`decision-layer new python rank` or `decision-layer new skill investigation` to add a definition.\n"
         "Create a Recipe: decision-layer new recipe review --metric cube://connection/model/metric\n"
@@ -99,6 +101,19 @@ def new_method(project: Project, kind: str, name: str):
             f"---\nname: {identity}\nversion: 1.0.0\n"
             "description: Rank observed groups by a selected metric.\n---\n\n"
             "# Rank observed groups\n\nCompare the supplied groups and keep ties.\n"
+        )
+        folder.joinpath("test_method.py").write_text(
+            "import pandas as pd\n\nfrom .method import analyze\n\n\n"
+            "def test_equal_values_share_a_rank():\n"
+            '    data = pd.DataFrame({"group": ["A", "B", "C"], "value": [5, 7, 7]})\n'
+            "    original = data.copy(deep=True)\n"
+            "    result = analyze(data)\n"
+            '    assert result["group"].tolist() == ["A", "B", "C"]\n'
+            '    assert result["rank"].tolist() == [3, 1, 1]\n'
+            "    pd.testing.assert_frame_equal(data, original)\n\n\n"
+            "def test_can_rank_ascending():\n"
+            '    data = pd.DataFrame({"group": ["A", "B", "C"], "value": [5, 7, 7]})\n'
+            '    assert analyze(data, descending=False)["rank"].tolist() == [1, 2, 2]\n'
         )
     else:
         path = folder / "SKILL.md"

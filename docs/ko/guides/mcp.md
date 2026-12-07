@@ -20,7 +20,7 @@ Claude 원격 커넥터 등 OAuth를 지원하는 MCP 클라이언트에도 같�
 Bearer 헤더를 쓰는 클라이언트에는 개인 토큰을 보조 수단으로 사용할 수 있습니다.
 MCP 접속 토큰과 Cube 조회 토큰은 별개입니다. 아래는 로컬 stdio 연결 방법입니다.
 
-## 로컬 데모
+## 로컬 데모 또는 프로젝트
 
 [`decision-layer demo`](quickstart.md)를 실행해 둔 상태에서 새 터미널을 열고,
 설치에 사용한 가상환경을 활성화하세요. 데모 시작 시 출력한 `DL_API_URL`과
@@ -35,6 +35,10 @@ export DL_LOCAL_MCP_TOKEN_FILE="/absolute/demo/project/.decision-layer/mcp-token
 예시를 실제 출력값으로 바꾸고 아래에서 원하는 클라이언트를 등록하세요.
 Web에서 저장된 실행 계획과 완료된 Run의 근거를 확인하고, 분석 시작과
 이어하기는 연결된 클라이언트에서 요청합니다.
+
+회사 Cube 프로젝트는 [로컬 연결 설정](cube.md)을 적용하고
+`decision-layer serve`를 실행해 둡니다. 아래 등록에는 해당 서버의 API URL과
+비공개 토큰 파일 경로를 사용하세요. 데모 토큰으로 별도 프로젝트에 연결되지는 않습니다.
 
 ## Codex
 

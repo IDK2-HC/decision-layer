@@ -28,6 +28,22 @@ def project(tmp_path):
     return project
 
 
+def test_new_python_method_has_runnable_tests(tmp_path, capfd):
+    root = tmp_path / "my_team"
+    assert main(["init", str(root)]) == 0
+    assert "decision-layer new python rank" in capfd.readouterr().out
+    assert main(["new", "python", "rank", "--project", str(root)]) == 0
+    assert main(["check", "--project", str(root)]) == 0
+    assert main(["test", "--project", str(root)]) == 0
+    assert "2 passed" in capfd.readouterr().out
+
+    # The generated fixture must catch an incorrect ranking, not just import the code.
+    source = root / "methods" / "rank" / "method.py"
+    source.write_text(source.read_text().replace("ascending=not descending", "ascending=descending"))
+    assert main(["test", "--project", str(root)]) == 1
+    assert "2 failed" in capfd.readouterr().out
+
+
 def test_recipe_file_scaffold_and_check_share_canonical_contract(project, capsys):
     import yaml
     args = ['new', 'recipe', 'review', '--project', str(project.root),
