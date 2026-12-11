@@ -1,4 +1,5 @@
 import type { MethodManifest, PlanStep, Recipe, SemanticObject } from "@/lib/api";
+import type { SemanticChoice } from "@/components/semantic-picker";
 
 /**
  * Who sets a Recipe step's inputs (ADR-154), by the same rule as the server's `recipes/wiring.py`:
@@ -63,13 +64,23 @@ export function readableInstruction(text: string | null | undefined, objects: Se
  * How a field is written after `@` while editing: its title when no other field shares it,
  * otherwise `cube.member`. Stored instructions always use `cube.member` so the server can check them.
  */
-export function mentionLabel(object: SemanticObject, objects: SemanticObject[]) {
+export function mentionLabel(object: SemanticChoice, objects: SemanticObject[]) {
   return objects.filter(other => other.title === object.title).length === 1 ? object.title : shortRef(object.ref);
+}
+
+export function catalogMentionChoices(fields: SemanticObject[]): SemanticChoice[] {
+  const models = new Map<string, SemanticChoice>();
+  for (const field of fields) {
+    const modelRef = field.ref.slice(0, field.ref.lastIndexOf("/"));
+    const name = modelRef.split("/").at(-1);
+    if (name && !models.has(modelRef)) models.set(modelRef, { ref: modelRef, title: name, kind: "model" });
+  }
+  return [...models.values(), ...fields];
 }
 
 /** Stored instruction → the text shown in the editor. */
 export function instructionForEditing(text: string | null | undefined, objects: SemanticObject[]) {
-  return instructionText(text).replace(MENTION, (whole, name: string) => {
+  return stripResultSources(text).replace(MENTION, (whole, name: string) => {
     const object = objectForMention(name, objects);
     return object ? `@${mentionLabel(object, objects)}` : whole;
   });
@@ -92,8 +103,9 @@ export function instructionToStore(text: string, objects: SemanticObject[]) {
 export type Segment = { text: string; kind: "text" | "mention" | "unknown" };
 
 /** Instruction text as plain runs and @ tags (known fields, or an @word that names none). */
-export function instructionSegments(text: string, objects: SemanticObject[]): Segment[] {
-  const labels = objects.map(object => mentionLabel(object, objects)).filter(Boolean).sort((a, b) => b.length - a.length);
+export function instructionSegments(text: string, fields: SemanticObject[], models: SemanticChoice[] = []): Segment[] {
+  const labels = [...fields.map(field => mentionLabel(field, fields)), ...models.map(model => model.title)]
+    .filter(Boolean).sort((a, b) => b.length - a.length);
   const out: Segment[] = [];
   let plain = "";
   for (let i = 0; i < text.length;) {
@@ -125,11 +137,21 @@ export function resultSources(purpose?: string | null): string[] | null {
 }
 
 export function instructionText(purpose?: string | null) {
-  return (purpose ?? "").replace(resultMention, "").replace(noResult, "").trimEnd();
+  return stripResultSources(purpose).trimEnd();
+}
+
+function stripResultSources(purpose?: string | null) {
+  const text = purpose ?? "";
+  const lastLine = text.lastIndexOf("\n");
+  const suffix = text.slice(lastLine + 1);
+  if (resultSources(suffix) && !suffix.replace(resultMention, "").replace(noResult, "").trim()) {
+    return text.slice(0, Math.max(0, lastLine));
+  }
+  return text.replace(resultMention, "").replace(noResult, "");
 }
 
 export function withResultSources(purpose: string | null | undefined, sources: string[]) {
-  const text = instructionText(purpose);
+  const text = stripResultSources(purpose);
   const references = sources.length ? sources.map(id => `[[step:${id}]]`).join(" ") : noResult;
   return text ? `${text}
 ${references}` : references;

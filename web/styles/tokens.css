@@ -1,14 +1,21 @@
 :root {
-  /* Heartcount base.css: coral actions, neutral surfaces, cobalt data marks. */
-  --dl-brand: #f9423a;
+  /* Shared Decision Layer brand, actions and status colors. */
+  --dl-brand: #d73730;
   --dl-action: #d73730;
   --dl-action-hover: #bb2c26;
+  --dl-action-ink: #ffffff;
   --dl-action-soft: #fff2f2;
+  --dl-action-tint: #fadad8;
+  --dl-action-line: #f5b5b0;
+  --dl-action-text: #b42318;
+  --dl-action-ring: #d737302e;
+
   --dl-ink: #27272a;
   --dl-muted: #64646d;
   --dl-subtle: #85858e;
   --dl-surface: #ffffff;
   --dl-canvas: #f7f7f8;
+  --dl-code-bg: #fafafb;
   --dl-hover: #f0f0f2;
   --dl-border: #e4e4e7;
   --dl-border-strong: #c9c9cf;
@@ -17,5 +24,18 @@
   --dl-success: #35855d;
   --dl-warning: #936000;
   --dl-danger: #c70800;
+  --dl-ok-text: #1f6b45;
+  --dl-ok-bg: #eaf6ef;
+  --dl-ok-line: #cfe8d8;
+  --dl-warn-text: #7a5200;
+  --dl-warn-bg: #fff8e6;
+  --dl-warn-line: #f0dca8;
+  --dl-info-text: #2f5fb0;
+  --dl-info-bg: #edf3fc;
+  --dl-info-line: #cfddf5;
+  --dl-ai-text: #5b34b8;
+  --dl-ai-bg: #f3effe;
+  --dl-ai-line: #ddd2f7;
+
   --dl-shadow: 0 2px 6px #18181b06, 0 1px 2px #18181b05;
 }

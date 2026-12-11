@@ -1,14 +1,18 @@
 """Atomic Method implementation and returned output contract."""
 from __future__ import annotations
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Literal
 from ..core.ids import method_ref
 from ..core.models import Artifact, MethodManifest, SelectionOutput, ValidationResult
 from .context import ExecutionContext
 
+InputOrigin = Literal["compiled_registration", "plain_defaults", "author_input_mapping",
+                      "skill_defaults", "skill_frontmatter"]
+
 
 class Method(ABC):
     manifest: MethodManifest
+    input_origin: InputOrigin = "compiled_registration"
 
     @property
     def ref(self) -> str:

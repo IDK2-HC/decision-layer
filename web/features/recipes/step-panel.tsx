@@ -7,10 +7,8 @@ import type { MethodManifest, PlanStep, Recipe, SemanticObject } from "@/lib/api
 import { useT } from "@/lib/i18n";
 import { methodName } from "@/lib/method-name";
 import { stepFields } from "./recipe-facts";
-import { contract, instructionForEditing, instructionSegments, instructionToStore, mentionLabel, resultSources, stepUses, wiringOf, withResultSources } from "./wiring";
+import { catalogMentionChoices, contract, instructionForEditing, instructionSegments, instructionToStore, mentionLabel, resultSources, stepUses, wiringOf, withResultSources } from "./wiring";
 import s from "./step-panel.module.css";
-
-const MENTIONABLE = new Set(["measure", "dimension", "time_dimension"]);
 
 /** The receiving instruction owns its earlier-result references. */
 export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects, catalogReady, onRecipeChange }: {
@@ -18,7 +16,8 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
   catalogReady: boolean; onRecipeChange: (recipe: Recipe) => void;
 }) {
   const t = useT();
-  const mentionable = objects.filter(object => MENTIONABLE.has(object.kind));
+  const fields = objects.filter(object => object.public !== false);
+  const choices = catalogMentionChoices(fields);
   const sources = resultSources(step.purpose);
   const linked = sources ?? [...new Set((recipe.handoffs ?? recipe.compiled_plan?.handoffs ?? [])
     .filter(handoff => handoff.to_step_id === step.id).map(handoff => handoff.from_step_id))];
@@ -27,7 +26,7 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
     onRecipeChange({ ...recipe, steps: recipe.steps.map((item, index) => index === stepIndex ? updated : item) });
   }
   function setInstruction(text: string) {
-    const wording = instructionToStore(text, mentionable);
+    const wording = instructionToStore(text, fields);
     replaceInstruction((sources === null ? wording : withResultSources(wording, sources)) || null, true);
   }
 
@@ -37,10 +36,10 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
     {manifest.description && <p className={s.description}>{manifest.description}</p>}
     <div className={s.block} data-recipe-field={`steps[${stepIndex}].purpose`}>
       <h3>{t("What this step does")}</h3>
-      <MentionTextarea label={t("What this step does")} rows={3} maxLength={600 - (sources === null ? 0 : withResultSources("", sources).length + 1)} objects={mentionable}
-        value={instructionForEditing(step.purpose, mentionable)} mentionText={object => mentionLabel(object, mentionable)}
+      <MentionTextarea label={t("What this step does")} rows={3} maxLength={600 - (sources === null ? 0 : withResultSources("", sources).length + 1)} objects={choices}
+        value={instructionForEditing(step.purpose, fields)} mentionText={object => object.kind === "model" ? object.title : mentionLabel(object, fields)}
         placeholder={t("e.g. Choose products worth discussing, then break down the change by @customer.")}
-        onChange={setInstruction} onMention={(_, text) => setInstruction(text)} segments={text => instructionSegments(text, mentionable)} />
+        onChange={setInstruction} segments={text => instructionSegments(text, fields, choices.filter(choice => choice.kind === "model"))} />
       <p className={s.hint}>{t("Use @ for fields. Describe the period and how to use any earlier results.")}</p>
       {sources?.length === 0 && <p className={s.hint}>{t("No earlier result")}</p>}
       {!!linked.length && <ul className={s.uses} aria-label={t("Earlier results it uses")}>

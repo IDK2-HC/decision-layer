@@ -86,7 +86,7 @@ const inputOrigins: Record<InputOrigin, string> = {
   skill_frontmatter: 'SKILL.md input declarations',
   skill_defaults: 'Default Skill inputs',
   compiled_registration: 'Registered Method contract',
-  plain_defaults: 'Default governed input',
+  plain_defaults: 'Automatic aggregate input',
   author_input_mapping: 'Author-defined input tables',
 };
 
@@ -120,8 +120,13 @@ function MethodIO({ method, origin }: { method: MethodManifest; origin?: InputOr
   return <>
     <section className={s.ioSection}>
       <h2>{t('Method input')}</h2>
-      {origin && <p className={s.muted}>{t('Input source')} · {t(inputOrigins[origin])}</p>}
-      {inputs ? <PythonInputContract method={method} /> : hasRoles ? <MethodInputRoles roles={method.roles} /> : <p className={s.muted}>{t('No separate inputs declared.')}</p>}
+      {origin === 'plain_defaults' ? <div>
+        <span className={s.badge}>{t(inputOrigins.plain_defaults)}</span>
+        <p>{t('The metric and grouping columns connected in the Recipe step are passed automatically.')}</p>
+      </div> : <>
+        {origin && <p className={s.muted}>{t('Input source')} · {t(inputOrigins[origin])}</p>}
+        {inputs ? <PythonInputContract method={method} /> : hasRoles ? <MethodInputRoles roles={method.roles} /> : <p className={s.muted}>{t('No separate inputs declared.')}</p>}
+      </>}
       {options.length > 0 && <div className={s.ioOptions}><h3>{t('Run parameters')}</h3>
         <dl className={s.contract}>{options.map(([key, option]) => [
           <dt key={`${key}-label`}>{option.label || key}{option.label && <code>{key}</code>}</dt>,
@@ -142,7 +147,7 @@ function MethodIO({ method, origin }: { method: MethodManifest; origin?: InputOr
           {selections.map(key => [<dt key={`${key}-label`}><code>{key}</code></dt>, <dd key={`${key}-selection`}>{t('Selected groups')}</dd>])}
           {ports.map(([key, port]) => [
             <dt key={`${key}-port-label`}>{port.label || key}<code>{key}</code></dt>,
-            <dd key={`${key}-port-type`}>{port.type}</dd>,
+            <dd key={`${key}-port-type`}>{t(port.type)}</dd>,
           ])}
         </dl>
       </div>}
@@ -249,7 +254,7 @@ export function MethodDetails({ name, embedded = false, initialTab }: { name: st
             ? <SkillDocument key={source.version ?? source.draft?.version} content={guide} />
             : <p className={s.muted}>{t('Cannot read source code from the installed package.')}</p>
           : sourceError ? <RequestError title={t('Could not load the Method source.')} error={sourceError} retry={reloadSource} /> : <LoadingState />)}
-        {activeView === 'io' && manifest && <MethodIO method={manifest} origin={source?.input_origin} />}
+        {activeView === 'io' && manifest && <MethodIO method={manifest} origin={tool?.input_origin ?? manifest.input_origin ?? source?.input_origin} />}
         {activeView === 'history' && tool && <>
           <ToolHistory key={`${name}:${tool.asset?.revision}`} tool={tool} source={source} />
           {manifest && <MethodExecutions method={manifest} />}

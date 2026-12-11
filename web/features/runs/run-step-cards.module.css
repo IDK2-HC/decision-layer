@@ -1,0 +1,20 @@
+.card{min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);margin-top:16px;scroll-margin-top:145px}
+.card>header{min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:10px 20px;border-bottom:1px solid var(--line)}
+.card>header h3{margin:0;font-size:15px;font-weight:650}
+.card>header a,.actions button{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.body{min-width:0;padding:14px 20px 18px}
+.bodyFlush{min-width:0;padding:0}
+.card[data-tone="error"]{border-color:var(--dl-action-line);background:var(--dl-action-soft);color:var(--dl-action-text)}
+.card[data-tone="warning"]{border-color:var(--dl-warn-line);background:var(--dl-warn-bg);color:var(--dl-warn-text)}
+.card[data-tone]>header{border-color:currentColor;border-color:color-mix(in srgb,currentColor 22%,transparent)}
+.issues{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.issues li{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:8px}
+.issues li svg{margin-top:10px}
+.issues pre{margin:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);color:var(--text);font:12px/1.6 ui-monospace,Menlo,monospace}
+.issues small,.card>header small,.note{color:var(--muted)}
+.note{display:flex;align-items:center;gap:8px;margin:8px 0 0;font-size:13px}
+.note svg{flex:none}
+.actions{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px}
+.actions button{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:5px 9px;color:var(--text)}
+.chips{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
+.chips span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px;padding:2px 7px;border-radius:6px;background:var(--hover)}

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { CubeLink } from "@/components/cube-link";
+import { Disclosure } from "@/components/disclosure";
 import { FlowGraph, type GraphEdge, type GraphNode, type GraphStatus } from "@/components/flow-graph";
 import { ResultHandoffDetails, type HandoffDetails } from "@/components/result-handoff-details";
 import type { MethodManifest, Run, SemanticObject } from "@/lib/api";
@@ -9,6 +10,7 @@ import { useMethodName } from "@/lib/method-name";
 import { useT, type Translate } from "@/lib/i18n";
 import { readableValue, RunQueries } from "./run-evidence";
 import { stepUses } from "@/features/recipes/wiring";
+import { RunStepStrip } from "./run-step-strip";
 import s from "./run-graph.module.css";
 
 function citedSteps(run: Run) {
@@ -43,6 +45,13 @@ function handedOver(resolved: unknown, titles: Map<string, SemanticObject>, t: T
   }
   const text = readableValue(resolved, titles, t);
   return text.length > 28 ? `${text.slice(0, 27)}…` : text;
+}
+
+export function runGraphStepCount(run: Run) {
+  const recorded = new Set(run.steps.map(record => record.step.id));
+  const aliases = run.recipe_invocation?.step_id_map ?? {};
+  const planned = run.recipe_snapshot?.mode === "pipeline" ? run.recipe_snapshot.steps ?? [] : [];
+  return run.steps.length + planned.filter(step => step.id && !recorded.has(aliases[step.id] ?? step.id)).length;
 }
 
 export function RunGraph({ run, titles, methods, selected, onSelect }: {
@@ -159,8 +168,7 @@ export function RunGraph({ run, titles, methods, selected, onSelect }: {
     nodes.push({ id: "result", kind: "result", status: concluded ? undefined : "skipped",
       title: (recipe?.answer && byName.get(recipe.answer.method)?.label) || recipe?.synthesis?.title || t("Run conclusion"),
       icon: recipe?.answer ? "ai" : "flag", meta: concluded ? t("Conclusion recorded") : t("No conclusion yet") });
-    const cited = [...reasons.keys()].map(index => `run:${index}`);
-    const ends = cited.length ? cited : nodes.filter(node => node.kind === "step" && !edges.some(edge => edge.from === node.id)).map(node => node.id);
+    const ends = nodes.filter(node => node.kind === "step" && !edges.some(edge => edge.from === node.id)).map(node => node.id);
     ends.forEach(from => edges.push({ id: `${from}>result`, from, to: "result", kind: "result" }));
   }
 
@@ -177,19 +185,21 @@ export function RunGraph({ run, titles, methods, selected, onSelect }: {
   const receivingQueries = receivingStep?.result.provenance.queries.length ? [receivingStep.result]
     : receivingStep?.skill?.queries.flatMap(query => query.result?.provenance.queries.length ? [query.result] : []) ?? [];
 
+  const stepCount = nodes.filter(node => node.kind === "step").length;
   return <section id="run-analysis-path" className={s.section} aria-label={t("Run graph")}>
-    <div className={s.heading}><h2>{t(recipe ? "Recipe execution path" : "Analysis path for this question")}</h2><span>{t("{count} steps", { count: run.steps.length })}</span></div>
-    <FlowGraph label={t("Run graph")} nodes={nodes} edges={edges} selected={`run:${selected}`} onSelect={select}
+    <div className={s.heading}><h2>{t(recipe ? "Recipe execution path" : "Analysis path for this question")}</h2><span>{t("{count} steps", { count: stepCount })}</span></div>
+    {stepCount <= 1 ? <RunStepStrip nodes={nodes} selected={`run:${selected}`} onSelect={select} /> :
+    <FlowGraph fitContent flush label={t("Run graph")} nodes={nodes} edges={edges} selected={`run:${selected}`} onSelect={select}
       pickedEdge={selectedHandoff ? detailId : null} onEdgePick={id => {
         const handoff = id ? handoffs.get(id) : undefined;
         setDetailId(handoff ? id : null);
         if (handoff?.receiver !== undefined) onSelect(handoff.receiver, true);
-      }} />
+      }} />}
     <ResultHandoffDetails detail={selectedHandoff?.detail} onClose={() => setDetailId(null)}>
       {selectedHandoff?.members?.map(ref => <p key={ref}><CubeLink semanticRef={ref}>{titles.get(ref)?.title}</CubeLink></p>)}
-      {receivingQueries.length > 0 && <details><summary>{t("Receiving step queries")}</summary>
+      {receivingQueries.length > 0 && <Disclosure summary={t("Receiving step queries")}>
         {receivingQueries.map((result, index) => <RunQueries key={index} result={result} />)}
-      </details>}
+      </Disclosure>}
       {selectedHandoff?.receiver !== undefined && <p><button type="button" className="dl-btn dl-btn-secondary" onClick={() => {
         setDetailId(null); onSelect(selectedHandoff.receiver!, true);
       }}>{t("View receiving step inputs")}</button></p>}

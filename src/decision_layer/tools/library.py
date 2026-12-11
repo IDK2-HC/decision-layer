@@ -129,7 +129,7 @@ class ToolLibrary(TeamLibrary):
             doc = docs.get(name)
             tools.append({'name': name, 'title': manifest.label or manifest.description or name,
                           'space': manifest.space, 'scope_name': names.get(manifest.space),
-                          'implementation': manifest.implementation,
+                          'implementation': manifest.implementation, 'input_origin': method.input_origin,
                           'origin': 'project' if getattr(method, 'definition_path', None) else 'installed',
                           'status': 'published', 'version': manifest.version, 'published_version': manifest.version,
                           'asset': doc, 'manifest': manifest.model_dump(mode='json'), 'availability_error': None,

@@ -33,9 +33,80 @@ async def test_plain_draft_checks_in_worker_and_never_imports_on_publish_or_rest
     restored = MethodAssets(tmp_path, MethodRegistry())
     method = restored.registry.get(draft["name"], "0.1.0")
     assert method.plain_authoring and method.source_snapshot.files[0].content == source
+    assert method.input_origin == "plain_defaults"
+    assert method.manifest.data_inputs["data"].columns == method.manifest.roles
+    assert method.manifest.roles["value"].default_binding == "primary_metric"
+    assert method.manifest.roles["group"].required is False
     assert method.manifest.parameters["descending"].default is True
     assert calls == [(source, {}, {}, True)] and not marker.exists()
     assert not list((tmp_path / "dl_method_assets").glob("a_*.py"))
+
+
+@pytest.mark.parametrize("origin", ["plain_defaults", "author_input_mapping"])
+def test_plain_input_origin_is_exposed_without_changing_the_registered_contract(tmp_path, provider, origin):
+    from fastapi.testclient import TestClient
+
+    from decision_layer.api.app import create_app
+    from decision_layer.core.models import DataInput, RoleSpec
+    from decision_layer.methods.plain import PlainPythonMethod, register_source
+    from decision_layer.settings import Settings
+
+    app = create_app(Settings(database_url="memory", recipes_dir=str(tmp_path / "recipes"),
+                              method_assets_dir=str(tmp_path / "methods"), allow_service_credentials=True,
+                              cube_api_secret="a-test-key-that-is-at-least-32-characters", cube_service_groups=("ecommerce",)), provider)
+    name = "workshop.origin"
+    source = "def analyze(data):\n    return data"
+    guide = plain_guide(name, "Read aggregates", "Read the selected metric.")
+    declaration = ({"data": DataInput(columns={"amount": RoleSpec(kind="measure")})}
+                   if origin == "author_input_mapping" else None)
+    registration = register_source(source, guide, data_inputs=declaration)
+    method = PlainPythonMethod(source, guide, registration)
+    app.state.method_assets.registry.register(method)
+    with TestClient(app) as client:
+        detail = client.get(f"/methods/{name}?version=0.1.0").json()
+        summary = next(item for item in client.get("/methods").json() if item["name"] == name)
+        tools = client.get(f"/tools/{name}").json()
+        source_info = client.get(f"/methods/{name}/source").json()
+    assert {item["input_origin"] for item in (detail, summary, tools, source_info)} == {origin}
+    assert detail["data_inputs"] == method.manifest.model_dump(mode="json")["data_inputs"]
+    assert "input_origin" not in method.manifest.model_dump()
+
+
+async def test_plain_defaults_compile_and_run_with_a_recipe_primary_metric(tmp_path, cube_meta, isolated_plain):
+    from decision_layer.core.models import CallerInfo, PlanStep, Recipe, SemanticScope
+    from decision_layer.methods.plain import PlainPythonMethod, register_source
+    from decision_layer.recipes.compiler import compile_recipe
+    from decision_layer.recipes.loader import RecipeStore
+    from decision_layer.recipes.wiring import short
+    from decision_layer.runs.engine import RunEngine
+    from decision_layer.runs.store import MemoryRunStore
+    from tests.support.semantic import AMOUNT, CREDS, Q3
+    from tests.unit.test_mixed_handoffs import CompleteQueryProvider
+
+    provider, registry = CompleteQueryProvider(cube_meta), MethodRegistry()
+    name = "workshop.aggregate"
+    source = "def analyze(data):\n    return float(data.value.sum())\n"
+    guide = plain_guide(name, "Sum values", "Sum the selected metric.")
+    registry.register(PlainPythonMethod(source, guide, register_source(source, guide)))
+    recipes = RecipeStore(tmp_path / "recipes", "cube", "local", registry=registry)
+    engine = RunEngine(provider, recipes, MemoryRunStore(), registry=registry)
+    draft = Recipe(name="aggregate", version="1.0.0", title="Aggregate", description="Read the metric",
+                   authoring="natural", mode="pipeline", status="draft", semantic_scope=SemanticScope(primary_metric=AMOUNT),
+                   steps=[PlanStep(id="total", method=name, purpose=f"Sum @{short(AMOUNT)}.")])
+    try:
+        compiled = await compile_recipe(draft, registry, provider, CREDS)
+        assert compiled["status"] == "valid", compiled["diagnostics"]
+        recipe = Recipe.model_validate(compiled["recipe"])
+        assert recipe.steps[0].bindings == {"value": AMOUNT}
+        recipes.save(recipe, None)
+        recipes.publish(recipe.name, recipe.version)
+        run = await engine.start(CREDS, CallerInfo(subject="analyst"), recipe=recipe.name,
+                                 question="What is the total?", scope={"date_range": Q3})
+        assert run.status == "completed" and run.steps[0].result.status == "success"
+        assert run.query_attempts[0].spec.measures == [AMOUNT]
+        assert run.query_attempts[0].spec.dimensions == []
+    finally:
+        engine.jobs.shutdown()
 
 
 async def test_plain_check_without_isolation_cannot_publish(tmp_path, monkeypatch):

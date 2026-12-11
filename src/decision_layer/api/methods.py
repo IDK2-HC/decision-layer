@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from ..core.models import MethodManifest, PlanStep, Result
 from ..service import MethodRunRequest
 from ..methods.assets import CreateRequest, DraftRequest, MethodWriteRequest, RevisionRequest
+from ..methods.base import InputOrigin
 from ..core.errors import DecisionLayerError
 from ..methods.invocation import invocation_inputs
 from .agent import require_agent_execution
@@ -11,7 +12,11 @@ from .dependencies import Caller, Creds, MethodViewer, accepted, localized, run_
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class MethodDescription(MethodManifest):
+class MethodSummary(MethodManifest):
+    input_origin: InputOrigin
+
+
+class MethodDescription(MethodSummary):
     has_guide: bool = False
 
 
@@ -22,9 +27,10 @@ class FormatRequest(BaseModel):
 def create_router(settings, engine):
     registry = engine.registry
     router = APIRouter()
-    @router.get("/methods", response_model=list[MethodManifest])
-    async def methods(caller: MethodViewer) -> list[MethodManifest]:
-        return [localized(m) for m in registry.manifests() if not m.retired_by]
+    @router.get("/methods", response_model=list[MethodSummary])
+    async def methods(caller: MethodViewer) -> list[MethodSummary]:
+        return [MethodSummary(**localized(m).model_dump(), input_origin=registry.get(m.name).input_origin)
+                for m in registry.manifests() if not m.retired_by]
 
     @router.get("/method-guides/{name}")
     async def authoring_guide(name: str):
@@ -115,7 +121,7 @@ def create_router(settings, engine):
         return {"name":name, "version":asset.manifest.version,"implementation":asset.manifest.implementation,
                 "authoring":"plain" if getattr(asset, "plain_authoring", False) else None,
                 "data_inputs":asset.manifest.data_inputs,
-                "input_origin":registration.input_origin if registration else getattr(asset,"input_origin","compiled_registration"),
+                "input_origin":asset.input_origin,
                 "input_editable":bool(registration),
                 "content":asset.source_text if skill else snapshot.editor_content if snapshot else None,
                 "skill_markdown":getattr(asset, "skill_markdown", None),
@@ -202,7 +208,8 @@ def create_router(settings, engine):
     @router.get("/methods/{name}", response_model=MethodDescription)
     async def method(name: str, caller: MethodViewer, version: str | None = None) -> MethodDescription:
         asset = registry.get(name, version)
-        return MethodDescription(**localized(asset.manifest).model_dump(), has_guide=hasattr(asset, "guide"))
+        return MethodDescription(**localized(asset.manifest).model_dump(), input_origin=asset.input_origin,
+                                 has_guide=hasattr(asset, "guide"))
 
     @router.post("/methods/{name}:run", dependencies=[Depends(require_agent_execution)], response_model=Result, responses={202: {"description": "still running"}})
     async def method_run(name: str, req: MethodRunRequest, creds: Creds, caller: Caller, request: Request,

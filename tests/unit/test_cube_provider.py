@@ -5,7 +5,6 @@ from decision_layer.core.errors import (
 )
 from decision_layer.core.models import DatasetSpec, Filter, TimeScope
 from decision_layer.semantic.credentials import RequestCredentials
-from decision_layer.semantic.providers.cube import provider as provider_mod
 from decision_layer.semantic.providers.cube.catalog_mapper import map_meta
 from decision_layer.semantic.providers.cube.compiler import compile_spec
 from decision_layer.semantic.providers.cube.provider import CubeProvider
@@ -75,10 +74,9 @@ def test_compile_falls_back_to_base_cubes(cube_meta):
     assert c.view is None and c.query["dimensions"] == ["ecom_seller.join_dt"]
 
 
-async def test_entity_grain_pages_in_order(cube_meta, monkeypatch):
-    monkeypatch.setattr(provider_mod, "PAGE_SIZE", 10)
+async def test_entity_grain_pages_in_order(cube_meta):
     client = FakeClient(cube_meta, rows_total=25)
-    p = CubeProvider(client, "local")
+    p = CubeProvider(client, "local", page_size=10)
     spec = DatasetSpec(grain="entity", entity=ref("ecom_order.order_id"), measures=[ref("ecom_order.return_rate")],
                        dimensions=[ref("ecom_order.channel")])
     ds = await p.execute(spec, CREDS, with_sql=True)
@@ -91,8 +89,7 @@ async def test_entity_grain_pages_in_order(cube_meta, monkeypatch):
     assert ds.provenance[0].compiled_sql == "SELECT 1"
 
 
-async def test_retrieval_evidence_distinguishes_short_page_from_limit(cube_meta, monkeypatch):
-    monkeypatch.setattr(provider_mod, "PAGE_SIZE", 10)
+async def test_retrieval_evidence_distinguishes_short_page_from_limit(cube_meta):
     spec = DatasetSpec(grain="aggregate", measures=[ref("ecom_order.count")],
                        dimensions=[ref("ecom_order.seller_id")], limit_rows=10)
     short = await CubeProvider(FakeClient(cube_meta, rows_total=4), "local").execute(spec, CREDS)
@@ -111,9 +108,8 @@ async def test_missing_page_is_not_evidence_of_complete_empty_data(cube_meta):
         await provider.execute(DatasetSpec(grain="aggregate", measures=[ref("ecom_order.count")]), CREDS)
 
 
-async def test_aggregate_overflow_fails_closed(cube_meta, monkeypatch):
-    monkeypatch.setattr(provider_mod, "PAGE_SIZE", 10)
-    p = CubeProvider(FakeClient(cube_meta, rows_total=50), "local")
+async def test_aggregate_overflow_fails_closed(cube_meta):
+    p = CubeProvider(FakeClient(cube_meta, rows_total=50), "local", page_size=10)
     with pytest.raises(DatasetTooLarge):
         await p.execute(DatasetSpec(grain="aggregate", measures=[ref("ecom_order.count")],
                                     dimensions=[ref("ecom_order.seller_id")]), CREDS)
@@ -176,3 +172,63 @@ def test_non_object_response_is_provider_error(body):
 
     with pytest.raises(ProviderError):
         CubeClient._body(httpx.Response(200, content=json.dumps(body)), "/meta")
+
+@pytest.mark.parametrize("limit", [None, 1001])
+async def test_cube_query_limit_short_page(cube_meta, limit):
+    client = FakeClient(cube_meta, rows_total=2)
+    provider = CubeProvider(client, "local", page_size=1000)
+    spec = DatasetSpec(grain="aggregate", measures=[ref("ecom_order.count")], limit_rows=limit)
+    dataset = await provider.execute(spec, CREDS)
+    assert provider.capabilities().max_rows_per_query == 1000
+    assert [(q["limit"], q["offset"]) for q in client.loads] == [(1000, 0)]
+    assert len(dataset.rows) == 2 and dataset.provenance[0].retrieval_complete is True
+
+
+async def test_cube_query_limit_retrieves_one_overflow_probe(cube_meta):
+    client = FakeClient(cube_meta, rows_total=1002)
+    provider = CubeProvider(client, "local", page_size=1000)
+    spec = DatasetSpec(grain="aggregate", measures=[ref("ecom_order.count")], limit_rows=1001)
+    dataset = await provider.execute(spec, CREDS)
+    assert [(q["limit"], q["offset"]) for q in client.loads] == [(1000, 0), (1, 1000)]
+    assert len(dataset.rows) == 1001 > 1000
+    assert dataset.provenance[0].retrieval_complete is False
+
+
+@pytest.mark.parametrize("rows", [2, 1001])
+async def test_method_materialization_respects_per_query_and_total_bounds(cube_meta, rows):
+    from types import SimpleNamespace
+
+    from decision_layer.core.models import ExecutionPolicy
+    from decision_layer.methods.context import Refused
+    from decision_layer.methods.data import request_data
+
+    client = FakeClient(cube_meta, rows_total=rows)
+    provider = CubeProvider(client, "local", page_size=1000)
+    catalog = await provider.discover(CREDS)
+
+    async def dataset(spec, *, with_sql, label):
+        assert spec.limit_rows == 1001
+        return await provider.execute(spec, CREDS, with_sql=with_sql)
+
+    ctx = SimpleNamespace(provider=provider, scope=SimpleNamespace(date_range=None, time_dimension=None, filters=[]),
+                          dataset=dataset, obj=catalog.get, execution_policy=ExecutionPolicy(max_result_rows=1000))
+    inputs = {"measures": {"count": ref("ecom_order.count")}}
+    if rows == 2:
+        data = await request_data(ctx, **inputs)
+        assert len(data.records()) == 2 and data.dataset.provenance[0].retrieval_complete is True
+        assert [(q["limit"], q["offset"]) for q in client.loads] == [(1000, 0)]
+    else:
+        with pytest.raises(Refused, match="complete-extraction bound"):
+            await request_data(ctx, **inputs)
+        assert [(q["limit"], q["offset"]) for q in client.loads] == [(1000, 0), (1, 1000)]
+
+
+@pytest.mark.parametrize("size", [0, -1])
+def test_invalid_cube_page_sizes(cube_meta, monkeypatch, size):
+    from decision_layer.settings import Settings
+
+    with pytest.raises(ValueError, match="page_size must be at least 1"):
+        CubeProvider(FakeClient(cube_meta), "local", page_size=size)
+    monkeypatch.setenv("DL_CUBE_MAX_ROWS_PER_QUERY", str(size))
+    with pytest.raises(ValueError, match="DL_CUBE_MAX_ROWS_PER_QUERY must be at least 1"):
+        Settings()

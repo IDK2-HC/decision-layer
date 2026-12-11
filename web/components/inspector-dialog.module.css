@@ -31,3 +31,9 @@
 @media (prefers-reduced-motion:no-preference) { .dialog.sheet[open] { animation:sheet-in .18s ease-out; } }
 @keyframes sheet-in { from { transform:translateX(24px); opacity:.6; } to { transform:none; opacity:1; } }
 @media(max-width:700px) { .dialog.sheet { width:100vw; } .sheet .body { padding:18px; } }
+
+.dialog.connect{width:min(720px,calc(100vw - 40px));max-height:calc(100dvh - 64px)}
+.connect>header span{display:none}
+.connect h2{margin:0;font-size:19px}
+.connect .body{padding:18px 24px}
+@media(max-width:700px){.dialog.connect{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.connect .body{padding:16px}}

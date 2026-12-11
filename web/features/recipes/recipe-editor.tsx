@@ -8,6 +8,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Plus, Save, Search, Trash2, 
 import type { Space } from "@/lib/access";
 import type { SourceConfig } from "@/lib/api";
 import { InspectorDialog } from "@/components/inspector-dialog";
+import { MentionTextarea } from "@/components/mention-textarea";
 import { MethodDetails } from "@/features/methods/method-details";
 import { api, ApiError, type MethodManifest, type PlanStep, type Recipe, type RecipeCandidate, type RecipeCompileResult } from "@/lib/api";
 import { useApi, useCatalog } from "@/lib/hooks";
@@ -22,7 +23,7 @@ import { RecipeGraph } from "./recipe-graph";
 import { AnswerPanel } from "./recipe-periods";
 import { StepPanel } from "./step-panel";
 import { RecipePlanReview } from "./recipe-plan-review";
-import { contract, readableInstruction, resultSources } from "./wiring";
+import { catalogMentionChoices, contract, readableInstruction, resultSources } from "./wiring";
 import { RecipeNotes } from "./recipe-notes";
 import { withoutStep } from "./step-order";
 
@@ -59,6 +60,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
   const t = useT();
   const router = useRouter();
   const { objects, byRef, loaded: catalogReady, error: catalogError } = useCatalog();
+  const mentionChoices = useMemo(() => catalogMentionChoices(objects.filter(object => object.public !== false)), [objects]);
   const { data: allMethods, error: methodsError, reload: reloadMethods } = useApi<MethodManifest[]>("/methods");
   const methods = useMemo(() => (allMethods ?? initialMethods)?.filter(method => method.implementation !== "skill" || method.agent_executable), [allMethods, initialMethods]);
   const { data: source } = useApi<SourceConfig>("/sources/current");
@@ -314,9 +316,10 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
           {recipe.semantic_scope.catalog_selections?.map(pick=><p className={s.nodeStatus} key={pick.ref+pick.model}>{pick.title} · {pick.model}</p>)}
             <label data-recipe-field="title">{t("Title")}<input maxLength={60} value={recipe.title ?? ""} placeholder={t("e.g. Weekly sales review")} onChange={e => change({ ...recipe, title: e.target.value })} />
               </label>
-            <label data-recipe-field="description">{t("Description")}<textarea rows={2} maxLength={600} value={recipe.description} placeholder={t("e.g. Compare weekly sales and identify the categories that changed most.")}
-              onChange={e => change({ ...recipe, description: e.target.value, routing: { ...recipe.routing, objective: !recipe.origin_runs?.length && recipe.routing.objective === recipe.description ? "" : recipe.routing.objective } })} />
-              <small className={s.nodeStatus}>{t("Describe the recurring question this procedure answers.")}</small></label>
+            <div data-recipe-field="description"><label htmlFor="recipe-description">{t("Description")}</label>
+              <MentionTextarea id="recipe-description" label={t("Description")} rows={2} maxLength={600} value={recipe.description} objects={mentionChoices} placeholder={t("e.g. Compare weekly sales and identify the categories that changed most.")}
+                onChange={description => change({ ...recipe, description, routing: { ...recipe.routing, objective: !recipe.origin_runs?.length && recipe.routing.objective === recipe.description ? "" : recipe.routing.objective } })} />
+              <small className={s.nodeStatus}>{t("Describe the recurring question this procedure answers.")}</small></div>
 
             {saved ? <p className={s.nodeStatus}>{t("Team")} · {spaces?.find(space => space.id === recipe.space)?.name ?? (recipe.space || t("Organization-wide Recipes"))}</p>
             : teams && (teams.length > 0 || orgWideTools > 0) && <label data-recipe-field="space">{t("Team")}<select disabled={recipe.steps.length > 0} title={recipe.steps.length ? t("The team follows the tools in this procedure.") : undefined} aria-label={t("Recipe team")} value={recipe.space || ""} onChange={e => change({ ...recipe, space: e.target.value || null })}>

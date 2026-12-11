@@ -86,6 +86,7 @@ export interface DataInputContract {
 export type InputOrigin = "skill_frontmatter" | "skill_defaults" | "compiled_registration" | "plain_defaults" | "author_input_mapping";
 
 export interface MethodManifest {
+  input_origin?: InputOrigin;
   source_free?: boolean; result_ports?: Record<string,{type:string;path:string;label:string}>;
   space?: string | null;
   data_inputs?: Record<string, DataInputContract>;

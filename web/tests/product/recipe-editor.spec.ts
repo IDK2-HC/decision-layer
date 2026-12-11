@@ -46,7 +46,7 @@ test("save activates a new version, and conflicts preserve unsaved text", async 
   await expect(save).toBeDisabled();
   await description.fill("편집 중이던 설명");
   await save.click();
-  await expect(page.getByRole("alert")).toContainText("다른 사람이 먼저 저장했습니다.");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("다른 사람이 먼저 저장했습니다.");
   await expect(description).toHaveValue("편집 중이던 설명");
   conflict = false;
   await save.click();
@@ -80,4 +80,49 @@ test("an unavailable pinned Method can be retried in the Recipe inspector", asyn
   await expect(inspector.getByRole("alert")).toHaveCount(0);
   await expect(inspector.getByRole("textbox", {name:"이 단계에서 할 일", exact:true})).toHaveValue("@지표 값 분석");
   expect(attempts).toBeGreaterThan(priorAttempts);
+});
+
+test("catalog suggestions open on @ and preserve Korean composition and the caret", async ({ page, context }) => {
+  await page.route("**/api/recipes/metric-review/edit", route => route.fulfill({ json: initial }));
+  await page.route("**/api/methods/query.trend?version=1.0.0", route => route.fulfill({ json: { ...method, version: "1.0.0" } }));
+  await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects: [
+    { ref: metric, kind: "measure", title: "지표 값", public: true },
+    { ref: "cube://local/observations/product", kind: "dimension", title: "상품", public: true },
+    { ref: "cube://local/private/secret", kind: "measure", title: "비공개", public: false },
+  ] } }));
+  await page.goto("recipes/metric-review/edit");
+  const description = page.getByRole("textbox", { name: "설명", exact: true });
+  await description.fill("");
+  await page.keyboard.insertText("@");
+  const suggestions = page.getByRole("listbox");
+  await expect(suggestions.getByRole("option")).toHaveCount(3);
+  await expect(suggestions.getByRole("option", { name: /모델.*observations/ })).toBeVisible();
+  await description.press("ArrowDown");
+  await expect(suggestions.getByRole("option", { name: /지표 값/ })).toHaveAttribute("aria-selected", "true");
+  await description.press("ArrowUp");
+  await description.press("Enter");
+  await expect(description).toHaveValue("@observations ");
+
+  await page.locator('.react-flow__node[data-id="step:0"]').click();
+  const instruction = page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true });
+  await instruction.fill("기존 끝");
+  await instruction.evaluate(node => (node as HTMLTextAreaElement).setSelectionRange(0, 0));
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
+  await cdp.send("Input.imeSetComposition", { text: "한글", selectionStart: 2, selectionEnd: 2 });
+  await instruction.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(suggestions).toHaveCount(0);
+  await cdp.send("Input.insertText", { text: "한글" });
+  await page.keyboard.insertText("@");
+  await expect(suggestions.getByRole("option")).toHaveCount(3);
+  await page.keyboard.insertText("상");
+  await expect(suggestions.getByRole("option")).toHaveCount(1);
+  await expect(suggestions.getByRole("option")).toContainText("상품");
+  await instruction.press("Tab");
+  await expect(instruction).toHaveValue("한글@상품 기존 끝");
+  expect(await instruction.evaluate(node => (node as HTMLTextAreaElement).selectionStart)).toBe("한글@상품 ".length);
+  await page.keyboard.insertText("@");
+  await expect(suggestions).toBeVisible();
+  await instruction.press("Escape");
+  await expect(suggestions).toHaveCount(0);
 });

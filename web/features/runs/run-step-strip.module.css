@@ -1,0 +1,13 @@
+.strip{display:flex;gap:10px;align-items:center;list-style:none;margin:0;padding:16px 20px;overflow-x:auto}
+.strip li{display:flex;align-items:center;gap:10px;flex:none}
+.arrow{color:var(--muted)}
+.strip .pill{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border:1px dashed var(--dl-border-strong);border-radius:999px;background:var(--dl-code-bg);font-size:12px;white-space:nowrap;color:var(--text)}
+.strip button:not(.pill){display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:center;min-width:220px;max-width:340px;min-height:60px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);text-align:left}
+.strip button small,.strip button strong{display:block;overflow:hidden;text-overflow:ellipsis}
+.strip button small{font-size:12px}
+.strip button[data-status="failed"]{border-color:var(--dl-action-line);background:var(--dl-action-soft);color:var(--dl-action-text)}
+.strip button[data-status="success"]{border-color:var(--dl-ok-line);color:var(--dl-ok-text)}
+.strip button[data-status="refused"],.strip button[data-status="needs_input"]{border-color:var(--dl-warn-line);background:var(--dl-warn-bg);color:var(--dl-warn-text)}
+.strip button[data-status="waiting"]{border-color:var(--dl-ai-line);background:var(--dl-ai-bg);color:var(--dl-ai-text)}
+.strip button[data-status="skipped"]{border-style:dashed;color:var(--muted)}
+.strip button[aria-current="step"]{border-color:var(--dl-action);box-shadow:0 0 0 3px var(--dl-action-ring)}

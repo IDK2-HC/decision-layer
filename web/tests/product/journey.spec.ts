@@ -161,7 +161,11 @@ test("open a Recipe in an Agent and inspect an already recorded Run", async ({ p
   await expect(page).toHaveURL(/\/runs\/journey-run$/);
   await expect(page.locator("#run-step-detail").getByRole("heading", { name: "매출 추이" })).toBeVisible();
   await expect(page.getByRole("region", { name: "실행 그래프" })).toBeVisible();
-  await page.getByRole("tab", { name: /쿼리/ }).click();
-  await expect(page.getByText("SELECT revenue")).toBeVisible();
+  const evidence = page.getByRole("region", { name: "실행 쿼리 · SQL" });
+  await expect(evidence).toBeVisible();
+  await expect(evidence.getByText("SELECT revenue")).toBeHidden();
+  await evidence.locator("summary").filter({ hasText: /쿼리 1/ }).click();
+  await expect(evidence.getByRole("tab", { name: "시맨틱 레이어 요청", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(evidence.getByText("SELECT revenue")).toBeVisible();
   expect(executionRequests).toEqual([]);
 });

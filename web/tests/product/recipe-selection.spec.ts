@@ -48,7 +48,7 @@ test("the natural editor requires reconnecting a receiving instruction before de
   await expect(nodes).toHaveCount(3);
   await nodes.first().click();
   await page.getByRole("button", {name:"단계 삭제", exact:true}).click();
-  await expect(page.getByRole("alert")).toContainText("이전 결과를 참조하는 단계");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("이전 결과를 참조하는 단계");
   await expect(nodes).toHaveCount(3);
 });
 

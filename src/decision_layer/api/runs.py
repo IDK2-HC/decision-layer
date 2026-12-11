@@ -131,10 +131,11 @@ def create_router(settings, provider, recipes, engine):
         run, query = await engine.skill_query(creds, caller, run_id, step_id, req, wait=waited(settings, wait))
         return query if query is not None else accepted(run)
 
-    @router.post("/runs/{run_id}/steps/{step_id}:finish", dependencies=[Depends(require_agent_execution)], response_model=Run)
+    @router.post("/runs/{run_id}/steps/{step_id}:finish", dependencies=[Depends(require_agent_execution)], response_model=RunResponse)
     async def finish_skill(run_id: str, step_id: str, req: SkillFinishRequest, creds: Creds, caller: Caller, wait: float | None = None):
         run = await engine.finish_skill(creds, caller, run_id, step_id, req, wait=waited(settings, wait))
-        return JSONResponse(status_code=202, content=run.model_dump(mode="json")) if run.running else run
+        result = run_response(run)
+        return JSONResponse(status_code=202, content=result.model_dump(mode="json")) if run.running else result
 
     @router.post("/runs/{run_id}:complete", dependencies=[Depends(require_agent_execution)], response_model=RunResponse)
     async def run_complete(run_id: str, req: RunCompleteRequest, caller: Caller) -> RunResponse:

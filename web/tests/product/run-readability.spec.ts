@@ -43,7 +43,7 @@ test("result table paginates and preserves interpretation notes outside the resu
   await page.route("**/api/runs/readability", route => route.fulfill({ json: run }));
   await page.goto("/runs/readability");
   await expect(page.getByText("분석 완료", { exact: true })).toHaveCount(0);
-  await expect(page.getByText(result.warnings[0])).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "확인이 필요한 항목" })).toContainText(result.warnings[0]);
   const table = page.getByRole("region", { name: "결과 데이터 표" });
   await expect(table.getByRole("row")).toHaveCount(13);
   await page.getByRole("button", { name: "다음 행", exact: true }).click();
@@ -51,8 +51,6 @@ test("result table paginates and preserves interpretation notes outside the resu
   await expect(table.getByRole("cell", { name: "2001-07-13", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("result-table.png"), fullPage: true });
-  await page.getByRole("tab", { name: "실행 검증" }).click();
-  await expect(page.getByText(result.warnings[0])).toBeVisible();
   await page.getByRole("tab", { name: "사용한 설정" }).click();
   await expect(page.getByRole("heading", { name: "실제 조회 기간" })).toBeVisible();
   await expect(page.getByText("2001-07-01 ~ 2001-07-25")).toBeVisible();

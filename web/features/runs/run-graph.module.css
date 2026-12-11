@@ -1,5 +1,5 @@
-.section { margin:28px 0 0; min-width:0; scroll-margin-top:145px; }
-.heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:12px; }
+.section { border:1px solid var(--line);border-radius:12px;background:var(--panel);min-width:0; overflow:hidden; scroll-margin-top:145px; }
+.heading { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px;padding:8px 20px;border-bottom:1px solid var(--line); }
 .heading h2 { margin:0; color:var(--text); font-size:15px; font-weight:650; }
 .heading > span,.legend,.list small { color:var(--muted); font-size:12px; }
 .legend,.legend span,.switch { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }

@@ -4,7 +4,9 @@ import { useState } from "react";
 import { Pencil } from "lucide-react";
 import { InspectorDialog } from "@/components/inspector-dialog";
 import { api, type Run } from "@/lib/api";
-import { useT } from "@/lib/i18n";
+import { useT, type Translate } from "@/lib/i18n";
+import { recipeTitle } from "@/lib/recipe-title";
+import { unescapeMd } from "@/lib/question-format";
 import s from "./run-title.module.css";
 
 export function runTitleText(run: Run) {
@@ -14,6 +16,16 @@ export function runTitleText(run: Run) {
   const normalized = question?.replace(/\s+/g, " ");
   if (!title || title === normalized || (!run.title_revision && title.endsWith("…") && normalized?.startsWith(title.slice(0, -1)))) return question || title;
   return title;
+}
+
+export function runHeadingText(run: Run, t: Translate) {
+  const question = run.plan.question?.trim() ?? "";
+  const title = runTitleText(run);
+  if (title && title !== question) return title;
+  if (question && !/[\r\n]/.test(question) && question.length <= 80) return question;
+  if (run.recipe_snapshot) return t("{name} run", { name: recipeTitle(run.recipe_snapshot, 74) });
+  const first = unescapeMd(question.split(/\r?\n/, 1)[0].replace(/[`*]/g, ""));
+  return first.length > 80 ? first.slice(0, 79) + "…" : first || t("Analysis result");
 }
 
 export function RunTitle({ run, mine, onSaved }: { run: Run; mine: boolean; onSaved: () => void }) {
@@ -38,7 +50,7 @@ export function RunTitle({ run, mine, onSaved }: { run: Run; mine: boolean; onSa
   }
 
   return <>
-    <div className={s.heading}><h1>{runTitleText(run) || t("Analysis result")}</h1>{mine && <button type="button" className={s.edit} disabled={!!run.running} aria-label={t("Edit analysis title")} title={t("Edit analysis title")}
+    <div className={s.heading}><h1>{runHeadingText(run, t)}</h1>{mine && <button type="button" className={s.edit} disabled={!!run.running} aria-label={t("Edit analysis title")} title={t("Edit analysis title")}
       onClick={() => { setTitle(run.title || ""); setRevision(run.title_revision ?? 0); setError(""); setEditing(true); }}><Pencil size={16} /></button>}</div>
     <InspectorDialog title={t("Edit analysis title")} size="compact" open={editing} onClose={() => setEditing(false)}>
       <form onSubmit={save} className={s.form}>

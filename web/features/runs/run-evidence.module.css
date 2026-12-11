@@ -65,3 +65,92 @@
 .inputTables + .otherFields { margin-top: 14px; }
 .fieldsHeading { display: flex; gap: 4px 12px; justify-content: space-between; flex-wrap: wrap; align-items: baseline }
 .fieldsHeading a { color: var(--link); font-size: 12px; font-weight: 600 }
+
+.flatQueries { min-width: 0; }
+.flatRow:first-child { border-top: 0; }
+.flatRow[open] > summary {
+  background: var(--dl-code-bg);
+  border-bottom: 1px solid var(--dl-border);
+}
+.flatQueries .flatRow > div { padding: 0; }
+.queryBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--dl-border);
+  background: var(--dl-surface);
+}
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--dl-border);
+  border-radius: 8px;
+  background: var(--dl-canvas);
+}
+.segmented button[role="tab"] {
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dl-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s, color .15s;
+}
+.segmented button[role="tab"]:hover { color: var(--dl-ink); }
+.segmented button[role="tab"][aria-selected="true"] {
+  background: var(--dl-surface);
+  color: var(--dl-ink);
+  font-weight: 650;
+  box-shadow: 0 1px 2px #18181b0d;
+}
+.segmented button[role="tab"]:focus-visible,
+.copyBtn:focus-visible {
+  outline: 2px solid var(--dl-action);
+  outline-offset: 2px;
+}
+.copyBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--dl-border);
+  border-radius: 6px;
+  background: var(--dl-surface);
+  color: var(--dl-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.copyBtn:hover:not(:disabled) { background: var(--dl-hover); border-color: var(--dl-border-strong); }
+.copyBtn:disabled { opacity: .5; cursor: not-allowed; }
+.queryPanel { padding: 14px 20px 16px; min-width: 0; background: var(--dl-surface); }
+.queryPre {
+  max-width: 100%;
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--dl-border);
+  border-radius: 8px;
+  background: var(--dl-code-bg);
+  color: var(--dl-ink);
+  font: 12px/1.65 ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-ligatures: none;
+  white-space: pre;
+  tab-size: 2;
+}
+.queryPanel .missingSql { margin: 0; padding: 0; }
+@media (prefers-reduced-motion: reduce) { .segmented button[role="tab"] { transition: none; } }
+.queryCode pre{max-height:320px;overflow:auto;font:12px/1.65 ui-monospace,Menlo,monospace;font-variant-ligatures:none;white-space:pre;tab-size:2}

@@ -24,10 +24,10 @@ test("detail shows the executed Recipe version and link even if its current defi
   await page.route("**/api/methods", route => route.fulfill({ json: [] }));
   await page.route("**/api/runs/recipe-run", route => route.fulfill({ json: recipeRun }));
   await page.goto("/runs/recipe-run");
-  const procedure = page.getByLabel("사용한 분석 절차");
-  await expect(procedure).toContainText("Recipe로 실행");
-  await expect(procedure).toContainText("실행 당시 버전 1.2.0");
-  await expect(procedure.getByRole("link")).toHaveAttribute("href", `${uiPrefix}/recipes/${encodeURIComponent(recipeRun.recipe_snapshot.name)}`);
+  const procedure = page.getByLabel("질문과 실행 정보");
+  await expect(procedure.getByText("Recipe", { exact: true })).toBeVisible();
+  await expect(procedure.getByText("v1.2.0", { exact: true })).toBeVisible();
+  await expect(procedure.getByRole("link", { name: recipeRun.recipe_snapshot.name })).toHaveAttribute("href", `${uiPrefix}/recipes/${encodeURIComponent(recipeRun.recipe_snapshot.name)}`);
   await page.screenshot({ path: testInfo.outputPath("recipe-execution.png"), fullPage: true });
 });
 

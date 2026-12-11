@@ -38,7 +38,11 @@ const recipe = {
 const veryLongSql = "SELECT sum(receipts) FROM transaction_data WHERE " + "transaction_date >= $1 AND ".repeat(40) + "transaction_date <= $2";
 const result = {
   status: "success", primary: { type: "table", title: "조회 결과", data: [{ receipts: 42 }] }, artifacts: [], validation: [], warnings: [],
-  provenance: { semantic_refs: [metric], queries: [{ provider: "cube", instance: "poc", native_query: { measures: ["transactions.receipts"], _view: "transactions" }, compiled_sql: veryLongSql, rows: 1, elapsed_ms: 12 }] },
+  provenance: { semantic_refs: [metric], queries: [
+    { provider: "cube", instance: "poc", native_query: { measures: ["transactions.receipts"], _view: "transactions" }, compiled_sql: veryLongSql, rows: 1, elapsed_ms: 12 },
+    { provider: "cube", instance: "poc", native_query: { dimensions: ["transactions.date"] }, compiled_sql: "SELECT transaction_date", rows: 2, elapsed_ms: 14 },
+    { provider: "cube", instance: "poc", native_query: { dimensions: ["transactions.product"] }, compiled_sql: null, rows: 0, elapsed_ms: 8 },
+  ] },
 };
 const run = {
   id: "layout-audit", origin: "mcp", status: "completed", created_at: "2026-11-03T00:00:00Z", title: "주간 거래 수취액 조회",
@@ -162,7 +166,7 @@ const pages: AuditPage[] = [
       expect(fraction).toBeGreaterThan(0.7);
     }
   } },
-  { label: "Run detail", path: "/runs/layout-audit", heading: run.title, verify: async page => { await expect(page.getByRole("tab", { name: "쿼리 1개" })).toBeVisible(); } },
+  { label: "Run detail", path: "/runs/layout-audit", heading: run.title, verify: async page => { await expect(page.getByRole("region", { name: "실행 쿼리 · SQL" })).toBeVisible(); } },
   { label: "Source settings", path: "/sources", heading: "시맨틱 레이어 연결" },
   { label: "Team access", path: "/access", heading: "팀 및 권한" },
 ];
@@ -188,37 +192,86 @@ for (const { label, path, heading, verify } of pages) {
 
 test("query and SQL headings share padded alignment and code scrolls locally", async ({ page }, info) => {
   await page.goto("/runs/layout-audit");
-  await page.getByRole("tab", { name: "쿼리 1개" }).click();
-  const evidence = page.getByRole("region", { name: "기록된 조회 근거" });
-  for (const title of ["Cube 쿼리", "컴파일 SQL"]) {
-    const block = evidence.getByRole("region", { name: title, exact: true });
-    const geometry = await block.evaluate(element => {
-      const block = element.getBoundingClientRect();
-      const card = element.parentElement!.getBoundingClientRect();
-      const heading = element.querySelector("h4")!.getBoundingClientRect();
-      const code = element.querySelector("pre")!.getBoundingClientRect();
-      return { inset: heading.left - card.left, alignment: Math.abs(heading.left - code.left), contained: code.right <= block.right };
-    });
-    expect(geometry.inset).toBeGreaterThanOrEqual(16);
-    expect(geometry.alignment).toBeLessThan(1);
-    expect(geometry.contained).toBe(true);
-  }
+  const evidence = page.getByRole("region", { name: "실행 쿼리 · SQL" });
+  const rows = evidence.locator('details[class*="flatRow"]');
+  const requestTab = evidence.getByRole("tab", { name: "Cube 요청 (JSON)", exact: true });
+  const sqlTab = evidence.getByRole("tab", { name: "컴파일 SQL", exact: true });
+  const request = evidence.getByLabel("쿼리 1 원본 요청", { exact: true });
   const sql = evidence.getByLabel("컴파일 SQL 1", { exact: true });
-  expect(await sql.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  await expect(rows).toHaveCount(3);
+  await expect(rows.locator("summary")).toHaveText([/쿼리 1 · cube · poc/, /쿼리 2 · cube · poc/, /쿼리 3 · cube · poc/]);
+  await expect(evidence.locator("details[open], pre:visible")).toHaveCount(0);
+  await expect(request).toBeHidden();
+  await expect(sql).toBeHidden();
+  await rows.first().locator("summary").click();
+  await expect(evidence.locator("details[open]")).toHaveCount(1);
+  await expect(evidence.locator("details details")).toHaveCount(0);
+  await expect(evidence.locator('section[class*="queryCard"], section > header')).toHaveCount(0);
+  await expect(rows.first()).toHaveCSS("border-top-width", "0px");
+  await expect(requestTab).toHaveAttribute("aria-selected", "true");
+  await expect(request).toBeVisible();
+  await expect(sql).toBeHidden();
+  await sqlTab.click();
+  await expect(sqlTab).toHaveAttribute("aria-selected", "true");
+  await expect(sql).toBeVisible();
+  await expect(request).toBeHidden();
+  await expect(evidence.locator("pre:visible")).toHaveCount(1);
+  for (const [key, selected] of [["Home", requestTab], ["End", sqlTab], ["ArrowRight", requestTab], ["ArrowLeft", sqlTab]] as const) {
+    await page.keyboard.press(key);
+    await expect(selected).toBeFocused();
+    await expect(selected).toHaveAttribute("aria-selected", "true");
+  }
+  const geometry = await sql.evaluate(element => {
+    const row = element.closest("details")!;
+    const tabs = row.querySelector('[role="tablist"]')!.getBoundingClientRect();
+    const code = element.getBoundingClientRect();
+    const panel = element.parentElement!.getBoundingClientRect();
+    return {
+      inset: tabs.left - row.getBoundingClientRect().left, alignment: Math.abs(tabs.left - code.left),
+      contained: code.right <= panel.right, height: code.height, scrolls: element.scrollWidth > element.clientWidth,
+    };
+  });
+  expect(geometry.inset).toBeGreaterThanOrEqual(16);
+  expect(geometry.alignment).toBeLessThan(1);
+  expect(geometry.contained).toBe(true);
+  expect(geometry.height).toBeLessThanOrEqual(280);
+  expect(geometry.scrolls).toBe(true);
   await contained(page);
   await page.screenshot({ path: info.outputPath("query-evidence-insets.png"), fullPage: true });
+
+  await rows.first().locator("summary").click();
+  await rows.last().locator("summary").click();
+  await sqlTab.click();
+  await expect(evidence.getByRole("button", { name: "SQL 3 복사" })).toBeDisabled();
+  await expect(evidence.getByRole("tabpanel")).toContainText(/SQL/);
+  await expect(evidence.locator("pre:visible")).toHaveCount(0);
 });
 
 test("query copy reports success and SQL copy failures provide recovery", async ({ page }) => {
   await page.goto("/runs/layout-audit");
-  await page.getByRole("tab", { name: "쿼리 1개" }).click();
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { if (text.includes("_view")) throw new Error("Routing metadata leaked"); } } }));
+  const evidence = page.getByRole("region", { name: "실행 쿼리 · SQL" });
+  await evidence.locator("summary").filter({ hasText: /쿼리 1/ }).click();
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => {
+      const request = JSON.parse(text);
+      if ("_view" in request || request.measures?.[0] !== "transactions.receipts") throw new Error("Wrong request copied");
+    } },
+  }));
   await page.getByRole("button", { name: "쿼리 1 복사" }).click();
-  await expect(page.getByRole("status")).toHaveText("복사했습니다");
+  await expect(evidence.getByRole("status")).toHaveText("복사했습니다");
+  await evidence.getByRole("tab", { name: "컴파일 SQL", exact: true }).click();
+  await expect(evidence.getByRole("status")).toHaveCount(0);
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new Error("Clipboard unavailable"); } } }));
   await page.getByRole("button", { name: "SQL 1 복사" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "복사하지 못했습니다" })).toBeVisible();
-  await expect(page.getByLabel("컴파일 SQL 1", { exact: true })).toBeVisible();
+  await expect(evidence.getByRole("alert")).toContainText("복사하지 못했습니다");
+  await expect(evidence.getByLabel("컴파일 SQL 1", { exact: true })).toHaveText(veryLongSql);
+  await page.evaluate(expected => Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => { if (text !== expected) throw new Error("Wrong SQL copied"); } },
+  }), veryLongSql);
+  await page.getByRole("button", { name: "SQL 1 복사" }).click();
+  await expect(evidence.getByRole("status")).toHaveText("복사했습니다");
 });
 
 test("long account and project names do not displace navigation or dialog close", async ({ page }) => {
@@ -290,4 +343,12 @@ test("flow controls fit under the graph and can change its zoom", async ({ page 
   await toolbar.getByRole("button", { name: "축소" }).click();
   await expect.poll(() => viewport.evaluate(element => getComputedStyle(element).transform)).not.toBe(previousTransform);
   await toolbar.getByRole("button", { name: "전체 보기" }).click();
+  const canvas = page.locator('#run-analysis-path [class*="viewport"][data-flush]');
+  await expect(canvas).toHaveCSS("border-top-width", "0px");
+  await expect(canvas).toHaveCSS("border-radius", "0px");
+
+  await page.goto("/recipes/layout-audit/edit");
+  const editorCanvas = page.locator('[class*="flow-graph"][class*="viewport"]');
+  await expect(editorCanvas).toHaveCSS("border-top-width", "1px");
+  await expect(editorCanvas).toHaveCSS("border-radius", "12px");
 });

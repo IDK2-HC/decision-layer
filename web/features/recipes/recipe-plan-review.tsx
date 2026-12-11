@@ -6,6 +6,7 @@ import type { Recipe, RecipeCompileResult } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { describePeriod } from "./recipe-periods";
 import { CubeLink, cubeCatalogHref } from "@/components/cube-link";
+import { Disclosure } from "@/components/disclosure";
 import s from "@/components/analysis-canvas.module.css";
 import styles from "./recipe-plan-review.module.css";
 
@@ -62,9 +63,9 @@ export function RecipePlanReview({ recipe, result, compiling, busy, error, title
         return <li key={step.id || index}><strong>{t("Step {number}", { number: index + 1 })} · {methodFor(step.method)}</strong>
           {!!fields.length && <span>{fields.map((ref, i) => <span key={ref}>{i ? " · " : ""}{fieldLink(ref)}</span>)}</span>}
           {!!periods.length && <span>{periods.map(value => describePeriod(value, t)).join(" · ")}</span>}
-          {!!planStep?.queries?.length && <details><summary>{t("Query scope by purpose")}</summary><ul>{planStep.queries.map((query, number) => <li key={`${query.purpose}:${number}`}>
+          {!!planStep?.queries?.length && <Disclosure variant="plain" summary={t("Query scope by purpose")}><ul>{planStep.queries.map((query, number) => <li key={`${query.purpose}:${number}`}>
             <strong>{query.purpose}</strong><span>{describePeriod(query.period, t)}{query.dimensions.map(ref => <span key={ref}> · {fieldLink(ref)}</span>)}{query.conditions ? ` · ${query.conditions}` : ""}</span>
-          </li>)}</ul></details>}
+          </li>)}</ul></Disclosure>}
         </li>;
       })}</ol>
     </>}

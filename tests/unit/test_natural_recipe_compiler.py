@@ -33,7 +33,7 @@ async def test_natural_compile_freezes_bindings_and_explains_filter_contaminatio
         engine.recipes.save(checked, None)
         verify_identity(engine.recipes.get(checked.name, include_drafts=True), engine.registry)
 
-        contaminated = "품목 전체 비교에도 제품코드 SKU-42 필터를 적용한다."
+        contaminated = "품목 전체 비교에도 제품코드 10720 필터를 적용한다."
         natural.steps[1] = natural.steps[1].model_copy(update={"purpose": contaminated})
         for locale, suggestion in (("en", "only to identify"), ("ko", "확인할 때만")):
             locale_token = set_locale(locale)
@@ -315,7 +315,9 @@ cubes:
     draft_models = models / ".draft"
     draft_models.mkdir()
     (draft_models / "sales.yml").write_text(model.read_text().replace("FROM products", "FROM draft_products"))
-    initial = build_model_manifest(models)
+    config = tmp_path / "cube-config.js"
+    config.write_text("module.exports = {};\n")
+    initial = build_model_manifest(models, configuration=[config])
     store = tmp_path / "recipes"
     store.mkdir()
     ref = "cube://local/order_fact/count"
@@ -326,6 +328,11 @@ cubes:
     (store / "orders@1.0.0.yaml").write_text(yaml.safe_dump(document))
     output = tmp_path / "candidate.json"
     args = ["release", str(models), "--recipes", str(store), "--output", str(output)]
+    monkeypatch.setattr(sys, "argv", [*args, "--require-recipe", "orders@1.0.0"])
+    assert main() == 2
+    assert not output.exists()
+    assert len(json.loads(capsys.readouterr().out)["affected"]) == 1
+    args += ["--config", str(config)]
     monkeypatch.setattr(sys, "argv", [*args, "--require-recipe", "orders@1.0.0"])
     model.write_text(model.read_text().replace("Products", "Products updated")
                      .replace("FROM events", "FROM other_events"))

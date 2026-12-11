@@ -150,10 +150,7 @@
 .runBrief .mutedValue { color:var(--muted); font-weight:400; }
 .runConclusion { display:grid; gap:5px; margin:0 0 14px; padding:12px 14px; border-left:3px solid var(--accent); background:var(--accent-soft); color:var(--text); font-size:13px; line-height:1.55; }
 .runConclusion strong { font-size:11px; }
-.runPage { background:var(--panel); min-height:100%; }
-.runOverview { padding:0 0 20px; margin:0 0 4px; border-bottom:1px solid var(--line); }
-.runOverview .heading { align-items:flex-start; margin-bottom:18px; }
-.runOverview .runScope { margin-bottom:18px; }
+.runPage { display:grid;gap:24px;align-content:start;background:var(--panel);min-height:100%; }
 .runPage .heading h1 { max-width:940px; font-size:24px; line-height:1.5; font-weight:650; word-break:keep-all; overflow-wrap:anywhere; }
 .runPage .eyebrow { font-size:11px; font-weight:400; }
 .runPage .badge { padding:2px 8px; border-radius:999px; color:var(--ok); background:#ecf6f0; font-weight:600; }
@@ -181,7 +178,7 @@
 .runDraftActions .runPrimary { display:inline-flex; align-items:center; justify-content:center; gap:8px; width:auto; margin:0; min-height:40px; padding:0 16px; text-decoration:none; }
 .runEditLink { display:inline-flex; gap:6px; align-items:center; color:var(--link); font-size:12px; text-decoration:none; padding:8px 0; }
 .runActionNote { flex-basis:100%; }
-.runTabPanel { min-height:180px; padding-top:24px; }
+.runTabPanel { min-width:0; padding:16px 20px 20px; }
 .runFindings { list-style:none; margin:0; padding:0; display:grid; gap:20px; max-width:900px; }
 .runFindings li { display:grid; grid-template-columns:24px minmax(0,1fr); gap:12px; }
 .runFindingNumber { display:grid; place-items:center; align-self:start; width:24px; height:24px; background:var(--panel); border-radius:4px; color:var(--muted); font-size:12px; font-weight:600; }
@@ -193,15 +190,14 @@
 .runOriginalButton { display:inline-flex; align-items:center; gap:7px; margin-top:18px; padding:0; border:0; background:transparent; color:var(--link); font-size:12px; cursor:pointer; }
 .runOriginalText { max-height:65vh; overflow:auto; margin:20px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.9; }
 .runLimitations { margin-top:28px; padding:0 0 0 14px; border-left:2px solid var(--line); max-width:900px; color:var(--muted); }
-.runLimitations h3,.runChecks h3,.runTechnical h3 { margin:0 0 12px; font-size:13px; font-weight:600; }
+.runLimitations h3,.runTechnical h3 { margin:0 0 12px; font-size:13px; font-weight:600; }
 .runLimitations ul { margin:0; padding-left:18px; font-size:13px; line-height:1.8; }
 .runStepDetail { scroll-margin-top:90px; }
-@media(max-width:700px) { .runPage .runAnswer { padding:18px 16px; } .runPage .runAnswer>p { font-size:16px; } .runOverview .heading { flex-wrap:wrap; gap:12px; } }
-.runChecks { margin-bottom:28px; }
-.runChecks ul { list-style:none; padding:0; margin:0; display:grid; gap:12px; }
-.runChecks li { display:flex; align-items:baseline; gap:12px; font-size:13px; }
-.runChecks li>span { color:var(--muted); white-space:nowrap; }
-.runChecks p { margin:0; line-height:1.7; }
+@media(max-width:700px) { .runPage .runAnswer { padding:18px 16px; } .runPage .runAnswer>p { font-size:16px; } }
+.passedChecksWithResults { margin-bottom:16px; }
+.passedChecksList { list-style:none; margin:0; padding:0; display:grid; gap:8px; font-size:13px; }
+.passedChecksList li { display:flex; align-items:flex-start; gap:8px; line-height:1.55; color:var(--dl-ink); }
+.passedChecksList svg { flex:none; margin-top:3px; color:var(--dl-ok-text); }
 .runTabPanel :global(.artifact) { margin:0 0 32px; padding:0; border:0; }
 .runTabPanel :global(.artifact h4) { margin:0 0 16px; font-size:14px; }
 .runTabPanel :global(.kv) { max-width:760px; font-size:13px; line-height:1.7; }
@@ -213,7 +209,7 @@
 .runFilterSummary { margin-top:24px; font-size:13px; }.runFilterSummary p { color:var(--muted); }
 .spinning { animation:run-spin 1s linear infinite; }@keyframes run-spin { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) { .spinning { animation:none; } }
-.runStepDetail { margin-top:32px; padding:0 0 28px; background:var(--panel); }
+.runStepDetail { margin-top:0; padding:0 0 28px; background:var(--panel); }
 .runStepDetail>span { color:var(--muted); font-size:12px; font-weight:500; }
 .runStepDetail h2 { margin:6px 0 9px; color:var(--text); font-size:17px; line-height:1.35; }
 .runPurpose { display:flex; align-items:baseline; gap:12px; margin:8px 0 0; font-size:13px; line-height:1.7; overflow-wrap:anywhere; }
@@ -381,9 +377,6 @@
 
 .runDraftActions .secondaryLink { display:inline-flex; align-items:center; gap:6px; min-height:40px; padding:0 12px; background:transparent; color:var(--muted); font-size:12px; }
 
-.runQuestion { margin:0 0 28px; padding:16px 20px; border-left:3px solid var(--line); background:#fafafa; }
-.runQuestion h2 { margin:0 0 8px; font-size:12px; color:var(--muted); font-weight:600; }
-.runQuestion p { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; line-height:1.75; }
 
 .runStepDetail{scroll-margin-top:145px}
 
@@ -392,14 +385,10 @@
 .recipeInspector button.graphEdit { display:inline-flex; align-items:center; border:1px solid var(--line); border-radius:6px; padding:6px 10px; margin:10px 10px 0 0; color:var(--text); background:var(--panel); font-size:12px; cursor:pointer }
 .recipeInspector dd { margin:3px 0 10px; color:var(--muted); font-size:12px; line-height:1.5 }
 
-.runOverview .heading { margin:7px 0 10px; }
-.runPage .runOverview h1 { font-size:clamp(18px, 1.6vw, 23px); line-height:1.45; text-wrap:pretty; }
 .runMeta,.runScopeLine { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; color:var(--muted); font-size:12px; }
 .runScopeLine strong { color:var(--text); font-weight:600; }
 .runMeta .badge { padding:2px 7px; }
 .runScopeLine > span { font-variant-numeric:tabular-nums; }
-.runOverview { padding-bottom:14px; }
-.runPage .runQuestion { padding:0; border:0; background:transparent; margin-bottom:16px; }
 
 .recipeRunCard h2 { margin: 0; font-size: 14px; font-weight: 650 }
 .recipeRunCard > p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55 }
@@ -418,7 +407,7 @@
   .recipeRow > .libraryArrow { grid-row:1 / 3; justify-self:end; }
 }
 
-.runWorkspace { display: grid; grid-template-columns: minmax(0,1fr); min-width: 0; gap: 18px; }
+.runWorkspace { display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:24px; }
 .runWorkspace > * { min-width: 0; }
 @media(min-width:1280px) {
   .runWorkspace[data-graph] { grid-template-columns: minmax(0,2fr) minmax(0,3fr); align-items: start; }
@@ -427,3 +416,4 @@
 
 .runHeading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; min-width:0; margin:7px 0 10px; }
 .runHeading > div { min-width:0; }
+\n.runStepHeading{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.runStepHeading h2{overflow-wrap:anywhere}

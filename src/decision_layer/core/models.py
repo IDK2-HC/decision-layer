@@ -946,6 +946,7 @@ class Run(BaseModel):
     skill_preview_limit: int | None = None
     interactive: bool = False
     preview: bool = False                           # unsaved Recipe snapshot, executed through the same engine
+    draft_trial: bool = False                       # full compiled draft preview started by authenticated MCP
     steps: list[StepRecord] = Field(default_factory=list)
     caller: CallerInfo = Field(default_factory=CallerInfo)      # the owner
     shared_with: list[str] = Field(default_factory=list)        # subjects with read access ("*": any caller)

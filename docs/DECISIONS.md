@@ -62,6 +62,12 @@ server-side execution. Run provenance does not grant execution privileges.
 The isolated worker receives bounded inputs and returns the calculation result
 through the same execution engine.
 
+Authenticated MCP may compile and trial an unsaved pipeline of registered
+Methods on confirmed dates. A first save may link a completed, caller-owned
+draft trial in the Recipe audit history after matching the compiled plan and
+recorded scope and checking every step and required validation. Linking
+evidence does not execute another Run. Web and direct REST still cannot execute.
+
 ## ADR-175 — One file-based Method authoring contract
 
 A Python Method is `SKILL.md` plus `method.py` with an ordinary `analyze(...)`

@@ -31,7 +31,6 @@ test("waiting Skill refreshes recorded failures without offering premature compl
   await page.goto("runs/skill-runtime");
   await expect(page.getByRole("heading", { name: "1단계가 AI를 기다리고 있어요" })).toBeVisible();
   await expect(page.locator("main details")).toHaveCount(0);
-  await page.getByRole("tab", {name:"쿼리 0개"}).click();
   await expect(page.getByText("아직 실행한 쿼리가 없습니다.", { exact: false })).toBeVisible();
   await expect(page.getByRole("button", { name: "결론 저장하고 완료" })).toHaveCount(0);
   queries = [{ id: "wrong_period", purpose: "기간 거부 기록 확인", status: "failed", started_at: stamp,
@@ -108,12 +107,18 @@ test("routine notices stay off the working view while raw evidence remains avail
   Object.assign(finished.steps[0], { result: { ...queryResult, warnings: ["Skill adherence, peer suitability, source completeness and causal assumptions are not verified. Only recorded query checks executed."] } });
   await page.route("**/api/runs/skill-runtime", route => route.fulfill({ json: finished }));
   await page.goto("runs/skill-runtime");
-  await page.getByRole("tab", { name: "쿼리 1개" }).click();
+  await expect(page.getByRole("region", { name: "실행 쿼리 · SQL" })).toBeVisible();
   const inspector = page.getByRole("region", { name: "조회 상세" });
-  await expect(inspector.getByRole("heading", { name: "Cube 쿼리", exact: true })).toBeVisible();
-  await expect(inspector.getByRole("heading", { name: "컴파일 SQL", exact: true })).toBeVisible();
-  await expect(inspector.getByRole("region", { name: "기록된 조회 근거" }).locator("pre").filter({ hasText: "SELECT sum" })).toContainText("$1");
+  const evidence = inspector.getByRole("region", { name: "기록된 조회 근거" });
+  await expect(evidence).toHaveCSS("border-top-width", "1px");
+  await expect(evidence.locator('details[class*="flatRow"]:first-child')).toHaveCSS("border-top-width", "0px");
+  await expect(evidence.locator("pre:visible")).toHaveCount(0);
+  await evidence.locator("summary").filter({ hasText: /쿼리 1/ }).click();
+  await expect(inspector.getByRole("tab", { name: "Cube 요청 (JSON)" })).toHaveAttribute("aria-selected", "true");
+  await expect(inspector.getByLabel("쿼리 1 원본 요청")).toBeVisible();
   await expect(inspector.getByLabel("쿼리 1 원본 요청")).not.toContainText("_view");
+  await inspector.getByRole("tab", { name: "컴파일 SQL", exact: true }).click();
+  await expect(evidence.locator("pre").filter({ hasText: "SELECT sum" })).toContainText("$1");
   await expect(inspector.getByText(warning, { exact: true })).not.toBeVisible();
   await expect(inspector.getByText(validation.message, { exact: true })).not.toBeVisible();
   await expect(inspector.getByRole("heading", { name: "조회 검사" })).toHaveCount(0);
@@ -148,9 +153,9 @@ for (const language of ["en", "ko"] as const) {
     finished.steps[0].skill.status = "completed";
     await page.route("**/api/runs/skill-runtime", route => route.fulfill({ json: finished }));
     await page.goto("runs/skill-runtime");
-    await expect(page.getByRole("tab", { name: "실행 검증", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "확인이 필요한 항목", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "검증·추가 결과 1개" })).toHaveCount(0);
-    await page.getByRole("tab", { name: "쿼리 1개" }).click();
+    await expect(page.getByRole("region", { name: "실행 쿼리 · SQL" })).toBeVisible();
     const inspector = page.getByRole("region", { name: "조회 상세" });
     await expect(inspector.getByText("일부 거래일 데이터가 누락됐습니다.", { exact: true })).toBeVisible();
     await expect(inspector.locator("p").filter({ hasText: "마지막 거래일을 확인하세요." })).toBeVisible();

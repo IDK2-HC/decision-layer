@@ -24,7 +24,10 @@ class CubeProvider:
     name = "cube"
     identity_mode = "jwt_claims"
 
-    def __init__(self, client: CubeClient, instance: str) -> None:
+    def __init__(self, client: CubeClient, instance: str, *, page_size: int = PAGE_SIZE) -> None:
+        if page_size < 1:
+            raise ValueError("page_size must be at least 1")
+        self.page_size = page_size
         self.client = client
         self.instance = instance
         # catalog per caller: /meta is already filtered by the caller's access rules
@@ -32,7 +35,7 @@ class CubeProvider:
 
     def capabilities(self) -> ProviderCapabilities:
         return ProviderCapabilities(aggregate_queries=True, entity_grain_queries=True, time_dimensions=True,
-                                    compiled_sql=True, hierarchies=True, max_rows_per_query=PAGE_SIZE)
+                                    compiled_sql=True, hierarchies=True, max_rows_per_query=self.page_size)
 
     async def _catalog(self, credentials: Credentials) -> tuple[SemanticCatalog, ViewIndex]:
         token = credentials.bearer()
@@ -89,14 +92,14 @@ class CubeProvider:
         compiled = compile_spec(spec, catalog, views)
         token = credentials.bearer()
 
-        limit = spec.limit_rows or (MAX_ENTITY_ROWS if spec.grain == "entity" else PAGE_SIZE)
+        limit = spec.limit_rows or (MAX_ENTITY_ROWS if spec.grain == "entity" else self.page_size)
         rows: list[list[Any]] = []
         started = time.monotonic()
         pages = 0
         offset = 0
         retrieval_complete = None
         while True:
-            page_size = min(PAGE_SIZE, limit - len(rows))
+            page_size = min(self.page_size, limit - len(rows))
             try:
                 body = await self.client.load({**compiled.query, "limit": page_size, "offset": offset}, token)
             except ProviderError as e:

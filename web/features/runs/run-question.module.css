@@ -1,0 +1,15 @@
+.card{border:1px solid var(--line);border-left:3px solid var(--dl-action);border-radius:12px;background:var(--dl-code-bg);min-width:0}
+.card header{min-height:40px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:4px 16px 4px 20px}
+.card header div{display:flex;gap:4px}
+.card h2{margin:0;font-size:13px;font-weight:650;color:var(--muted)}
+.card button{display:flex;align-items:center;gap:4px;padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:13px}
+.card button:hover{background:var(--hover)}
+.body{padding:4px 20px 16px;font-size:14px;line-height:1.75;overflow-wrap:anywhere;word-break:keep-all}
+.body[data-collapsed]{max-height:7.5em;overflow:hidden;mask-image:linear-gradient(#000 70%,transparent)}
+.body p,.body ul,.body ol{margin:0 0 8px}
+.body ul,.body ol{padding-left:1.25em}
+.body li{margin:3px 0}
+.body li::marker{color:var(--muted)}
+.body code{font:12px/1.4 ui-monospace,Menlo,monospace;padding:1px 6px;border-radius:5px;background:var(--hover);border:1px solid var(--line);overflow-wrap:anywhere;word-break:break-word}
+.body strong{font-weight:650}
+.error{margin:0 20px;color:var(--dl-action-text)}

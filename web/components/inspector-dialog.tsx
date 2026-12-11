@@ -7,7 +7,7 @@ import styles from "./inspector-dialog.module.css";
 
 /** Secondary evidence stays in context without displacing the main workspace. */
 export function InspectorDialog({ title, open, onClose, children, size = "default" }: {
-  title: string; open: boolean; onClose: () => void; children: ReactNode; size?: "default" | "compact" | "wide" | "sheet";
+  title: string; open: boolean; onClose: () => void; children: ReactNode; size?: "default" | "compact" | "wide" | "sheet" | "connect";
 }) {
   const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);

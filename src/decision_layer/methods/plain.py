@@ -272,6 +272,7 @@ class PlainPythonMethod(Method):
             raise ValueError("A Python source bundle needs a Python registration.")
         self.manifest = registration.manifest.model_copy(deep=True)
         self.registration = registration
+        self.input_origin = registration.input_origin
         self.source = source
         self.skill_markdown = guide
         self.guide = python_skill_guide(

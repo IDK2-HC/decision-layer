@@ -1,6 +1,7 @@
 /* Compact flow: small cards, real-size text, quiet lines. */
 .frame { display: grid; gap: 8px; min-width: 0 }
 .viewport { min-width: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fbfbfc }
+.viewport[data-flush] { border: 0; border-radius: 0; background: var(--dl-code-bg, #fbfbfc); }
 .surface { position: relative; min-width: 0; height: clamp(300px, 60dvh, 570px); overflow: hidden }
 .surface:not([data-camera-ready]) :global(.react-flow) { visibility: hidden }
 .surface[data-editing] { height: clamp(350px, 64dvh, 620px) }

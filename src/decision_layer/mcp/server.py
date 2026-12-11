@@ -14,10 +14,12 @@ from pydantic import Field, model_validator
 from mcp.server.mcpserver import Context, MCPServer
 from starlette.types import ASGIApp
 
+from ..core.ids import SemanticRefStr
 from ..core.models import (
     AgentSelectionChoice,
     AnalysisGoal,
     ExecutionAuthor,
+    Filter,
     Recipe,
     RecipeReview,
     RecipeSelection,
@@ -26,10 +28,9 @@ from ..core.models import (
 from ..core.titles import RunTitle
 from ..core.periods import PeriodChoice
 from ..methods.assets import MethodWriteRequest
-from ..service import ScopeIn
+from ..service import RecipeTrialEvidence, ScopeIn
 
 from .presentation import (
-    _running,
     _running_or,
     _compact_result,
     _compact_skill,
@@ -75,7 +76,7 @@ def instructions() -> str:
         _("Write user-facing purposes, findings and conclusions in {language} unless the user requests another language. Keep semantic identifiers, queries and source code unchanged.",
           language=_("Korean") if LOCALE == "ko" else _("English")),
         _(
-            "Start one Run with the original question. Execute every Method with run_step on that run_id, supplying a purpose. Finish with complete_run and evidence-linked findings. Even a single Method needs a Run."
+            "For analysis execution, start one Run with the original question. Execute every Method with run_step on that run_id, supplying a purpose. Finish with complete_run and evidence-linked findings. Even a single Method execution needs a Run. During authoring, confirm the scope and get the required approvals before sample QA."
         ),
         *(
             [_(SECTIONS["proceed"]), _(SECTIONS["routing"]), _(SECTIONS["reuse"])]
@@ -85,6 +86,9 @@ def instructions() -> str:
         ),
         _(SECTIONS["record_question"]),
         _(SECTIONS["analysis_limits"]),
+        _(SECTIONS["authoring_choice"]),
+        _(SECTIONS["authoring_cube_gate"]),
+        *([_(SECTIONS["recipe_authoring_approval"]), _(SECTIONS["recipe_authoring_qa"])] if RECIPES else []),
         _(SECTIONS["conclude"]),
         _(SECTIONS["attribution"]),
         rules,
@@ -156,10 +160,26 @@ async def _call(method: str, path: str, **kwargs: Any) -> Any:
     return body
 
 
+async def _authoring_catalog_error(refs: list[SemanticRefStr] | None) -> dict | None:
+    if not refs:
+        return None
+    catalog = await _call("GET", "/semantic/catalog")
+    if "error" in catalog:
+        return catalog
+    available = {item["ref"] for item in catalog["objects"]}
+    missing = sorted(set(refs) - available)
+    if missing:
+        return {"error": {"code": "AUTHORING_CUBE_FIELDS_MISSING", "details": {"missing_refs": missing},
+                          "message": _("Required fields are missing from your Cube catalog. Stop authoring and request the Cube definitions.")}}
+    return None
+
+
 @mcp.tool(description=_(DOCS["save_method"]))
-async def save_method(name: str, method: MethodWriteRequest) -> dict:
+async def save_method(name: str, method: MethodWriteRequest, required_semantic_refs: list[SemanticRefStr] | None = None) -> dict:
     if not allowed(name):
         return _not_exposed(name)
+    if error := await _authoring_catalog_error(required_semantic_refs):
+        return error
     return await _call("PUT", f"/methods/{quote(name, safe='')}/source",
                        json=method.model_dump(mode="json", exclude_unset=True))
 
@@ -175,8 +195,10 @@ def _recipe_disabled() -> dict:
     return {"error": {"code": "RECIPE_NOT_EXPOSED", "message": "Recipes are not available in this MCP profile."}}
 
 
-def _recipe_method_error(recipe: dict) -> dict | None:
+def _recipe_method_error(recipe: dict, *, include_guides: bool = False) -> dict | None:
     names = [step["method"] for step in recipe.get("steps", [])] + recipe.get("allowed_methods", [])
+    if include_guides:
+        names.extend(guide["name"] for guide in recipe.get("guides", []))
     if recipe.get("answer"):
         names.append(recipe["answer"]["method"])
     return next((_not_exposed(name) for name in names if not allowed(name)), None)
@@ -197,30 +219,61 @@ async def get_recipe(name: str | None = None, version: str | None = None, from_r
 
 
 @mcp.tool(description=_(DOCS["save_recipe"]))
-async def save_recipe(recipe: Recipe, base_version: str | None = None, note: str | None = None) -> dict:
+async def save_recipe(recipe: Recipe, base_version: str | None = None, note: str | None = None,
+                      required_semantic_refs: list[SemanticRefStr] | None = None,
+                      trial: RecipeTrialEvidence | None = None) -> dict:
     if not RECIPES:
         return _recipe_disabled()
     document = recipe.model_dump(mode="json")
-    if error := _recipe_method_error(document):
+    if error := _recipe_method_error(document, include_guides=trial is not None):
+        return error
+    if error := await _authoring_catalog_error(required_semantic_refs):
         return error
     return await _call("PUT", f"/recipes/{quote(recipe.name, safe='')}", json={
         "recipe": document, "base_version": base_version, "note": note,
+        **({"trial": trial.model_dump(mode="json")} if trial else {}),
     })
 
 
 @mcp.tool(description=_(DOCS["preview_recipe"]))
-async def preview_recipe(name: str, version: str, scope: ScopeIn) -> dict:
-    recipe = await get_recipe(name, version)
-    if "error" in recipe:
-        return recipe
+async def preview_recipe(name: str | None = None, version: str | None = None,
+                         scope: ScopeIn | None = None, *, draft: Recipe | None = None) -> dict:
+    if not RECIPES:
+        return _recipe_disabled()
+    if draft is None:
+        if not name or not version:
+            return {"error": _("Supply either a saved Recipe name and exact version, or a draft Recipe.")}
+        if scope is None or scope.date_range is None:
+            return {"error": _("Specify the dates for the full Recipe preview.")}
+        recipe = await get_recipe(name, version)
+        if "error" in recipe:
+            return recipe
+        if recipe.get("version") != version:
+            return {"error": _("The saved Recipe does not match the requested version.")}
+    else:
+        if name is not None or version is not None:
+            return {"error": _("Supply either a saved Recipe name and exact version, or a draft Recipe.")}
+        if scope is None or scope.confirmed_dates() is None:
+            return {"error": _("Confirm an explicit date range before testing the draft Recipe.")}
+        if draft.mode != "pipeline":
+            return {"error": _("Only a pipeline with steps can be previewed.")}
+        candidate = draft.model_copy(update={"status": "draft", "authoring": "natural", "compiled_plan": None})
+        document = candidate.model_dump(mode="json")
+        if error := _recipe_method_error(document, include_guides=True):
+            return error
+        compiled = await _call("POST", "/recipes:compile", json={"recipe": document})
+        if compiled.get("status") != "valid" or "error" in compiled:
+            return compiled
+        recipe = compiled.get("recipe") or {}
+        if error := _recipe_method_error(recipe, include_guides=True):
+            return error
     if recipe.get("mode") != "pipeline" or not recipe.get("steps"):
-        return {"error": "Only a pipeline with steps can be previewed."}
-    if scope.date_range is None:
-        return {"error": "Specify the dates for the full Recipe preview."}
+        return {"error": _("Only a pipeline with steps can be previewed.")}
     body = {
         "recipe": Recipe.model_validate(recipe).model_dump(mode="json"),
         "step_index": len(recipe["steps"]) - 1,
-        "scope": scope.model_dump(mode="json"),
+        "scope": scope.as_dict() if draft is not None else scope.model_dump(mode="json"),
+        **({"draft_trial": True} if draft is not None else {}),
     }
     return _running_or(await _call("POST", "/recipes:preview", json=body,
                                    params={"wait": WAIT_SECONDS}), _compact_run)
@@ -357,7 +410,7 @@ async def start_analysis(
     question: str,
     date_range: list[str] | None = None,
     time_dimension: str | None = None,
-    filters: list[dict[str, Any]] | None = None,
+    filters: list[Filter] | None = None,
     author: ExecutionAuthor | None = None,
     ctx: Context = None,
     period: PeriodChoice | None = None,
@@ -391,7 +444,7 @@ async def start_analysis(
         "scope": {
             "date_range": date_range,
             "time_dimension": time_dimension,
-            "filters": filters or [],
+            "filters": [item.model_dump(mode="json") for item in (filters or [])],
             "inputs": inputs or {},
             "period": period.model_dump(mode="json") if period else None,
         },
@@ -468,6 +521,8 @@ async def run_step(
         if isinstance(run, dict) and "id" in run:
             compact = _compact_run(run)
             out["run_next"] = compact.get("next")
+            if compact.get("draft_trial"):
+                out["trial_run"] = compact
             if compact.get("awaiting_wiring"):
                 out["awaiting_wiring"] = compact["awaiting_wiring"]
     return out
@@ -593,7 +648,7 @@ async def get_run(run_id: str, wait: bool = False) -> dict:
         if not wait or "id" not in run:
             return _compact_run(run)
         if not run.get("running"):
-            if run.get("error"):
+            if run.get("error") and not run.get("draft_trial"):
                 return {
                     "run_id": run_id, "status": "failed", "error": run["error"],
                     "verified_checks": run.get("verified_checks", []),
@@ -601,7 +656,7 @@ async def get_run(run_id: str, wait: bool = False) -> dict:
                 }
             return _compact_run(run)
         if time.monotonic() >= deadline:
-            return _running(run_id, run["running"])
+            return _running_or(run, _compact_run)
         await asyncio.sleep(2)
 
 

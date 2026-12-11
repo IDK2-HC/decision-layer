@@ -1,4 +1,4 @@
-import type { MethodManifest } from './api';
+import type { InputOrigin, MethodManifest } from './api';
 import type { TeamAsset } from './team';
 
 export interface ToolRelease { version: string; content?: string | null; published_at?: string | null; published_by_name?: string; source_method?: string; source_version?: string }
@@ -14,6 +14,7 @@ export interface Tool {
   name: string; title: string; implementation: 'skill' | 'python'; space: string | null;
   scope_name?: string; origin: string; status: string; version: string; published_version?: string | null;
   availability_error?: string | null;
+  input_origin?: InputOrigin;
   manifest: MethodManifest | null; asset: ToolAsset | null;
   permissions: { edit: boolean; submit: boolean; review: boolean; publish: boolean; propose: boolean; audit: boolean };
 }

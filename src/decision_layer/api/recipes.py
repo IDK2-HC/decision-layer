@@ -4,7 +4,7 @@ import yaml
 from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse, Response
 from ..i18n import _
-from ..core.models import Recipe, Run
+from ..core.models import Recipe
 from ..recipes.loader import UnknownRecipe, parse_recipe
 from ..service import RecipeSearchRequest, RecipeConfigureRequest, RecipePreviewRequest, RecipeRestoreRequest, RecipeSaveRequest, RecipeViewResponse, RecipeYamlRequest
 from fastapi import APIRouter
@@ -14,6 +14,9 @@ from .agent import require_agent_execution
 from ..recipes.authoring import RecipeConflict, RecipeEditError, check_recipe_semantics
 from ..recipes.compiler import compile_recipe, natural_recipe, verify_identity
 from ..recipes.drift import RecipeDrift, check_catalog
+from ..recipes.trial import require_trial
+from ..runs.check_evidence import RunResponse, run_response
+from ..runs.store import UnknownRun
 from ..spaces.models import can_read, require_space
 
 def create_router(settings, provider, recipes, engine):
@@ -110,16 +113,21 @@ def create_router(settings, provider, recipes, engine):
             require_recipe_permission(settings, caller, space=req.recipe.space)
         recipes.validate(req.recipe)
 
-    @router.post("/recipes:preview", dependencies=[Depends(require_agent_execution)], response_model=Run, responses={202: {"description": "preview still running"}})
+    @router.post("/recipes:preview", dependencies=[Depends(require_agent_execution)], response_model=RunResponse, responses={202: {"description": "preview still running"}})
     async def recipe_preview(req: RecipePreviewRequest, creds: Creds, caller: Caller, request: Request, wait: float | None = None):
         """Execute an unsaved pipeline prefix with normal validation, access and query limits."""
         validate_preview(req, caller)
         origin = run_origin(request)
+        if req.draft_trial and (req.recipe.status != "draft" or req.recipe.authoring != "natural"
+                                or req.recipe.mode != "pipeline" or req.step_index != len(req.recipe.steps) - 1
+                                or req.scope.confirmed_dates() is None):
+            raise RecipeEditError(_("Test a complete compiled draft with confirmed dates."), field="scope")
         if req.recipe.semantic_scope.catalog_selections:
             await check_recipe_semantics(req.recipe, provider, creds)
         run = await engine.preview(creds, caller, req.recipe, req.step_index, req.scope.as_dict(),
-                                   wait=waited(settings, wait), origin=origin)
-        return JSONResponse(status_code=202, content=run.model_dump(mode="json")) if run.running else run
+                                   wait=waited(settings, wait), origin=origin, draft_trial=req.draft_trial)
+        result = run_response(run)
+        return JSONResponse(status_code=202, content=result.model_dump(mode="json")) if run.running else result
 
     @router.get("/recipes/{name}/edit", response_model=RecipeViewResponse)
     async def recipe_edit(name: str, _caller: Caller) -> RecipeViewResponse:
@@ -134,7 +142,9 @@ def create_router(settings, provider, recipes, engine):
         recipe = recipes.get(name)
         require_space(_caller, recipe.space)
         keys = ("action", "version", "at", "note", "actor_name", "source_run")
-        return [{key: entry.get(key) for key in keys} for entry in recipes.history(name)
+        return [{**{key: entry.get(key) for key in keys},
+                 **({"trial_run_id": entry["trial_run_id"]} if "trial_run_id" in entry else {})}
+                for entry in recipes.history(name)
                 if entry.get("action") in ("publish", "archive", "restore")]
 
     @router.get("/recipes/{name}/reuse")
@@ -181,6 +191,8 @@ def create_router(settings, provider, recipes, engine):
             raise RecipeEditError("Recipe name must match the URL.")
         if (existing.version if existing else None) != req.base_version:
             raise RecipeConflict(_("Recipe changed. Reload the latest version before saving."))
+        if req.trial and existing is not None:
+            raise RecipeEditError(_("Draft trial evidence is available only for the first save."), field="trial")
         known_origins = set(existing.origin_runs if existing else [])
         for run_id in dict.fromkeys(req.recipe.origin_runs):
             if run_id in known_origins:
@@ -189,7 +201,7 @@ def create_router(settings, provider, recipes, engine):
             if source.preview or source.status != "completed" or source.running:
                 raise RecipeEditError(_("Choose a completed analysis as the Recipe source."), field="origin_runs")
         candidate = req.recipe.model_copy(update={"version": recipes.next_version(name, req.recipe.version), "status": "published"})
-        if natural_recipe(candidate, registry) or existing is not None and existing.authoring == "natural":
+        if req.trial or natural_recipe(candidate, registry) or existing is not None and existing.authoring == "natural":
             if not candidate.title.strip():
                 raise RecipeEditError(_("Write a short title first: people find the procedure by it."), field="title")
             if not candidate.description.strip():
@@ -202,7 +214,14 @@ def create_router(settings, provider, recipes, engine):
         else:
             recipes.validate(candidate)
         await check_recipe_semantics(candidate, provider, creds)
-        saved = recipes.activate(candidate, req.base_version, actor=_caller.subject, actor_name=_caller.name, note=req.note)
+        if req.trial:
+            try:
+                trial_run = await engine._owned(req.trial.run_id, _caller)
+            except UnknownRun:
+                raise RecipeEditError(_("Choose your own draft trial or run the trial again."), field="trial") from None
+            require_trial(candidate, trial_run, req.trial.scope)
+        saved = recipes.activate(candidate, req.base_version, actor=_caller.subject, actor_name=_caller.name, note=req.note,
+                                 trial_run_id=req.trial.run_id if req.trial else None)
         return view_response(saved)
 
     @router.delete("/recipes/{name}", status_code=204)

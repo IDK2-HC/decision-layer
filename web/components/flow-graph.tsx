@@ -196,13 +196,13 @@ function GraphControls({ bounds, home, onReset, onReady }: { bounds: Rect | null
   </div>;
 }
 
-function GraphPane({ bounds, home, onReset, onSelect, full, editing, children }: {
-  bounds: Rect | null; home: Rect | null; onReset: () => void; onSelect: (id: string) => void; full: boolean; editing: boolean; children: ReactNode;
+function GraphPane({ bounds, home, onReset, onSelect, full, editing, height, children }: {
+  bounds: Rect | null; home: Rect | null; onReset: () => void; onSelect: (id: string) => void; full: boolean; editing: boolean; height?: number; children: ReactNode;
 }) {
   const [ready, setReady] = useState(false);
   const reveal = useCallback(() => setReady(true), []);
   return <ReactFlowProvider>
-    <div className={s.surface} data-expanded={full || undefined} data-editing={editing || undefined} data-camera-ready={ready || undefined}
+    <div className={s.surface} data-fit={height != null || undefined} style={height == null ? undefined : { height: `clamp(220px, ${height}px, min(570px, 60dvh))` }} data-expanded={full || undefined} data-editing={editing || undefined} data-camera-ready={ready || undefined}
       onKeyDownCapture={event => {
         if (event.key !== "Enter" && event.key !== " ") return;
         const target = event.target as HTMLElement;
@@ -258,13 +258,15 @@ function rows(nodes: GraphNode[], edges: GraphEdge[]) {
   return grouped.filter(Boolean).map(nodes => ({ nodes, center: nodes.find(node => main.has(node.id)) }));
 }
 
-export function FlowGraph({ nodes, edges, selected, onSelect, onEdgePick, pickedEdge, onEdgeDisconnect, onConnect, editable, label, footer, onBackground, minHeight = 0, connectHint }: {
+export function FlowGraph({ nodes, edges, selected, onSelect, onEdgePick, pickedEdge, onEdgeDisconnect, onConnect, editable, label, footer, onBackground, minHeight = 0, fitContent = false, flush = false, connectHint }: {
   nodes: GraphNode[]; edges: GraphEdge[]; selected?: string | null; onSelect?: (id: string) => void; onBackground?: () => void;
   onEdgePick?: (id: string | null) => void; pickedEdge?: string | null; onConnect?: (from: string, to: string) => void;
   onEdgeDisconnect?: (id: string) => void;
   editable?: boolean; label: string; footer?: ReactNode;
   /** Height the canvas keeps even when the graph is small, so cards have room to be moved. */
   minHeight?: number;
+  fitContent?: boolean;
+  flush?: boolean;
   /** While a line is dragged, how each other card would take it (ADR-168). */
   connectHint?: (from: string, to: string) => ConnectHint | null;
 }) {
@@ -367,7 +369,7 @@ export function FlowGraph({ nodes, edges, selected, onSelect, onEdgePick, picked
   })), [edgesKey, cards, pickedEdge, selected, pick, canDisconnect, disconnect]);
 
   function selectNode(id: string) { pick(null); onSelect?.(id); }
-  const canvas = (full: boolean) => <GraphPane bounds={bounds} home={home} onReset={resetLayout} onSelect={selectNode} full={full} editing={minHeight > 0}>
+  const canvas = (full: boolean) => <GraphPane bounds={bounds} home={home} onReset={resetLayout} onSelect={selectNode} full={full} editing={minHeight > 0} height={fitContent && !full ? layout.height + 72 : undefined}>
     <Dragging.Provider value={dragging}>
       <ReactFlow nodes={flowNodes} edges={flowEdges} onNodesChange={onNodesChange}
         nodeTypes={nodeTypes} edgeTypes={edgeTypes} defaultViewport={{ x: 0, y: 0, zoom: 1 }}
@@ -390,7 +392,7 @@ export function FlowGraph({ nodes, edges, selected, onSelect, onEdgePick, picked
     </Dragging.Provider>
   </GraphPane>;
   return <div ref={frame} className={s.frame} role="group" aria-label={label}>
-    <div className={s.viewport}>
+    <div className={s.viewport} data-flush={flush || undefined}>
       <div className={s.controls}>
         <button type="button" ref={expandButton} className={s.expand} onClick={() => setExpanded(true)}><Maximize2 size={14} />{t("Expand flow")}</button>
       </div>

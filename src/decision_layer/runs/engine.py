@@ -731,6 +731,8 @@ class RunEngine:
         scope: dict[str, Any],
         wait: float | None = None,
         origin: Literal["python", "api", "web", "mcp"] = "python",
+        *,
+        draft_trial: bool = False,
     ) -> Run:
         require_space(caller, recipe.space)
         await self._check_compiled_recipe(recipe, creds)
@@ -764,6 +766,7 @@ class RunEngine:
             caller=caller,
             origin=origin,
             preview=True,
+            draft_trial=draft_trial,
             method_guides=self._recipe_guides(recipe, caller),
             recipe_snapshot=recipe,
             plan=AnalysisPlan(
@@ -776,12 +779,34 @@ class RunEngine:
             running=RunningJob(kind="preview", method=recipe.steps[step_index].method),
         )
         self._prepare_scope(run, run.plan.scope)
+        if draft_trial:
+            if issue := self.policy.issue(PeriodChoice.model_validate(run.plan.scope["period"])):
+                raise InvalidBinding(issue)
+            scope_refs = {item["member"] for item in run.plan.scope.get("filters", [])}
+            if date_ref := run.plan.scope.get("time_dimension"):
+                scope_refs.add(date_ref)
+            if scope_refs:
+                visible = {item.ref: item for item in await self.provider.resolve(sorted(scope_refs), creds) if item.public}
+                if scope_refs - visible.keys():
+                    raise InvalidBinding(_("Choose available Cube fields for the trial scope."))
+                if date_ref and visible[date_ref].kind != "time_dimension":
+                    raise InvalidBinding(_("'{ref}' is not a time dimension", ref=date_ref))
         paused = await self._pause(creds, run, {"kind": "preview", "step_index": step_index})
+        if draft_trial and paused:
+            raise InvalidBinding(run.needs_input["question"], **run.needs_input)
 
         await self.store.save(run)
         if paused:
             return run
-        await self._run_job(run.id, lambda current: self._preview_steps(creds, current, step_index), wait)
+        try:
+            await self._run_job(run.id, lambda current: self._preview_steps(creds, current, step_index), wait)
+        except Exception:
+            if not draft_trial:
+                raise
+            failed = await self.store.get(run.id)
+            if not failed.error:
+                raise
+            return failed
         return await self.store.get(run.id)
 
     async def step(
@@ -963,6 +988,9 @@ class RunEngine:
             if run.running:
                 raise RunBusy(_("Wait for the active query to finish."))
             finish(self, run, step_id, req, author)
+            if run.draft_trial and req.status == "refused":
+                run.status, run.finished_at = "failed", _now()
+                run.ensure_conclusion()
             await self.store.save(run)
             if (
                 req.status == "completed"
@@ -1350,7 +1378,9 @@ class RunEngine:
                 checked_inventory = True
                 continue
             if result.status != "success":
-                break  # needs_input / refused: stays open, the caller continues with explicit steps
+                if run.draft_trial and result.status in ("failed", "refused"):
+                    run.status, run.finished_at = "failed", _now()
+                break
         else:
             if run.recipe_invocation:
                 run.recipe_invocation.completed = not skipped
@@ -1379,7 +1409,7 @@ class RunEngine:
         )
         if (agent_selects or inferred_choices or planned_ports) and not run.recipe_invocation:
             run.recipe_invocation = RecipeInvocation(recipe=recipe_ref(recipe.name, recipe.version))
-        if inventory_check(recipe) or agent_selects or inferred_choices or any(
+        if inventory_check(recipe) or agent_selects or inferred_choices or planned_ports or any(
             self.registry.get(
                 step.method, step.method_version
             ).manifest.agent_executable
@@ -1391,6 +1421,10 @@ class RunEngine:
         for step in run.recipe_snapshot.steps[: step_index + 1]:
             result = await self._execute(creds, run, step, origin="recipe")
             if result.status != "success":
+                if run.draft_trial:
+                    run.status, run.finished_at = "failed", _now()
+                    run.ensure_conclusion()
+                    return
                 break
         run.status, run.finished_at = "completed", _now()
         run.ensure_conclusion()

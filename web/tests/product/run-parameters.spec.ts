@@ -104,10 +104,10 @@ test("Run shows applied values and their sources on demand", async ({ page }, in
   await page.goto("runs/provenance-test");
   await expect(page.getByRole("heading", { name: "지표 값이 왜 변했나?", exact: true })).toBeVisible();
   await expect(page.getByText("지표 값", { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("region", { name: "실행 그래프" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "실행 그래프" }).locator(".react-flow")).toHaveCount(0);
   await expect(page.locator("#run-step-detail")).toBeVisible();
   await expect(page.getByLabel("공유할 사용자 ID")).not.toBeVisible();
-  await expect(page.getByText("Method 기본값")).not.toBeVisible();
+  await expect(page.getByRole("tab", { name: "사용한 설정" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: "Show 0 executed queries" })).toHaveCount(0);
   await expect(page.getByText("method://query.trend@1.0.0")).not.toBeVisible();
   await page.getByRole("tab", { name: "출처", exact: true }).click();
@@ -215,7 +215,7 @@ for (const method of ["query.drilldown", "query.trend", "query.peer_comparison",
     await expect(page.getByRole("dialog", { name: "기존 결론 원문" })).toContainText(original);
     await page.getByRole("dialog").getByRole("button", { name: "닫기" }).click();
     await answer.getByRole("button", { name: /1단계/ }).click();
-    await expect(page.getByRole("tab", { name: "결과", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("region", { name: "결과 요약" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
@@ -294,7 +294,7 @@ test("a one-period trend leads with the answer and keeps audit details folded", 
   await expect(page.locator("details[open]")).toHaveCount(0);
   await expect(page.getByRole("columnheader", { name: "관측 건수" })).toBeVisible();
   await expect(page.getByText("기간이 하나뿐이라 증가·감소 추이는 판단할 수 없습니다.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "분석 답변" }).getByText("데이터는 2026-06-04까지 있습니다. 2026-06-30까지의 결과는 불완전할 수 있습니다.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "확인이 필요한 항목" }).getByText("데이터는 2026-06-04까지 있습니다. 2026-06-30까지의 결과는 불완전할 수 있습니다.")).toBeVisible();
   await expect(page.getByText("periods: 1 rows")).not.toBeVisible();
   await expect(page.getByText("largest period-over-period move per series")).toHaveCount(0);
   await expect(page.getByText(metric, { exact: true })).not.toBeVisible();
@@ -322,8 +322,33 @@ test("Run graph selects recorded steps without implying a dependency", async ({ 
   await expect(page.getByRole("tabpanel")).toContainText("추가 비교");
   await expect(page.getByRole("tabpanel")).toContainText("42");
   await first.click();
-  await expect(page.getByRole("tab", {name:"결과",exact:true})).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("region", { name: "결과 요약" })).toHaveCount(0);
+  await expect(page.locator("#run-step-detail")).toContainText("1 / 2단계");
   await page.screenshot({ path: info.outputPath("run-graph.png"), fullPage: true });
+});
+
+test("Run graph only connects leaves to the conclusion and keeps intermediate evidence badges", async ({ page }) => {
+  const ordered = [{ ...step.step, id: "first" },
+    { ...step.step, id: "second", uses: ["first"] },
+    { ...step.step, id: "third", uses: ["second"] },
+    { ...step.step, id: "independent" }];
+  await page.route("**/api/runs/conclusion-graph", route => route.fulfill({ json: {
+    id: "conclusion-graph", plan: { scope: {} }, recipe_snapshot: { ...candidateRecipe, steps: ordered },
+    steps: ordered.map(item => ({ ...step, step: item })),
+    conclusion: { source: "agent", answer: "검토 완료", limitations: [], findings: [{ text: "앞 단계의 확인 결과", step_indices: [0, 1] }] },
+    caller: { subject: "alice", groups: [] }, shared_with: [], status: "completed", validation: [], created_at: step.started_at,
+  } }));
+  await page.goto("runs/conclusion-graph");
+  const graph = page.getByRole("region", { name: "실행 그래프" });
+  const resultEdges = graph.locator('.react-flow__edge[data-id$=">result"]');
+  await expect(resultEdges).toHaveCount(2);
+  for (const index of [2, 3]) {
+    await expect(graph.locator(`.react-flow__edge[data-id="run:${index}>result"]`)).toHaveCount(1);
+  }
+  for (const index of [0, 1]) {
+    await expect(graph.locator(`.react-flow__edge[data-id="run:${index}>result"]`)).toHaveCount(0);
+    await expect(graph.locator(`.react-flow__node[data-id="run:${index}"]`).getByText("결론 근거", { exact: true })).toBeVisible();
+  }
 });
 
 test("successful Run steps can be reviewed in the Recipe editor", async ({ page }) => {

@@ -6,9 +6,12 @@ import { useT, type Translate } from "@/lib/i18n";
 import s from "./semantic-picker.module.css";
 
 const LIMIT = 40;
+export type SemanticChoice = Pick<SemanticObject, "ref" | "title" | "description" | "metric_kind"> & {
+  kind: SemanticObject["kind"] | "model";
+};
 
-export function kindLabel(object: SemanticObject, t: Translate): string {
-  return object.kind === "measure" ? t("Metric") : object.kind === "time_dimension" ? t("Date") : t("Category");
+export function kindLabel(object: SemanticChoice, t: Translate): string {
+  return object.kind === "model" ? t("Model") : object.kind === "measure" ? t("Metric") : object.kind === "time_dimension" ? t("Date") : t("Category");
 }
 
 function metricKind(kind: string, t: Translate) {
@@ -21,7 +24,7 @@ function words(value: string) {
 }
 
 /** Matches title, reference and description; every typed word must appear. */
-export function searchObjects(objects: SemanticObject[], query: string): SemanticObject[] {
+export function searchObjects<T extends SemanticChoice>(objects: T[], query: string): T[] {
   const terms = words(query);
   if (!terms.length) return objects.slice(0, LIMIT);
   const scored = objects.flatMap(object => {
@@ -34,9 +37,9 @@ export function searchObjects(objects: SemanticObject[], query: string): Semanti
   return scored.sort((a, b) => b.score - a.score || a.object.title.localeCompare(b.object.title)).slice(0, LIMIT).map(item => item.object);
 }
 
-export function SemanticOption({ object }: { object: SemanticObject }) {
+export function SemanticOption({ object }: { object: SemanticChoice }) {
   const t = useT();
-  const member = object.ref.split("/").slice(-2).join(".");
+  const member = object.kind === "model" ? object.ref.split("/").at(-1) : object.ref.split("/").slice(-2).join(".");
   return <>
     <span className={s.kind} data-kind={object.kind}>{kindLabel(object, t)}</span>
     <span className={s.title}>{object.title}</span>
@@ -45,9 +48,9 @@ export function SemanticOption({ object }: { object: SemanticObject }) {
 }
 
 /** Search-as-you-type list of semantic fields. `@` is optional and ignored. */
-export function SemanticList({ objects, query, onPick, onClose, active, setActive, id }: {
-  objects: SemanticObject[]; query: string; onPick: (object: SemanticObject) => void; onClose?: () => void;
-  active: number; setActive: (index: number) => void; id: string;
+export function SemanticList<T extends SemanticChoice>({ objects, query, onPick, onClose, active, setActive, id, tabToPick }: {
+  objects: T[]; query: string; onPick: (object: T) => void; onClose?: () => void;
+  active: number; setActive: (index: number) => void; id: string; tabToPick?: boolean;
 }) {
   const t = useT();
   const items = useMemo(() => searchObjects(objects, query), [objects, query]);
@@ -60,18 +63,21 @@ export function SemanticList({ objects, query, onPick, onClose, active, setActiv
         <SemanticOption object={object} />
       </li>)}
     </ul> : <p className={s.empty}>{t("No matching field. Check the semantic catalog.")}</p>}
-    {onClose && <p className={s.footer}>{t("↑↓ to move · Enter to choose · Esc to close")}</p>}
+    {onClose && <p className={s.footer}>{t(tabToPick ? "↑↓ to move · Enter or Tab to choose · Esc to close" : "↑↓ to move · Enter to choose · Esc to close")}</p>}
   </div>;
 }
 
-export function useSemanticKeys(objects: SemanticObject[], query: string, onPick: (object: SemanticObject) => void, onClose: () => void) {
+export function useSemanticKeys<T extends SemanticChoice>(objects: T[], query: string, onPick: (object: T) => void, onClose: () => void, tabToPick = false) {
   const [active, setActive] = useState(0);
   useEffect(() => setActive(0), [query]);
   function onKeyDown(event: React.KeyboardEvent) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     const items = searchObjects(objects, query);
-    if (event.key === "ArrowDown") { event.preventDefault(); setActive(Math.min(active + 1, items.length - 1)); }
+    if (event.key === "ArrowDown") { event.preventDefault(); setActive(Math.max(0, Math.min(active + 1, items.length - 1))); }
     else if (event.key === "ArrowUp") { event.preventDefault(); setActive(Math.max(active - 1, 0)); }
-    else if (event.key === "Enter" && items[active]) { event.preventDefault(); onPick(items[active]); }
+    else if ((event.key === "Enter" || (tabToPick && event.key === "Tab" && !event.shiftKey)) && items[active]) {
+      event.preventDefault(); onPick(items[active]);
+    }
     else if (event.key === "Escape") { event.preventDefault(); onClose(); }
   }
   return { active, setActive, onKeyDown };

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .core.titles import RunTitle
 from .core.periods import PeriodChoice, checked_range
 from .core.titles import RunTitle
@@ -28,6 +28,13 @@ class ScopeIn(BaseModel):
 
     def as_dict(self) -> dict[str, Any]:
         return self.model_dump(mode="json", exclude_unset=True)
+
+    def confirmed_dates(self) -> tuple[str, str] | None:
+        if self.period is None:
+            return self.date_range
+        if self.period.mode == "range" and self.period.source != "ai_proposal":
+            return self.period.date_range
+        return None
 
 
 class MethodRunRequest(BaseModel):
@@ -76,10 +83,17 @@ class RecipeViewResponse(Recipe):
 RecipeViewResponse.model_rebuild()
 
 
+class RecipeTrialEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: str = Field(min_length=1, max_length=128)
+    scope: ScopeIn
+
+
 class RecipeSaveRequest(BaseModel):
     recipe: Recipe
     base_version: str | None = None
     note: str | None = Field(default=None, max_length=500)
+    trial: RecipeTrialEvidence | None = None
 
 
 class RecipeRestoreRequest(BaseModel):
@@ -94,6 +108,7 @@ class RecipePreviewRequest(BaseModel):
     recipe: Recipe
     step_index: int = Field(ge=0)
     scope: ScopeIn = Field(default_factory=ScopeIn)
+    draft_trial: bool = False
 
 
 class RecipeConfigureRequest(BaseModel):

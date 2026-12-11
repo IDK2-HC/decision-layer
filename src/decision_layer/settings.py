@@ -40,10 +40,15 @@ class Settings:
     recipe_publishers: tuple[str, ...] = field(default_factory=lambda: tuple(
         value.strip() for value in env("DL_RECIPE_PUBLISHERS", "").split(",") if value.strip()))
 
+    def __post_init__(self) -> None:
+        if self.cube_max_rows_per_query < 1:
+            raise ValueError("DL_CUBE_MAX_ROWS_PER_QUERY must be at least 1")
+
     def validate_deployment(self) -> None:
         if self.deployment_mode == "shared":
             self.login.validate(self)
             return
+
         if self.deployment_mode not in ("local", "demo"):
             raise ValueError("Only local, demo and shared deployments are supported.")
 
@@ -57,6 +62,7 @@ class Settings:
     execution_policy: ExecutionPolicy = field(default_factory=lambda: ExecutionPolicy.model_validate_json(
         env("DL_EXECUTION_POLICY", "{}")))
     cube_api_url: str = field(default_factory=lambda: os.environ.get("CUBE_API_URL", "http://localhost:4000/cubejs-api/v1"))
+    cube_max_rows_per_query: int = field(default_factory=lambda: int(env("DL_CUBE_MAX_ROWS_PER_QUERY", "50000")))
     cube_studio_url: str | None = field(default_factory=lambda: env("DL_CUBE_STUDIO_URL"))
     cube_instance: str = field(default_factory=lambda: os.environ.get("CUBE_INSTANCE", "local"))
     cube_api_secret: str | None = field(default_factory=lambda: os.environ.get("CUBE_API_SECRET") or None)

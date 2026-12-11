@@ -81,6 +81,24 @@ test("I/O shows each table's scope, grain and handoffs from metadata", async ({ 
   await expect(page.getByRole("heading", { name: "주간 비교", exact: true })).toBeVisible();
 });
 
+test("automatic aggregate input explains the Recipe binding and localizes results", async ({ page }) => {
+  const automatic = {
+    value: { kind: "measure", required: true, label: "Value" },
+    group: { kind: "dimension", required: false, label: "Group" },
+  };
+  await method(page, {
+    input_origin: "plain_defaults", roles: automatic, outputs: ["table", "estimate"], result_outputs: {},
+    data_inputs: { data: { columns: automatic, minimum_rows: 1, format: "dataframe", period_role: "current" } },
+  });
+  await page.getByRole("tab", { name: "입출력", exact: true }).click();
+  const panel = page.getByRole("tabpanel");
+  await expect(panel.getByText("기본 집계 입력 (자동 제공)", { exact: true })).toBeVisible();
+  await expect(panel.getByText("Recipe 단계에서 연결한 지표와 기준 열이 자동으로 전달됩니다.", { exact: true })).toBeVisible();
+  await expect(panel.getByText("data_inputs", { exact: false })).toHaveCount(0);
+  await expect(panel.getByText("표 · 추정값", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("table")).toHaveCount(0);
+});
+
 test("advisory Skill opens the rendered document and copies the complete SKILL.md", async ({ page }) => {
   await method(page, { implementation: "skill", agent_executable: false, data_inputs: {}, roles: {}, outputs: [], result_outputs: {} },
     { content: guide, code: null, input_origin: "skill_frontmatter" });

@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Check, Copy, FileCode2, X } from "lucide-react";
 import type { ExecutionAuthor, MethodManifest, Result, Run, SemanticObject } from "@/lib/api";
 import { type Translate, useT } from "@/lib/i18n";
 import { methodName } from "@/lib/method-name";
 import { CubeLink, CubeStudioLink, cubeCatalogHref } from "@/components/cube-link";
+import { Disclosure } from "@/components/disclosure";
 import { semanticName } from "@/lib/semantic-name";
 import { sourceLabel } from "@/features/recipes/step-input-source";
 import s from "./run-evidence.module.css";
@@ -167,7 +168,7 @@ export function RunSources({ result, titles, author }: { result: Result; titles:
   </div>;
 }
 
-function QueryCode({ title, text, label, copyLabel }: { title: string; text: string; label: string; copyLabel: string }) {
+export function QueryCode({ title, text, label, copyLabel }: { title: string; text: string; label: string; copyLabel: string }) {
   const t = useT();
   const [copyState, setCopyState] = useState<"" | "copied" | "failed">("");
   return <section className={s.queryCode} aria-label={title}>
@@ -180,21 +181,105 @@ function QueryCode({ title, text, label, copyLabel }: { title: string; text: str
   </section>;
 }
 
-export function RunQueries({ result }: { result: Result }) {
-  const t = useT();
-  if (!result.provenance.queries.length) return <p className={s.muted}>{t("No queries were recorded for this run.")}</p>;
-  return <div className={s.queries}>{result.provenance.queries.map((query, index) => {
-    // _view is DL routing metadata, not a field accepted by the Cube API.
-    const native = query.native_query;
-    const request = query.provider === "cube" && native && typeof native === "object" && !Array.isArray(native)
-      ? Object.fromEntries(Object.entries(native).filter(([key]) => key !== "_view")) : native;
-    const sql = typeof query.compiled_sql === "string" ? query.compiled_sql : query.compiled_sql == null ? null : JSON.stringify(query.compiled_sql, null, 2);
-    return <section className={s.queryCard} key={JSON.stringify([index, request, sql])}>
-      <header className={s.queryHeader}>{result.provenance.queries.length > 1 && <strong>{t("Query {number}", { number: index + 1 })}</strong>}<span>{[query.provider, query.instance].filter(Boolean).join(" · ")}</span><span>{t("{rows} rows returned", { rows: query.rows.toLocaleString() })} · {query.elapsed_ms >= 1000 ? t("{seconds} s", { seconds: (query.elapsed_ms / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 }) }) : `${query.elapsed_ms.toLocaleString()} ms`}</span></header>
+type RecordedQuery = Result["provenance"]["queries"][number];
+type QueryTab = "request" | "sql";
 
-      <QueryCode title={t(query.provider === "cube" ? "Cube query" : "Provider request")} text={typeof request === "string" ? request : JSON.stringify(request, null, 2) ?? ""}
-        label={t("Query {number} raw request", { number: index + 1 })} copyLabel={t("Copy query {number}", { number: index + 1 })} />
-      {sql ? <QueryCode title={t("Compiled SQL")} text={sql} label={t("Compiled SQL {number}", { number: index + 1 })} copyLabel={t("Copy SQL {number}", { number: index + 1 })} /> : <p className={s.missingSql}>{t("Compiled SQL was not recorded for this query.")}</p>}
+function queryEvidence(query: RecordedQuery, number: number, t: Translate) {
+  // _view is DL routing metadata, not a field accepted by the Cube API.
+  const native = query.native_query;
+  const request = query.provider === "cube" && native && typeof native === "object" && !Array.isArray(native)
+    ? Object.fromEntries(Object.entries(native).filter(([key]) => key !== "_view")) : native;
+  const requestText = typeof request === "string" ? request : JSON.stringify(request, null, 2) ?? "";
+  const sql = typeof query.compiled_sql === "string" ? query.compiled_sql
+    : query.compiled_sql == null ? null : JSON.stringify(query.compiled_sql, null, 2);
+  const title = t("Query {number}", { number });
+  const count = t("{rows} rows returned", { rows: query.rows.toLocaleString() });
+  const source = [query.provider, query.instance].filter(Boolean).join(" · ");
+  const elapsed = query.elapsed_ms >= 1000
+    ? t("{seconds} s", { seconds: (query.elapsed_ms / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 }) })
+    : `${query.elapsed_ms.toLocaleString()} ms`;
+  return { requestText, sql, title, source, stats: `${count} · ${elapsed}` };
+}
+
+function RunQueryRow({ query, index }: { query: RecordedQuery; index: number }) {
+  const t = useT();
+  const baseId = useId();
+  const [active, setActive] = useState<QueryTab>("request");
+  const [copyState, setCopyState] = useState<"" | "copied" | "failed">("");
+  const number = index + 1;
+  const { requestText, sql, title, source, stats } = queryEvidence(query, number, t);
+  const summary = source ? `${title} · ${source}` : title;
+  const requestTitle = t(query.provider === "cube" ? "Cube request (JSON)" : "Provider request");
+  const sqlTitle = t("Compiled SQL");
+  const copyText = active === "request" ? requestText : (sql ?? "");
+  const copyLabel = active === "request" ? t("Copy query {number}", { number }) : t("Copy SQL {number}", { number });
+  const tabId = (key: QueryTab) => `${baseId}-tab-${key}`;
+  const panelId = (key: QueryTab) => `${baseId}-panel-${key}`;
+
+  function switchTab(next: QueryTab) {
+    setActive(next);
+    setCopyState("");
+  }
+
+  return <Disclosure variant="row" summary={summary} meta={stats} className={s.flatRow}>
+    <div className={s.queryBar}>
+      <div className={s.segmented} role="tablist" aria-label={title} onKeyDown={event => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const next = event.key === "Home" ? "request" : event.key === "End" ? "sql"
+          : active === "request" ? "sql" : "request";
+        switchTab(next);
+        document.getElementById(tabId(next))?.focus();
+      }}>
+        <button type="button" role="tab" id={tabId("request")} aria-selected={active === "request"}
+          aria-controls={panelId("request")} tabIndex={active === "request" ? 0 : -1}
+          onClick={() => switchTab("request")}>{requestTitle}</button>
+        <button type="button" role="tab" id={tabId("sql")} aria-selected={active === "sql"}
+          aria-controls={panelId("sql")} tabIndex={active === "sql" ? 0 : -1}
+          onClick={() => switchTab("sql")}>{sqlTitle}</button>
+      </div>
+      <button type="button" className={s.copyBtn} aria-label={copyLabel} title={copyLabel}
+        disabled={active === "sql" && !sql} onClick={async () => {
+          try { await navigator.clipboard.writeText(copyText); setCopyState("copied"); }
+          catch { setCopyState("failed"); }
+        }}>
+        {copyState === "copied" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        <span>{t(copyState === "copied" ? "Copied" : "Copy")}</span>
+      </button>
+    </div>
+    <div id={panelId(active)} role="tabpanel" aria-labelledby={tabId(active)} className={s.queryPanel}>
+      {active === "request" ? (
+        <pre tabIndex={0} aria-label={t("Query {number} raw request", { number })} className={s.queryPre}>{requestText}</pre>
+      ) : sql ? (
+        <pre tabIndex={0} aria-label={t("Compiled SQL {number}", { number })} className={s.queryPre}>{sql}</pre>
+      ) : (
+        <p className={s.missingSql}>{t("Compiled SQL was not recorded for this query.")}</p>
+      )}
+      {copyState && <p role={copyState === "failed" ? "alert" : "status"} className={s.copyFeedback}>
+        {t(copyState === "copied" ? "Copied" : "Copy failed. Select the query text and copy it.")}
+      </p>}
+    </div>
+  </Disclosure>;
+}
+
+export function RunQueries({ result, sqlFirst = false }: { result: Result; sqlFirst?: boolean }) {
+  const t = useT();
+  const { queries } = result.provenance;
+  if (!queries.length) return <p className={s.muted}>{t("No queries were recorded for this run.")}</p>;
+  if (sqlFirst) return <div className={s.flatQueries}>
+    {queries.map((query, index) => <RunQueryRow key={index} query={query} index={index} />)}
+  </div>;
+  return <div className={s.queries}>{queries.map((query, index) => {
+    const number = index + 1;
+    const { requestText, sql, title, source, stats } = queryEvidence(query, number, t);
+    const requestBlock = <QueryCode title={t(query.provider === "cube" ? "Cube query" : "Provider request")}
+      text={requestText} label={t("Query {number} raw request", { number })} copyLabel={t("Copy query {number}", { number })} />;
+    const sqlBlock = sql ? <QueryCode title={t("Compiled SQL")} text={sql} label={t("Compiled SQL {number}", { number })}
+      copyLabel={t("Copy SQL {number}", { number })} /> : <p className={s.missingSql}>{t("Compiled SQL was not recorded for this query.")}</p>;
+    return <section className={s.queryCard} key={index}>
+      <header className={s.queryHeader}>{queries.length > 1 && <strong>{title}</strong>}
+        <span>{source}</span><span>{stats}</span></header>
+      {requestBlock}{sqlBlock}
     </section>;
   })}</div>;
 }

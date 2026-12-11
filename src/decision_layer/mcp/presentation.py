@@ -4,8 +4,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+from ..core.models import Run
 from ..env import env
 from ..i18n import _
+from ..recipes.trial import trial_passed
 from ..runs.inventory_gate import INVENTORY_VALIDATOR
 
 
@@ -25,7 +27,8 @@ def _running_or(body: Any, compact) -> Any:
         and body.get("running")
         and (body.get("status") == "running" or "steps" in body)
     ):
-        return _running(body.get("run_id") or body.get("id"), body["running"])
+        notice = _running(body.get("run_id") or body.get("id"), body["running"])
+        return {**notice, **{key: body[key] for key in ("preview", "draft_trial") if body.get(key)}}
     return compact(body)
 
 
@@ -107,15 +110,15 @@ def _compact_skill(skill: dict | None) -> dict | None:
     return out
 
 
-def _skill_result_summary(result: dict) -> dict:
+def _skill_result_summary(result: dict, *, table_limit: int = 0) -> dict:
     out = _compact_result(result)
     # Each query already has its own result. Avoid resending every table in each Run response.
     out["artifacts"] = []
     if isinstance((out.get("primary") or {}).get("data"), list):
         rows = out["primary"]["data"]
-        out["primary"]["data"] = []
+        out["primary"]["data"] = rows[:table_limit]
         out["primary_preview"] = {
-            "returned": 0,
+            "returned": min(table_limit, len(rows)),
             "total": len(rows),
             "detail_tool": "get_skill_query",
             "note": "Read original query rows before selecting; selection row indices are per query, not this combined preview.",
@@ -172,6 +175,8 @@ def _compact_run(run: dict) -> dict:
         "conclusion_revision": len(run.get("conclusion_history", [])),
         "conclusion_history": run.get("conclusion_history", []),
         "status": run["status"],
+        "preview": run.get("preview", False),
+        "draft_trial": run.get("draft_trial", False),
         "recipe": run["plan"].get("recipe"),
         "run_url": env("DL_WEB_URL", "http://localhost:3000").rstrip("/")
         + "/runs/"
@@ -217,7 +222,7 @@ def _compact_run(run: dict) -> dict:
                 "agent_wired": s.get("agent_wired", False),
                 "goal_ids": s["step"].get("goal_ids", []),
                 "author": s.get("author"),
-                "result": _skill_result_summary(s["result"])
+                "result": _skill_result_summary(s["result"], table_limit=25 if run.get("draft_trial") else 0)
                 if s.get("skill")
                 else _compact_result(s["result"]),
             }
@@ -267,6 +272,14 @@ def _compact_run(run: dict) -> dict:
         out["next"] = {
             "tools": ["run_step", "complete_run"] if run["steps"] else ["run_step"],
             "run_id": run["id"],
+        }
+    elif run["status"] == "completed" and run.get("draft_trial") and trial_passed(Run.model_validate(run)):
+        out["next"] = {
+            "question": _("Would you like to save this analysis, or change the conditions and test it again?"),
+            "note": _(
+                "In the same reply, show the result table, then ask this question as the last line. "
+                "Call save_recipe only after the user explicitly chooses to save."
+            ),
         }
     if recipe:
         out["scope_note"] = (

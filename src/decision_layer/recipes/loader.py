@@ -163,7 +163,7 @@ class RecipeStore:
         return f"{major}.{minor}.{int(patch) + 1}"
 
     def activate(self, recipe: Recipe, base_version: str | None, *, actor: str,
-                 actor_name: str | None = None, note: str | None = None) -> Recipe:
+                 actor_name: str | None = None, note: str | None = None, trial_run_id: str | None = None) -> Recipe:
         """Add an immutable version checked against the caller's active base."""
         from .authoring import RecipeConflict, RecipeEditError, derive_scope, order_steps
         from .compiler import natural_recipe, verify_identity
@@ -185,13 +185,16 @@ class RecipeStore:
             if (self.directory / ".retired" / f"{recipe.name}.json").exists():
                 raise RecipeConflict("This Recipe is archived. Restore it before saving another version.")
             versions = self._recipes.get(recipe.name)
+            if trial_run_id and versions:
+                raise RecipeEditError(_("Draft trial evidence is available only for the first save."), field="trial")
             active = self._latest_published(recipe.name) if versions else None
             if versions and self._latest(recipe.name).space != recipe.space:
                 raise RecipeConflict("A saved Recipe cannot change spaces. Save a copy under a new name.")
             if (active.version if active else None) != base_version or recipe.version != self._next_version(recipe.name, recipe.version):
                 raise RecipeConflict("Recipe changed. Reload the latest version before saving.")
             event = self._audit("publish", recipe.name, recipe.version, actor, actor_name=actor_name,
-                                note=(note or "").strip() or None, source_run=recipe.origin_runs[0] if recipe.origin_runs else None)
+                                note=(note or "").strip() or None, source_run=recipe.origin_runs[0] if recipe.origin_runs else None,
+                                trial_run_id=trial_run_id)
             try:
                 self._write_version(recipe)
             except Exception:
