@@ -12,9 +12,11 @@ from ..core.models import CompiledRecipePlan, DatasetSpec, Filter, PlannedRecipe
 from ..i18n import _
 from ..methods import InvalidBinding
 from ..methods.registry import MethodRegistry
+from ..methods.input_contracts import check_query_inputs
 from .authoring import derive_scope, validate_recipe
 from .drift import RecipeDrift, digest, model_manifest, model_signatures, visible_signatures
 from .handoffs import earlier_steps, result_handoffs
+from .input_contracts import check_result_sources
 from .periods import inline, ref as period_ref
 from .routing import semantic_refs
 from .wiring import authored_instruction, fixed_parameters, instruction_sources, mentions, open_inputs, references, short
@@ -44,7 +46,17 @@ def method_uses_plain(recipe: Recipe, registry) -> bool:
 
 
 def natural_recipe(recipe: Recipe, registry) -> bool:
-    return recipe.authoring == "natural" or method_uses_plain(recipe, registry)
+    if recipe.authoring == "natural" or method_uses_plain(recipe, registry):
+        return True
+    for step in recipe.steps:
+        try:
+            manifest = registry.get(step.method, step.method_version).manifest
+        except InvalidBinding:
+            continue
+        if any(spec.input_contract for values in (manifest.roles, manifest.data_inputs, manifest.parameters)
+               for spec in values.values()):
+            return True
+    return False
 
 
 def binding_method_signatures(recipe: Recipe, registry) -> dict[str, str]:
@@ -454,6 +466,7 @@ async def compile_recipe(recipe: Recipe, registry, provider, credentials) -> dic
     try:
         validate_recipe(recipe, registry=registry)
         handoffs = result_handoffs(recipe, registry)
+        handoffs.extend(check_result_sources(recipe, registry, catalog, handoffs))
         for step in steps:
             chosen = instruction_sources(step.purpose)
             linked_sources = {item["from_step_id"] for item in handoffs if item["to_step_id"] == step.id}
@@ -466,6 +479,8 @@ async def compile_recipe(recipe: Recipe, registry, provider, credentials) -> dic
             method = registry.get(step.method, step.method_version)
             linked = {item["target_input"] for item in handoffs if item["to_step_id"] == step.id}
             remaining = set(open_inputs(step, method.manifest, fixed_parameters(recipe, step))) - linked
+            if not remaining:
+                check_query_inputs(method.manifest, step.bindings, catalog)
             if remaining:
                 labels = [method.manifest.parameters[name].label or name if name in method.manifest.parameters else name
                           for name in sorted(remaining)]

@@ -39,12 +39,11 @@ function links(steps: PlanStep[], selections: Recipe["selections"]): Link[] {
         }
       }
     }
-    const declared = resultSources(step.purpose);
     const dependencies = stepDependencies(step, selections);
-    for (const id of new Set([...dependencies.keys(), ...(declared ?? step.uses ?? [])])) {
+    for (const id of new Set([...dependencies.keys(), ...(step.uses ?? [])])) {
       const from = index.get(id);
       if (from !== undefined && !found.some(link => link.from === from && link.to === to)) {
-        found.push({ from, to, count: 0, kind: declared?.includes(id) ? "pending" : "data" });
+        found.push({ from, to, count: 0, kind: "data" });
       }
     }
   });
@@ -61,7 +60,7 @@ const edgeKey = (link: Link) => `${link.kind}:${link.from}:${link.to}:${link.par
 
 function graph(recipe: Recipe, steps: PlanStep[], methods: MethodManifest[] | null | undefined, titleFor: (ref: string) => string, t: Translate, objects: SemanticObject[], hints: ResultHandoffPreview[]) {
   const byName = new Map(methods?.map(method => [method.name, method]));
-  const found = links(steps, recipe.selections);
+  const found = recipe.compiled_plan?.handoffs != null ? [] : links(steps, recipe.selections);
   const indices = new Map(steps.map((step, index) => [step.id || `step_${index + 1}`, index]));
   for (const hint of hints) {
     const from = indices.get(hint.from_step_id), to = indices.get(hint.to_step_id);
@@ -132,7 +131,7 @@ export function RecipeCanvas({ recipe, projectedHandoffs, steps, methods, titleF
   const editable = !!onChange && recipe.authoring === "natural";
   const [notice, setNotice] = useState("");
   const [detailId, setDetailId] = useState<string | null>(null);
-  const hints = projectedHandoffs ?? recipe.handoffs ?? recipe.compiled_plan?.handoffs ?? noHandoffs;
+  const hints = projectedHandoffs ?? recipe.compiled_plan?.handoffs ?? recipe.handoffs ?? noHandoffs;
   const { nodes, edges, found } = useMemo(() => {
     const built = graph(recipe, steps, methods, titleFor, t, objects, hints);
     if (editable && !recipe.answer && !recipe.synthesis) built.nodes.push({ id: "outcome", kind: "result", icon: "ai", status: "skipped", title: t("Add an answer guide"), meta: t("Optional") });

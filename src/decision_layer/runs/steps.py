@@ -160,12 +160,15 @@ async def execute_step(
     ctx = await context(creds, run)
     ctx.step_id = step.id
     method = registry.get(resolved.method, resolved.method_version)
+    from ..recipes.input_contracts import check_recorded_result_inputs
+    result_refs = check_recorded_result_inputs(run, resolved, method, registry, ctx.catalog, resolutions)
     skill = None
     if method.manifest.implementation == "skill":
         from ..core.models import SkillExecution
 
         registry.plannable(resolved.method, resolved.method_version)
         refs = registry._check_bindings(method, ctx, resolved.bindings)
+        refs = list(dict.fromkeys([*refs, *(ref for values in result_refs.values() for ref in values)]))
         # Validate bound semantic conditions before asking the agent to query.
         from ..methods.common import path_filters
 
@@ -200,6 +203,7 @@ async def execute_step(
             resolved.bindings,
             resolved.params,
             version=resolved.method_version,
+            verified_result_refs=result_refs,
         )
     result.run_id = run.id
     result.step_id = step.id

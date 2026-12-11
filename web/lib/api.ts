@@ -30,7 +30,23 @@ export interface SemanticCatalog {
   discovered_at: string;
 }
 
+export interface InputFieldContract {
+  allowed_refs?: string[];
+  fixed_reason?: string | null;
+  concept?: string | null;
+  unit?: string | null;
+}
+
+export interface InputGrainContract {
+  version: 1;
+  grain: "aggregate" | "entity";
+  time_granularity?: string | null;
+  keys: string[];
+  reason: string;
+}
+
 export interface RoleSpec {
+  input_contract?: (InputFieldContract & { version: 1; source: "catalog"; reason: string }) | null;
   shared_role?: string;
   data_type?: string | null;
   accepted_kinds?: Kind[] | null;
@@ -47,6 +63,7 @@ export interface RoleSpec {
 }
 
 export interface ParamSpec {
+  input_contract?: (InputGrainContract & { source: "result"; columns: Record<string, InputFieldContract> }) | null;
   result_port?: string; result_bundle?: string;
   type: string;
   enum?: string[] | null;
@@ -67,6 +84,7 @@ export interface ParamSpec {
 export interface MethodGuide { name: string; version: string; sha256: string; markdown: string; enforcement: "advisory"; suggested_methods: string[] }
 
 export interface DataInputContract {
+  input_contract?: (InputGrainContract & { source: "catalog" }) | null;
   measures?: string[];
   dimensions?: string[];
   columns?: Record<string, RoleSpec>;

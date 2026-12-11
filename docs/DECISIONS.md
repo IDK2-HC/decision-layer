@@ -97,3 +97,13 @@ and require recorded evidence from the same goal.
 `get_run` and `complete_run` expose the same performed and unverified checks
 derived from stored execution records. These checks attest to the recorded
 scope. Chat responses remain the responsibility of the connected client.
+
+## ADR-179 — Input contracts can require governed semantics and evidence
+
+Method authors may opt in to versioned role and table input contracts for
+provider-declared concept and unit, exact references with a reason, and table
+grain and keys. Compilation checks the caller's catalog and declared wiring.
+Execution rechecks bindings and validates recorded table inputs against the
+producer, result port and current invocation before calling the consumer.
+Existing Method definitions omit unset contracts when serialized, preserving
+their manifest signatures and existing Recipe and Run snapshot fingerprints.

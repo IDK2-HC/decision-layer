@@ -81,6 +81,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
   const liveRecipe = useRef(recipe);
   liveRecipe.current = recipe;
   const [planResult, setPlanResult] = useState<RecipeCompileResult | null>(null);
+  const [staleHandoffs, setStaleHandoffs] = useState<NonNullable<Recipe["handoffs"]>>([]);
   const [planError, setPlanError] = useState("");
   const [compiling, setCompiling] = useState(false);
   const inspector = useRef<HTMLElement>(null);
@@ -94,7 +95,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
   const unsavedEdits = saved ? dirty : edited;
   const steps = recipe.steps;
   const active = steps[selected];
-  const handoffs = planResult?.plan?.handoffs ?? recipe.handoffs ?? recipe.compiled_plan?.handoffs ?? [];
+  const handoffs = planResult?.plan?.handoffs ?? recipe.compiled_plan?.handoffs ?? recipe.handoffs ?? [];
   const invalidOutcome = !!recipe.synthesis && (!recipe.synthesis.title.trim() || !Object.values(recipe.synthesis.contributions).some(value => value.trim()));
   const title = (ref: string) => byRef.get(ref)?.title || t("Name needs checking");
   const latestManifest = methods?.find(method => method.name === active?.method);
@@ -165,7 +166,12 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
       const updated = nextById.get(step.id);
       return step.id && updated && JSON.stringify(step) === JSON.stringify(updated) ? [step.id] : [];
     }));
-    const preview = handoffs.filter(handoff => unchanged.has(handoff.from_step_id) && unchanged.has(handoff.to_step_id));
+    const context = (value: Recipe) => [value.semantic_scope, value.space, value.mode, value.selections,
+      value.method_parameters, value.inputs, value.periods, value.evaluation_week, value.default_scope];
+    const sameContext = JSON.stringify(context(recipe)) === JSON.stringify(context(next));
+    const preview = handoffs.filter(handoff => sameContext && unchanged.has(handoff.from_step_id) && unchanged.has(handoff.to_step_id));
+    const stale = handoffs.filter(handoff => !preview.includes(handoff));
+    if (stale.length) setStaleHandoffs(stale);
     setEdited(true);
     setRecipe({ ...next, compiled_plan: null, handoffs: preview });
     setError(""); setFieldError(null); clearReview();
@@ -177,6 +183,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
       const result = await api<RecipeCompileResult>("/recipes:compile", { body: { recipe: candidate } });
       if (liveRecipe.current !== sourceRecipe) return null;
       setPlanResult(result);
+      if (result.status === "valid") setStaleHandoffs([]);
       return result;
     } catch (cause) {
       if (liveRecipe.current === sourceRecipe) {
@@ -357,6 +364,8 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
               }}/></label>}
           {activeManifest ? <StepPanel key={`${selected}-${active.method}`} step={active} stepIndex={selected} manifest={activeManifest}
             recipe={{ ...recipe, handoffs }}
+            evidenceStep={planResult?.recipe?.steps[selected]} periods={planResult?.plan?.steps?.[selected]?.periods}
+            staleHandoffs={staleHandoffs}
             methods={allMethods ?? methods ?? []} objects={objects} catalogReady={catalogReady} onRecipeChange={change} /> : !settingsError && <p role="status">{t("Loading analysis settings…")}</p>}
 
         </div>}

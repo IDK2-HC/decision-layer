@@ -29,6 +29,12 @@ def analyze(data, descending=True):
 
 Use a number, dictionary, DataFrame, or list of row dictionaries as the result. Declare governed input tables in `SKILL.md` frontmatter under `data_inputs`, keyed by their `analyze` argument names. Python receives the authorized data and options in an isolated worker.
 
+### Review input sources and contracts
+
+For each step show catalog input and earlier-step input separately. Identify explicit `@Cube.field` mentions, bound fields, query tables, period and date members. Mark a required value with no verified binding as needing a connection. An explicitly declared run input is decided at execution. For a verified handoff give the producing step, output and receiving parameter. Filter values narrow a new governed query. A table port passes the producer's recorded rows in the same execution. Ask for an unresolved mapping before running.
+
+On a new Method, an optional `input_contract` with `version: 1` and `source: catalog` on a role specifies a business `concept`, `unit` and `reason`. Match the provider's explicitly declared member metadata, such as the quantity concept and kg. Use `allowed_refs` and explain each fixed-reference requirement with `fixed_reason` when the analysis depends on an exact definition. Declare a `data_inputs` contract with `grain`, `keys`, `reason` and optional `time_granularity`. For a recorded table, declare a required `result_inputs` parameter with `type: table`, its `result_port`, and a `source: result` contract specifying keys, grain and each column's semantic requirements. Show these declarations with the full source in the technical review. If the catalog cannot verify a requirement, ask for the missing definition.
+
 ## Skill Method
 
 Describe what to query, compare, and pass on in `SKILL.md`. A query needs an execution plan that binds available measures, dimensions and scope. Interpretations and meeting summaries can cite completed steps. A guide is not itself evidence that a query or statistical check ran.

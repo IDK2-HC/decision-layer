@@ -122,6 +122,13 @@ def _input_roles(inputs, options, *, prior=None):
 def create_registration(source, *, name, version, label, description, parameters, data_inputs=None, header=None):
     """Keep the single-table shortcut and register explicit tables by ordinary argument name."""
     tables, options = _plain_arguments(parameters)
+    results = header.result_inputs if header else {}
+    if set(results) - tables:
+        raise ValueError("Result inputs must be required analyze arguments.")
+    tables -= results.keys()
+    options.update(results)
+    if results and not tables and data_inputs is None:
+        data_inputs = {}
     if data_inputs is None:
         if len(tables) != 1:
             raise ValueError("Define an input table for each required analyze argument in Inputs and results.")
@@ -133,7 +140,7 @@ def create_registration(source, *, name, version, label, description, parameters
         origin = "plain_defaults"
         query_parameters = options
     else:
-        if not data_inputs or set(data_inputs) != tables:
+        if set(data_inputs) != tables:
             raise ValueError("Input table names must match the required arguments of analyze exactly.")
         roles, query_parameters = _input_roles(data_inputs, options)
         origin = "author_input_mapping"

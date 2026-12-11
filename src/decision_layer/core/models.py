@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
 from pydantic import field_validator
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from .ids import SemanticRefStr, VersionedRefStr
 from .periods import ExecutionPolicy, PeriodChoice, checked_range
@@ -147,7 +147,71 @@ class Dataset(BaseModel):
 
 # ── Methods ─────────────────────────────────────────────────────────────────
 
-class RoleSpec(BaseModel):
+class InputFieldContract(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    allowed_refs: list[SemanticRefStr] = Field(default_factory=list)
+    fixed_reason: str | None = Field(default=None, min_length=1)
+    concept: str | None = Field(default=None, min_length=1)
+    unit: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def unique_refs(self):
+        if not (self.allowed_refs or self.concept or self.unit):
+            raise ValueError("Input contracts must declare a concept, unit, or exact references")
+        if self.allowed_refs and not (self.fixed_reason or "").strip():
+            raise ValueError("Exact references require a fixed_reason")
+        if len(self.allowed_refs) != len(set(self.allowed_refs)):
+            raise ValueError("Input contract requires distinct governed references")
+        return self
+
+
+class CatalogFieldContract(InputFieldContract):
+    version: Literal[1]
+    source: Literal["catalog"]
+    reason: str = Field(min_length=1)
+
+
+class InputGrainContract(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    version: Literal[1]
+    grain: Literal["aggregate", "entity"]
+    time_granularity: Granularity | None = None
+    keys: list[str] = Field(min_length=1)
+    reason: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def unique_keys(self):
+        if len(self.keys) != len(set(self.keys)) or any(not key.strip() for key in self.keys):
+            raise ValueError("Input contract requires distinct nonempty grain keys")
+        return self
+
+
+class QueryInputContract(InputGrainContract):
+    source: Literal["catalog"]
+
+
+class ResultInputContract(InputGrainContract):
+    source: Literal["result"]
+    columns: dict[str, InputFieldContract] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def declared_keys(self):
+        if not set(self.keys) <= self.columns.keys():
+            raise ValueError("Result input grain keys must be declared columns")
+        return self
+
+
+class _OptionalInputContract(BaseModel):
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        data = handler(self)
+        if data.get("input_contract") is None:
+            data.pop("input_contract", None)
+        return data
+
+
+class RoleSpec(_OptionalInputContract):
+    input_contract: CatalogFieldContract | None = None
     shared_role: str | None = None
     kind: SemanticKind | Literal["entity"]
     accepted_kinds: list[SemanticKind] | None = None
@@ -163,9 +227,10 @@ class RoleSpec(BaseModel):
     exclusive_group: str | None = None  # alternative semantic inputs, shown as one picker
 
 
-class DataInput(BaseModel):
+class DataInput(_OptionalInputContract):
     """Column names are also runtime binding names; Cube refs stay outside Python."""
     model_config = ConfigDict(extra="forbid", frozen=True)
+    input_contract: QueryInputContract | None = None
     measures: list[str] = Field(default_factory=list)
     dimensions: list[str] = Field(default_factory=list)
     # Normalized column contracts shared by every execution surface.
@@ -225,7 +290,8 @@ class InputVisibility(BaseModel):
     equals: str | bool | int | float
 
 
-class ParamSpec(BaseModel):
+class ParamSpec(_OptionalInputContract):
+    input_contract: ResultInputContract | None = None
     result_port: str | None = None
     result_bundle: str | None = None
     type: Literal["string", "integer", "number", "boolean", "enum", "date_range", "number_list",
@@ -243,6 +309,15 @@ class ParamSpec(BaseModel):
     semantic_role: str | None = None
     source_policy: InputSourcePolicy | None = None
     visible_when: InputVisibility | None = None
+
+    @model_validator(mode="after")
+    def result_contract_is_typed(self):
+        if self.input_contract and (
+            self.type != "table" or not self.required or not self.result_port
+            or self.default is not None or self.result_bundle
+        ):
+            raise ValueError("A result input contract needs a required table parameter with a result port")
+        return self
 
 
 ArtifactType = Literal["estimate", "interval", "table", "breakdown_table", "contribution_table",

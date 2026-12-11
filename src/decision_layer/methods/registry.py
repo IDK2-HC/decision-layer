@@ -109,13 +109,20 @@ class MethodRegistry:
                 if caller is None or can_read(caller, method.manifest.space)]
 
     async def run(self, name: str, ctx: ExecutionContext, bindings: dict[str, Any],
-                  params: dict[str, Any] | None = None, *, version: str | None = None) -> Result:
+                  params: dict[str, Any] | None = None, *, version: str | None = None,
+                  verified_result_refs: dict[str, list[str]] | None = None) -> Result:
         method = self.get(name, version)
         if method.manifest.implementation == "skill":
             raise InvalidBinding("Skill Methods are guidance, not executable steps. Start a Run with guide=name, then execute its registered Python tools.")
         params = self.resolve_params(name, params or {}, version=version)
         refs = self._check_bindings(method, ctx, bindings)
+        from .input_contracts import check_query_inputs
+        check_query_inputs(method.manifest, bindings, ctx.catalog)
         for key, spec in method.manifest.parameters.items():
+            if spec.input_contract:
+                if not verified_result_refs or key not in verified_result_refs:
+                    raise InvalidBinding(_("The result input has no verified producer in this invocation."), field=f"params.{key}")
+                refs.extend(ref for ref in verified_result_refs[key] if ref not in refs)
             value = params.get(key)
             parameter_references = parameter_refs(spec.type, value) if spec.type in ("condition", "filters", "drill_path") else (value or []) if spec.type == "ref_list" else []
             if spec.semantic_kind and spec.type == "string" and value:
@@ -340,3 +347,6 @@ class MethodRegistry:
                                    ref=ref, metric_kind=obj.metric_kind, role=name, allowed=role.metric_kinds))
         if role.data_type and obj.data_type != role.data_type:
             raise InvalidBinding(_("The semantic role has an incompatible data type"), role=name)
+        if role.input_contract:
+            from .input_contracts import check_field
+            check_field(role.input_contract, obj, field=f"bindings.{name}")

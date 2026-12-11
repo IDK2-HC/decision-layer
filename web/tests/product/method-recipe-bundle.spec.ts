@@ -263,3 +263,58 @@ test("a legacy Recipe keeps its read-only graph and version", async ({page}) => 
   await expect(page.getByRole("button", {name:"Recipe 편집", exact:true})).toHaveCount(0);
   await expect(page.getByRole("heading", {name:"지금 실행", exact:true})).toHaveCount(0);
 });
+
+test("step inputs distinguish governed fields, verified table ports, and a stale link", async ({ page }) => {
+  const metric = "cube://local/sales/net";
+  const date = "cube://local/sales/day";
+  const hidden = "cube://local/sales/private_field";
+  const methods = [handoffMethods[0], {
+    ...handoffMethods[2], requires_period: true,
+    parameters: { shipments: { type: "table", label: "검토 입력" } },
+    data_inputs: { review: { measures: ["weight"], period_parameter: "current" } },
+    roles: { weight: { required: true, input_contract: {
+      version: 1, source: "catalog", unit: "kg", reason: "출고중량",
+      allowed_refs: [metric, hidden], fixed_reason: "승인된 산식 기준",
+    } } },
+  }];
+  const edge = { from_step_id: "step_1", to_step_id: "step_2", output: "상품별 출고표",
+    target_input: "shipments", member: null, kind: "port" as const };
+  const draft: Recipe = {
+    ...handoffRecipe, name: "verify-step-inputs", authoring: "natural",
+    steps: [
+      { ...handoffRecipe.steps[0], purpose: "상품별 출고량을 계산합니다." },
+      { ...handoffRecipe.steps[2], id: "step_2", purpose: "@sales.net을 확인합니다.",
+        bindings: { weight: metric }, params: { current: { source: "period", expression: "evaluation" } } },
+    ],
+    handoffs: [{ ...edge, output: "stale legacy output" }],
+    compiled_plan: { handoffs: [edge] },
+  };
+  await page.route("**/api/methods", route => route.fulfill({ json: methods }));
+  await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects: [
+    { ref: metric, kind: "measure", title: "출고중량", time_dimension: date, public: true },
+    { ref: date, kind: "time_dimension", title: "출고일", public: true },
+    { ref: hidden, kind: "measure", title: "숨긴 필드", public: false },
+  ] } }));
+  await page.route("**/api/recipes/verify-step-inputs/edit", route => route.fulfill({ json: draft }));
+  await page.goto("recipes/verify-step-inputs/edit");
+  await page.getByRole("button", { name: "상품별 출고표", exact: true }).click();
+  await page.getByRole("dialog", { name: "예상 결과 전달" }).getByRole("button", { name: "닫기", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "앞 단계에서 전달받는 입력" })).toBeVisible();
+  const links = page.getByRole("list", { name: "사용하는 이전 결과" });
+  await expect(links).toContainText("계획된 표 전달");
+  await links.getByText("출력과 수신 슬롯").click();
+  await expect(links).toContainText("상품별 출고표 → 검토 입력");
+  await expect(links).not.toContainText("stale legacy output");
+  const fields = page.getByRole("region", { name: "이 단계에서 분석할 데이터", exact: true });
+  await expect(fields.getByRole("link", { name: "출고중량", exact: true })).toHaveCount(1);
+  await expect(fields).toContainText("@로 명시");
+  await fields.getByText("입력 계약과 기간").click();
+  await expect(fields).toContainText("review");
+  await expect(fields).toContainText("출고일");
+  await expect(fields).toContainText("승인된 산식 기준");
+  await expect(fields).not.toContainText(hidden);
+  await page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true }).fill("추가 확인합니다.");
+  await expect(page.getByText("이전 확인 결과 · 재확인 필요", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "상품별 출고표", exact: true })).toHaveCount(0);
+  await expect(fields).toContainText("연결 필요");
+});

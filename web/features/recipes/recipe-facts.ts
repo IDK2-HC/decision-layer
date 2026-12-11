@@ -18,36 +18,65 @@ function scopeBinding(value: unknown, scope: Recipe["semantic_scope"]): unknown 
 }
 
 export function stepFields(step: PlanStep, manifest: MethodManifest | undefined, recipe: Recipe, objects: SemanticObject[], catalogReady: boolean) {
-  const byRef = new Map(objects.map(object => [object.ref, object]));
+  const visible = new Map(objects.filter(object => object.public !== false).map(object => [object.ref, object]));
   const bound = new Set<string>();
   let atRunTime = false;
+  let needsBinding = false;
   for (const [name, raw] of Object.entries(step.bindings)) {
     const value = scopeBinding(raw, recipe.semantic_scope);
-    const values = Array.isArray(value) ? value : [value];
-    refs(value, bound);
-    const role = manifest?.roles[name];
-    const hasInput = Array.isArray(raw) ? raw.length > 0 : raw != null && raw !== "";
-    if (hasInput && (role?.kind === "measure" || role?.accepted_kinds?.includes("measure"))
-      && (values.length === 0 || values.some(item => typeof item !== "string" || !item.startsWith("cube://")))) atRunTime = true;
+    const selected = new Set<string>();
+    refs(value, selected);
+    for (const ref of selected) {
+      bound.add(ref);
+    }
+    if (manifest?.roles[name]?.required && selected.size === 0) {
+      if (raw && typeof raw === "object" && "source" in raw && raw.source === "input"
+          && "name" in raw && typeof raw.name === "string" && recipe.inputs?.[raw.name]) atRunTime = true;
+      else needsBinding = true;
+    }
   }
-  if (manifest) {
-    atRunTime ||= openInputs(step, manifest, recipe).some(name => {
-      const role = manifest.roles[name];
-      return role?.kind === "measure" || role?.accepted_kinds?.includes("measure");
-    });
-  }
+  if (manifest) needsBinding ||= openInputs(step, manifest, recipe).some(name => !!manifest.roles[name]);
+
   const options = new Set<string>();
   refs(step.params, options);
   const mentioned = new Set(mentions(step.purpose));
-  const fields = objects.filter(field => field.public !== false &&
-    (bound.has(field.ref) || options.has(field.ref) || mentioned.has(shortRef(field.ref))));
-  if (!catalogReady) return { atRunTime, unavailable: [], fields };
-  const visibleNames = new Set(objects.map(object => shortRef(object.ref)));
-  const unavailable = [...new Set([
-    ...[...bound, ...options].filter(ref => !byRef.has(ref)).map(shortRef),
+  const dateCandidates = new Set<string>();
+  const inputs = Object.entries(manifest?.data_inputs ?? {}).map(([name, spec]) => {
+    const columns = [...new Set([...Object.keys(spec.columns ?? {}), ...(spec.measures ?? []),
+      ...(spec.dimensions ?? []), ...(spec.entity ? [spec.entity] : [])])];
+    const dateRefs = new Set<string>();
+    const candidatesForDate = new Set<string>();
+    for (const column of columns) {
+      const value = scopeBinding(step.bindings[column], recipe.semantic_scope);
+      const candidates = Array.isArray(value) ? value : [value];
+      for (const ref of candidates) {
+        const field = typeof ref === "string" ? visible.get(ref) : undefined;
+        if (field?.kind === "time_dimension") dateRefs.add(field.ref);
+        if (field?.kind === "measure" && (spec.period_parameter || spec.time_granularity || manifest?.requires_period)
+            && field.time_dimension && visible.has(field.time_dimension)) candidatesForDate.add(field.time_dimension);
+      }
+    }
+    candidatesForDate.forEach(ref => dateCandidates.add(ref));
+    const value = spec.period_parameter ? step.params[spec.period_parameter] : undefined;
+    const period = value && typeof value === "object" && "expression" in value ? value.expression : value;
+    return { name, spec, dateRefs: [...dateRefs], dateCandidates: [...candidatesForDate], period };
+  });
+  const exactMentions = new Set([...mentioned].flatMap(name => {
+    const candidates = [...visible.values()].filter(field => shortRef(field.ref) === name);
+    return candidates.length === 1 ? [candidates[0].ref] : [];
+  }));
+  const fields = [...visible.values()].filter(field =>
+    bound.has(field.ref) || options.has(field.ref) || exactMentions.has(field.ref) || dateCandidates.has(field.ref));
+  const evidence = new Map(fields.map(field => [field.ref, {
+    mentioned: exactMentions.has(field.ref), bound: bound.has(field.ref), option: options.has(field.ref),
+    date: field.kind === "time_dimension" && bound.has(field.ref), dateCandidate: dateCandidates.has(field.ref),
+  }]));
+  const visibleNames = new Set([...exactMentions].map(shortRef));
+  const missing = new Set([
+    ...[...bound, ...options].filter(ref => !visible.has(ref)).map(shortRef),
     ...[...mentioned].filter(name => !visibleNames.has(name)),
-  ])];
-  return { atRunTime, unavailable, fields };
+  ]);
+  return { atRunTime, needsBinding, unavailable: catalogReady ? missing.size : 0, fields, evidence, inputs };
 }
 
 /** Estimate from registered Method inputs; an agent-executed Skill can try up to 12 queries. */

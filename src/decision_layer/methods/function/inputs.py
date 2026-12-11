@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from ...core.models import Filter
 from ...i18n import _
 from ..context import Refused
+from ..input_contracts import check_grain
 
 
 async def query_inputs(ctx, inputs, roles, bindings, params, *, catalog_dates=False):
@@ -106,6 +107,9 @@ async def query_inputs(ctx, inputs, roles, bindings, params, *, catalog_dates=Fa
             )
             + (["time"] if spec.time_granularity else []),
         }
+        if spec.input_contract:
+            check_grain(spec.input_contract, resolved[name]["grain"], resolved[name]["grain_keys"],
+                        field=name, time_granularity=spec.time_granularity)
         resolved[name]["column_args"] = {
             argument: (
                 [alias for alias, _ in data.roles.get(argument, [])]
