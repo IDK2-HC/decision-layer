@@ -40,7 +40,6 @@ export function stepFields(step: PlanStep, manifest: MethodManifest | undefined,
   const options = new Set<string>();
   refs(step.params, options);
   const mentioned = new Set(mentions(step.purpose));
-  const dateCandidates = new Set<string>();
   const inputs = Object.entries(manifest?.data_inputs ?? {}).map(([name, spec]) => {
     const columns = [...new Set([...Object.keys(spec.columns ?? {}), ...(spec.measures ?? []),
       ...(spec.dimensions ?? []), ...(spec.entity ? [spec.entity] : [])])];
@@ -56,7 +55,6 @@ export function stepFields(step: PlanStep, manifest: MethodManifest | undefined,
             && field.time_dimension && visible.has(field.time_dimension)) candidatesForDate.add(field.time_dimension);
       }
     }
-    candidatesForDate.forEach(ref => dateCandidates.add(ref));
     const value = spec.period_parameter ? step.params[spec.period_parameter] : undefined;
     const period = value && typeof value === "object" && "expression" in value ? value.expression : value;
     return { name, spec, dateRefs: [...dateRefs], dateCandidates: [...candidatesForDate], period };
@@ -66,10 +64,10 @@ export function stepFields(step: PlanStep, manifest: MethodManifest | undefined,
     return candidates.length === 1 ? [candidates[0].ref] : [];
   }));
   const fields = [...visible.values()].filter(field =>
-    bound.has(field.ref) || options.has(field.ref) || exactMentions.has(field.ref) || dateCandidates.has(field.ref));
+    bound.has(field.ref) || options.has(field.ref) || exactMentions.has(field.ref));
   const evidence = new Map(fields.map(field => [field.ref, {
     mentioned: exactMentions.has(field.ref), bound: bound.has(field.ref), option: options.has(field.ref),
-    date: field.kind === "time_dimension" && bound.has(field.ref), dateCandidate: dateCandidates.has(field.ref),
+    date: field.kind === "time_dimension" && bound.has(field.ref),
   }]));
   const visibleNames = new Set([...exactMentions].map(shortRef));
   const missing = new Set([

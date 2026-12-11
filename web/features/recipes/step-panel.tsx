@@ -127,7 +127,7 @@ export function StepMetricNote({ step, manifest, recipe, objects, catalogReady, 
     {fields.length > 0 && <ul>{fields.map(field => {
       const item = evidence.get(field.ref)!;
       const sources = [item.mentioned && t("Mentioned with @"), item.bound && t("Method binding"),
-        item.option && t("Step setting"), item.mentioned && !item.bound && !item.option && t("Needs binding"), (item.date ? t("Date field") : item.dateCandidate && t("Catalog date candidate"))].filter(Boolean);
+        item.option && t("Step setting"), item.mentioned && !item.bound && !item.option && t("Needs binding"), item.date && t("Date field")].filter(Boolean);
       return <li key={field.ref}>
         <CubeLink semanticRef={field.ref}>{field.title}</CubeLink>
         {sources.length > 0 && <small className={s.hint}> · {sources.join(" · ")}</small>}

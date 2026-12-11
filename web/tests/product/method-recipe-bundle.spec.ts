@@ -308,6 +308,7 @@ test("step inputs distinguish governed fields, verified table ports, and a stale
   const fields = page.getByRole("region", { name: "이 단계에서 분석할 데이터", exact: true });
   await expect(fields.getByRole("link", { name: "출고중량", exact: true })).toHaveCount(1);
   await expect(fields).toContainText("@로 명시");
+  await expect(fields.getByRole("link", { name: "출고일", exact: true })).toHaveCount(0);
   await fields.getByText("입력 계약과 기간").click();
   await expect(fields).toContainText("review");
   await expect(fields).toContainText("출고일");
