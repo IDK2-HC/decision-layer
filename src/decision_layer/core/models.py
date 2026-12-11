@@ -317,6 +317,8 @@ class ParamSpec(_OptionalInputContract):
             or self.default is not None or self.result_bundle
         ):
             raise ValueError("A result input contract needs a required table parameter with a result port")
+        if self.input_contract and self.source_policy is not None:
+            raise ValueError("A contracted table always reads its declared result port. Omit source_policy.")
         return self
 
 

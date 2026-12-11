@@ -80,6 +80,18 @@ def fixture(tmp_path, cube_meta):
     return provider, own, producer, consumer, draft, store
 
 
+
+@pytest.mark.parametrize("policy", [
+    {"allowed": ["literal"], "default": "literal"},
+    {"allowed": ["step"], "default": "previous_result"},
+])
+def test_contracted_table_cannot_declare_a_second_source_policy(policy):
+    with pytest.raises(ValueError, match="Omit source_policy"):
+        ParamSpec.model_validate({
+            "type": "table", "required": True, "result_port": "shipments",
+            "input_contract": TABLE, "source_policy": policy,
+        })
+
 def test_old_manifest_serializes_without_empty_contracts_and_new_contract_round_trips(fixture):
     _, _, producer, consumer, _, _ = fixture
     serialized = producer.manifest.model_dump(mode="json")

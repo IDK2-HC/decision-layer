@@ -109,7 +109,7 @@ async def query_inputs(ctx, inputs, roles, bindings, params, *, catalog_dates=Fa
         }
         if spec.input_contract:
             check_grain(spec.input_contract, resolved[name]["grain"], resolved[name]["grain_keys"],
-                        field=name, time_granularity=spec.time_granularity)
+                        field=name, time_granularity=data.dataset.spec.time.granularity if data.dataset.spec.time else None)
         resolved[name]["column_args"] = {
             argument: (
                 [alias for alias, _ in data.roles.get(argument, [])]
