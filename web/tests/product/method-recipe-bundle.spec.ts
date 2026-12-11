@@ -43,7 +43,7 @@ test("Recipe graph shows only read-only projected handoffs with their matched in
     ],
   }}));
   await page.goto("recipes/price-meeting");
-  const fields = page.getByRole("region", { name:"이 단계에서 분석할 데이터", exact:true });
+  const fields = page.getByRole("region", { name:"이 단계에서 꼭 사용되는 Cube 지표·차원", exact:true });
   await expect(fields.getByRole("link",{name:"제품코드",exact:true})).toHaveCount(1);
   await expect(fields).not.toContainText("설정된 입력");
   await expect(fields.getByRole("link",{name:"Cube 모델 열기 ↗",exact:true})).toHaveAttribute("href",studio);
@@ -299,13 +299,13 @@ test("step inputs distinguish governed fields, verified table ports, and a stale
   await page.goto("recipes/verify-step-inputs/edit");
   await page.getByRole("button", { name: "상품별 출고표", exact: true }).click();
   await page.getByRole("dialog", { name: "예상 결과 전달" }).getByRole("button", { name: "닫기", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "앞 단계에서 전달받는 입력" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "이전 단계 전달 결과 (입력)", exact: true })).toBeVisible();
   const links = page.getByRole("list", { name: "사용하는 이전 결과" });
   await expect(links).toContainText("계획된 표 전달");
   await links.getByText("출력과 수신 슬롯").click();
   await expect(links).toContainText("상품별 출고표 → 검토 입력");
   await expect(links).not.toContainText("stale legacy output");
-  const fields = page.getByRole("region", { name: "이 단계에서 분석할 데이터", exact: true });
+  const fields = page.getByRole("region", { name: "이 단계에서 꼭 사용되는 Cube 지표·차원", exact: true });
   await expect(fields.getByRole("link", { name: "출고중량", exact: true })).toHaveCount(1);
   await expect(fields).toContainText("@로 명시");
   await expect(fields.getByRole("link", { name: "출고일", exact: true })).toHaveCount(0);
