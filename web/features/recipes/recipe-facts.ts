@@ -38,11 +38,9 @@ export function stepFields(step: PlanStep, manifest: MethodManifest | undefined,
   if (manifest) needsBinding ||= openInputs(step, manifest, recipe).some(name => !!manifest.roles[name]);
 
   const options = new Set<string>();
-  refs(step.params, options);
+  refs({ ...step.params, ...recipe.method_parameters?.[step.method]?.fixed }, options);
   const mentioned = new Set(mentions(step.purpose));
-  const inputs = Object.entries(manifest?.data_inputs ?? {}).map(([name, spec]) => {
-    const columns = [...new Set([...Object.keys(spec.columns ?? {}), ...(spec.measures ?? []),
-      ...(spec.dimensions ?? []), ...(spec.entity ? [spec.entity] : [])])];
+  function dateEvidence(columns: string[]) {
     const dateRefs = new Set<string>();
     const candidatesForDate = new Set<string>();
     for (const column of columns) {
@@ -51,30 +49,35 @@ export function stepFields(step: PlanStep, manifest: MethodManifest | undefined,
       for (const ref of candidates) {
         const field = typeof ref === "string" ? visible.get(ref) : undefined;
         if (field?.kind === "time_dimension") dateRefs.add(field.ref);
-        if (field?.kind === "measure" && (spec.period_parameter || spec.time_granularity || manifest?.requires_period)
-            && field.time_dimension && visible.has(field.time_dimension)) candidatesForDate.add(field.time_dimension);
+        if (field?.kind === "measure" && field.time_dimension && visible.get(field.time_dimension)?.kind === "time_dimension") {
+          candidatesForDate.add(field.time_dimension);
+        }
       }
     }
-    const value = spec.period_parameter ? step.params[spec.period_parameter] : undefined;
-    const period = value && typeof value === "object" && "expression" in value ? value.expression : value;
-    return { name, spec, dateRefs: [...dateRefs], dateCandidates: [...candidatesForDate], period };
+    return { dates: [...dateRefs].map(ref => visible.get(ref)!.title),
+      candidates: dateRefs.size || !catalogReady ? [] : [...candidatesForDate].map(ref => visible.get(ref)!.title) };
+  }
+  const inputs = Object.entries(manifest?.data_inputs ?? {}).map(([name, spec]) => {
+    const columns = [...new Set([...Object.keys(spec.columns ?? {}), ...(spec.measures ?? []),
+      ...(spec.dimensions ?? []), ...(spec.entity ? [spec.entity] : [])])];
+    const dates = spec.period_parameter || spec.time_granularity || manifest?.requires_period ? dateEvidence(columns) : { dates: [], candidates: [] };
+    return { name, spec, ...dates };
   });
   const exactMentions = new Set([...mentioned].flatMap(name => {
     const candidates = [...visible.values()].filter(field => shortRef(field.ref) === name);
     return candidates.length === 1 ? [candidates[0].ref] : [];
   }));
-  const fields = [...visible.values()].filter(field =>
-    bound.has(field.ref) || options.has(field.ref) || exactMentions.has(field.ref));
-  const evidence = new Map(fields.map(field => [field.ref, {
-    mentioned: exactMentions.has(field.ref), bound: bound.has(field.ref), option: options.has(field.ref),
-    date: field.kind === "time_dimension" && bound.has(field.ref),
-  }]));
+  const mentionedFields = [...exactMentions].map(ref => visible.get(ref)!);
+  const unboundMentions = new Set([...exactMentions].filter(ref => !bound.has(ref) && !options.has(ref)));
+  const additionalFields = [...visible.values()].filter(field => !exactMentions.has(field.ref) &&
+    (bound.has(field.ref) || options.has(field.ref)));
   const visibleNames = new Set([...exactMentions].map(shortRef));
   const missing = new Set([
     ...[...bound, ...options].filter(ref => !visible.has(ref)).map(shortRef),
     ...[...mentioned].filter(name => !visibleNames.has(name)),
   ]);
-  return { atRunTime, needsBinding, unavailable: catalogReady ? missing.size : 0, fields, evidence, inputs };
+  return { atRunTime, needsBinding, unavailable: catalogReady ? missing.size : 0,
+    mentionedFields, unboundMentions, additionalFields, inputs, stepDates: dateEvidence(Object.keys(step.bindings)) };
 }
 
 /** Estimate from registered Method inputs; an agent-executed Skill can try up to 12 queries. */
