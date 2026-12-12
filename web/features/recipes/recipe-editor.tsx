@@ -95,7 +95,8 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
   const unsavedEdits = saved ? dirty : edited;
   const steps = recipe.steps;
   const active = steps[selected];
-  const handoffs = planResult?.plan?.handoffs ?? recipe.compiled_plan?.handoffs ?? recipe.handoffs ?? [];
+  const checkedHandoffs = planResult?.plan?.handoffs;
+  const handoffs = checkedHandoffs ?? recipe.compiled_plan?.handoffs ?? recipe.handoffs ?? [];
   const invalidOutcome = !!recipe.synthesis && (!recipe.synthesis.title.trim() || !Object.values(recipe.synthesis.contributions).some(value => value.trim()));
   const title = (ref: string) => byRef.get(ref)?.title || t("Name needs checking");
   const latestManifest = methods?.find(method => method.name === active?.method);
@@ -363,7 +364,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
                 change({ ...recipe, synthesis: { ...recipe.synthesis!, contributions } });
               }}/></label>}
           {activeManifest ? <StepPanel key={`${selected}-${active.method}`} step={active} stepIndex={selected} manifest={activeManifest}
-            recipe={{ ...recipe, handoffs }}
+            recipe={recipe} checkedHandoffs={checkedHandoffs}
             evidenceStep={planResult?.recipe?.steps[selected]} periods={planResult?.plan?.steps?.[selected]?.periods}
             staleHandoffs={staleHandoffs}
             methods={allMethods ?? methods ?? []} objects={objects} catalogReady={catalogReady} onRecipeChange={change} /> : !settingsError && <p role="status">{t("Loading analysis settings…")}</p>}

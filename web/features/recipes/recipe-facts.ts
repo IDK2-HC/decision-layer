@@ -54,13 +54,13 @@ export function stepFields(step: PlanStep, manifest: MethodManifest | undefined,
         }
       }
     }
-    return { dates: [...dateRefs].map(ref => visible.get(ref)!.title),
-      candidates: dateRefs.size || !catalogReady ? [] : [...candidatesForDate].map(ref => visible.get(ref)!.title) };
+    return { boundDates: [...dateRefs].map(ref => visible.get(ref)!.title),
+      candidates: catalogReady ? [...candidatesForDate].map(ref => visible.get(ref)!.title) : [] };
   }
   const inputs = Object.entries(manifest?.data_inputs ?? {}).map(([name, spec]) => {
     const columns = [...new Set([...Object.keys(spec.columns ?? {}), ...(spec.measures ?? []),
       ...(spec.dimensions ?? []), ...(spec.entity ? [spec.entity] : [])])];
-    const dates = spec.period_parameter || spec.time_granularity || manifest?.requires_period ? dateEvidence(columns) : { dates: [], candidates: [] };
+    const dates = spec.period_parameter || spec.time_granularity || manifest?.requires_period ? dateEvidence(columns) : { boundDates: [], candidates: [] };
     return { name, spec, ...dates };
   });
   const exactMentions = new Set([...mentioned].flatMap(name => {

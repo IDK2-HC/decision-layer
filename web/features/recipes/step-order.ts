@@ -1,5 +1,5 @@
 import type { MethodManifest, PlanStep, Recipe } from "@/lib/api";
-import { stepUses } from "./wiring";
+import { stepUses, withResultSources } from "./wiring";
 
 type StepLink = { source: "step"; step_id: string; output?: string; select?: string; count?: number; project?: string; label?: string | null };
 export const isStepLink = (value: unknown): value is StepLink => !!value && typeof value === "object" && !Array.isArray(value) && (value as StepLink).source === "step";
@@ -103,6 +103,14 @@ export function withoutLine(step: PlanStep, sourceId: string, selections?: Recip
     delete params[name];
   }
   return { ...step, bindings, params, ...(step.uses ? { uses: step.uses.filter(id => id !== sourceId) } : {}) };
+}
+
+/** Change the same authored result references from either the panel or the edge. */
+export function changeResultSource(step: PlanStep, sources: string[], selections?: Recipe["selections"],
+  previous?: string | null, next?: string | null): PlanStep {
+  const cleaned = previous ? withoutLine(step, previous, selections) : step;
+  const selected = [...new Set([...sources.filter(id => id !== previous), ...(next ? [next] : [])])];
+  return { ...cleaned, uses: [], purpose: withResultSources(cleaned.purpose, selected) };
 }
 
 /** Removing a step also removes the conditions other steps read from it. */

@@ -11,6 +11,9 @@ export const LOCALES: Locale[] = ["en", "ko"];
 const KEY = "decision-layer.locale";
 
 const ko: Record<string, string> = {
+  "Add result source": "결과 추가",
+  "Change {from} to {to}": "{from}에서 {to}로 변경",
+  "Disconnect {name}": "{name} 연결 끊기",
   "Earlier step": "앞 단계",
   "Step {number} · {name}": "{number}단계 · {name}",
   "Uses {output} for {input} as filters": "‘{output}’에서 가져온 값을 ‘{input}’ 조회 필터로 사용합니다.",
@@ -26,7 +29,7 @@ const ko: Record<string, string> = {
   "Named with @ in the instruction": "지시에서 @로 지정",
   "Also used by the analysis tool": "분석 도구가 추가로 사용",
   "Query criteria and dates": "조회 기준 및 날짜",
-  "Date basis · {dates}": "날짜 기준 · {dates}",
+  "Bound date fields · {dates}": "연결된 날짜 열 · {dates}",
   "Date basis needs checking · {dates}": "날짜 기준 후보 · {dates} · 확인 필요",
   "No query dates are declared": "지정된 조회 기간이나 날짜 기준이 없습니다.",
   "Period comes from an earlier step": "앞 단계 결과로 기간을 결정합니다.",

@@ -4,7 +4,7 @@ import type { stepFields } from "./recipe-facts";
 import { describePeriod } from "./recipe-periods";
 
 type StepFields = ReturnType<typeof stepFields>;
-type Dates = Pick<StepFields["stepDates"], "dates" | "candidates">;
+type Dates = StepFields["stepDates"];
 
 export type QueryCriterion = Dates & { id: string; label: string; period: string | null };
 
@@ -48,13 +48,13 @@ export function queryCriteria(step: PlanStep, manifest: MethodManifest | undefin
   const defaults = recipe.method_parameters?.[step.method]?.fixed;
   const valueFor = (name: string) => checkedPeriods?.[name] ?? defaults?.[name] ?? step.params[name];
   const used = new Set<string>();
-  const criteria: QueryCriterion[] = evidence.inputs.map(({ name, spec, dates, candidates }) => {
+  const criteria: QueryCriterion[] = evidence.inputs.map(({ name, spec, boundDates, candidates }) => {
     const param = spec.period_parameter;
     if (param) used.add(param);
     const value = param ? valueFor(param) : undefined;
     const period = describe(value, recipe, weekly, t) ?? (param
       ? t(value == null ? "Period chosen when running" : "Period needs checking") : null);
-    return { id: name, label: spec.label || (param && manifest?.parameters[param]?.label) || t("Query input"), period, dates, candidates };
+    return { id: name, label: spec.label || (param && manifest?.parameters[param]?.label) || t("Query input"), period, boundDates, candidates };
   });
   const keys = new Set([...Object.keys(checkedPeriods ?? {}), ...Object.keys(manifest?.parameters ?? {})]);
   for (const name of keys) {
@@ -66,14 +66,14 @@ export function queryCriteria(step: PlanStep, manifest: MethodManifest | undefin
     if (value == null && param?.required !== true && !period) continue;
     const label = param?.label || t("Analysis period");
     criteria.push({ id: `period:${name}`, label, period: period ?? t(value == null ? "Period chosen when running" : "Period needs checking"),
-      ...(evidence.inputs.length ? { dates: [], candidates: [] } : evidence.stepDates) });
+      ...(evidence.inputs.length ? { boundDates: [], candidates: [] } : evidence.stepDates) });
   }
   if (!criteria.length && (scope?.date_range || scope?.period?.date_range || scope?.period?.preset || recipe.evaluation_week || manifest?.requires_period)) {
     const label = t("Analysis period");
     const value = scope?.date_range ?? scope?.period?.date_range;
     const period = describe(value, recipe, weekly, t) ?? t(weekly ? "Evaluation week" : "Period chosen when running");
     criteria.push({ id: "scope", label, period, ...evidence.stepDates });
-  } else if (!criteria.length && (evidence.stepDates.dates.length || evidence.stepDates.candidates.length)) {
+  } else if (!criteria.length && (evidence.stepDates.boundDates.length || evidence.stepDates.candidates.length)) {
     criteria.push({ id: "date-basis", label: t("Query input"), period: null, ...evidence.stepDates });
   }
   return criteria;

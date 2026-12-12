@@ -9,8 +9,8 @@ import type { MethodManifest, PlanStep, Recipe, ResultHandoffPreview } from "@/l
 import { useT, type Translate } from "@/lib/i18n";
 import { methodName } from "@/lib/method-name";
 import { OUTCOME } from "./investigation-map";
-import { isSelectionLink, withoutLine } from "./step-order";
-import { instructionText, readableInstruction, resultSources, wiringOf, withResultSources } from "./wiring";
+import { changeResultSource, isSelectionLink } from "./step-order";
+import { instructionText, readableInstruction, resultSources, wiringOf } from "./wiring";
 import type { SemanticObject } from "@/lib/api";
 import { useCatalog } from "@/lib/hooks";
 import { stepDependencies } from "@/lib/step-dependencies";
@@ -164,10 +164,8 @@ export function RecipeCanvas({ recipe, projectedHandoffs, steps, methods, titleF
       .filter(link => link.to === to)
       .map(link => steps[link.from]?.id)
       .filter((id): id is string => !!id);
-    const chosen = [...new Set([...available.filter(id => id !== oldSource), ...(source ? [source] : [])])];
-    const cleaned = oldSource ? withoutLine(receiver, oldSource, recipe.selections) : receiver;
     onChange({ ...recipe, steps: steps.map((step, index) => index === to
-      ? { ...cleaned, uses: [], purpose: withResultSources(cleaned.purpose, chosen) }
+      ? changeResultSource(receiver, available, recipe.selections, oldSource, source)
       : step) });
     setDetailId(null);
     setNotice("");

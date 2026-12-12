@@ -9,6 +9,7 @@ import { type Translate, useT } from "@/lib/i18n";
 import { methodName } from "@/lib/method-name";
 import { stepFields } from "./recipe-facts";
 import { queryCriteria, type QueryCriterion } from "./step-query-criteria";
+import { changeResultSource } from "./step-order";
 import { catalogMentionChoices, instructionForEditing, instructionSegments, instructionToStore, mentionLabel, resultSources, stepUses, wiringOf, withResultSources } from "./wiring";
 import s from "./step-panel.module.css";
 
@@ -16,8 +17,8 @@ type StepSources = {
   step: PlanStep; manifest?: MethodManifest; recipe: Recipe; methods: MethodManifest[];
 };
 
-function inputSources(step: PlanStep, recipe: Recipe) {
-  const plan = recipe.compiled_plan?.handoffs;
+function inputSources(step: PlanStep, recipe: Recipe, checkedHandoffs?: ResultHandoffPreview[]) {
+  const plan = checkedHandoffs ?? recipe.compiled_plan?.handoffs;
   const handoffs = (plan ?? recipe.handoffs ?? []).filter(edge => step.id && edge.to_step_id === step.id);
   const checked = handoffs.map(edge => edge.from_step_id);
   const written = plan == null ? resultSources(step.purpose) ?? stepUses(step, recipe.selections) : [];
@@ -48,15 +49,16 @@ function handoffUse(edge: ResultHandoffPreview, manifest: MethodManifest | undef
 }
 
 /** Shows what the receiving step already uses and contains its only connection editor. */
-function EarlierResults({ step, manifest, recipe, methods, staleHandoffs = [], editor }: StepSources & {
-  staleHandoffs?: ResultHandoffPreview[]; editor?: ReactNode;
+function EarlierResults({ step, manifest, recipe, methods, checkedHandoffs, staleHandoffs = [], editor }: StepSources & {
+  checkedHandoffs?: ResultHandoffPreview[]; staleHandoffs?: ResultHandoffPreview[]; editor?: ReactNode;
 }) {
   const t = useT();
-  const { handoffs, linked } = inputSources(step, recipe);
-  const stale = [...new Set(staleHandoffs.filter(edge => edge.to_step_id === step.id).map(edge => edge.from_step_id))];
+  const { handoffs, linked } = inputSources(step, recipe, checkedHandoffs);
+  const stale = resultSources(step.purpose)?.length === 0 ? []
+    : [...new Set(staleHandoffs.filter(edge => edge.to_step_id === step.id).map(edge => edge.from_step_id))];
   return <section className={s.block} aria-label={t("Earlier step inputs")}>
     <h3>{t("Earlier step inputs")}</h3>
-    {!linked.length && <p className={s.hint}>{t("No earlier result")}</p>}
+    {!linked.length && !stale.length && <p className={s.hint}>{t("No earlier result")}</p>}
     {!!linked.length && <ul className={s.uses} aria-label={t("Earlier results it uses")}>
       {linked.map(id => {
         const uses = [...new Set(handoffs.filter(edge => edge.from_step_id === id).map(edge => handoffUse(edge, manifest, t)))];
@@ -74,15 +76,15 @@ function EarlierResults({ step, manifest, recipe, methods, staleHandoffs = [], e
 }
 
 /** The receiving instruction owns its earlier-result references. */
-export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects, catalogReady, evidenceStep, periods, staleHandoffs, onRecipeChange }: StepSources & {
+export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects, catalogReady, evidenceStep, periods, checkedHandoffs, staleHandoffs, onRecipeChange }: StepSources & {
   stepIndex: number; manifest: MethodManifest; objects: SemanticObject[]; evidenceStep?: PlanStep; periods?: Record<string, string>;
-  staleHandoffs?: ResultHandoffPreview[]; catalogReady: boolean; onRecipeChange: (recipe: Recipe) => void;
+  checkedHandoffs?: ResultHandoffPreview[]; staleHandoffs?: ResultHandoffPreview[]; catalogReady: boolean; onRecipeChange: (recipe: Recipe) => void;
 }) {
   const t = useT();
   const fields = objects.filter(object => object.public !== false);
   const choices = catalogMentionChoices(fields);
   const sources = resultSources(step.purpose);
-  const { linked } = inputSources(step, recipe);
+  const { linked } = inputSources(step, recipe, checkedHandoffs);
   const earlier = recipe.steps.slice(0, stepIndex).filter(item => item.id);
   const added = earlier.filter(item => !linked.includes(item.id!));
 
@@ -96,9 +98,14 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
       purpose: (sources === null ? wording : withResultSources(wording, sources)) || null, purpose_context: "procedure" });
   }
 
-  function addSource(id: string) {
-    if (added.some(item => item.id === id)) {
-      updateStep({ ...step, purpose: withResultSources(step.purpose, [...linked, id]), purpose_context: "procedure" });
+  function editSource(option: string) {
+    if (!option) return;
+    const [action, id, replacement] = option.split(":");
+    const validNew = (key: string) => added.some(item => item.id === key);
+    if (action === "add" && validNew(id)) {
+      updateStep({ ...changeResultSource(step, linked, recipe.selections, null, id), purpose_context: "procedure" });
+    } else if (linked.includes(id) && (action === "disconnect" || (action === "change" && validNew(replacement)))) {
+      updateStep({ ...changeResultSource(step, linked, recipe.selections, id, replacement), purpose_context: "procedure" });
     }
   }
 
@@ -112,12 +119,22 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
         onChange={setInstruction} segments={text => instructionSegments(text, fields, choices.filter(choice => choice.kind === "model"))} />
       <p className={s.hint}>{t("Use @ for fields. Describe the period and how to use any earlier results.")}</p>
     </div>
-    <EarlierResults step={step} manifest={manifest} recipe={recipe} methods={methods} staleHandoffs={staleHandoffs}
-      editor={added.length > 0 && <label className={s.sourceControl}>
+    <EarlierResults step={step} manifest={manifest} recipe={recipe} methods={methods} checkedHandoffs={checkedHandoffs} staleHandoffs={staleHandoffs}
+      editor={(added.length > 0 || linked.length > 0) && <label className={s.sourceControl}>
         {t("Use an earlier result")}
-        <select className={s.add} value="" onChange={event => addSource(event.target.value)}>
+        <select className={s.add} value="" onChange={event => editSource(event.target.value)}>
           <option value="">{t("Choose an earlier step")}</option>
-          {added.map(source => <option key={source.id} value={source.id!}>{stepTitle(recipe, methods, source.id!, t)}</option>)}
+          {!!added.length && <optgroup label={t("Add result source")}>
+            {added.map(source => <option key={source.id} value={`add:${source.id}`}>{stepTitle(recipe, methods, source.id!, t)}</option>)}
+          </optgroup>}
+          {!!added.length && !!linked.length && <optgroup label={t("Change source step")}>
+            {linked.flatMap(previous => added.map(next => <option key={`${previous}:${next.id}`} value={`change:${previous}:${next.id}`}>
+              {t("Change {from} to {to}", { from: stepTitle(recipe, methods, previous, t), to: stepTitle(recipe, methods, next.id!, t) })}
+            </option>))}
+          </optgroup>}
+          {!!linked.length && <optgroup label={t("Disconnect")}>
+            {linked.map(id => <option key={id} value={`disconnect:${id}`}>{t("Disconnect {name}", { name: stepTitle(recipe, methods, id, t) })}</option>)}
+          </optgroup>}
         </select>
       </label>} />
     <StepMetricNote step={evidenceStep ?? step} manifest={manifest} recipe={recipe} objects={objects} catalogReady={catalogReady} periods={periods} />
@@ -155,10 +172,10 @@ function QueryDates({ criteria }: { criteria: QueryCriterion[] }) {
   return <section className={s.block} aria-label={t("Query criteria and dates")}>
     <h3>{t("Query criteria and dates")}</h3>
     {criteria.length ? <ul className={s.criteria}>
-      {criteria.map(({ id, label, period, dates, candidates }) => <li key={id}>
+      {criteria.map(({ id, label, period, boundDates, candidates }) => <li key={id}>
         <strong>{label}</strong>
         {period && period !== label && <p>{period}</p>}
-        {!!dates.length && <p>{t("Date basis · {dates}", { dates: dates.join(", ") })}</p>}
+        {!!boundDates.length && <p>{t("Bound date fields · {dates}", { dates: boundDates.join(", ") })}</p>}
         {!!candidates.length && <p className={s.hint}>{t("Date basis needs checking · {dates}", { dates: candidates.join(", ") })}</p>}
       </li>)}
     </ul> : <p className={s.hint}>{t("No query dates are declared")}</p>}
