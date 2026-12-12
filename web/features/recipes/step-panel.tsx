@@ -121,9 +121,9 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
     </div>
     <EarlierResults step={step} manifest={manifest} recipe={recipe} methods={methods} checkedHandoffs={checkedHandoffs} staleHandoffs={staleHandoffs}
       editor={(added.length > 0 || linked.length > 0) && <label className={s.sourceControl}>
-        {t("Use an earlier result")}
+        {t(linked.length > 0 ? "Manage earlier results" : "Use an earlier result")}
         <select className={s.add} value="" onChange={event => editSource(event.target.value)}>
-          <option value="">{t("Choose an earlier step")}</option>
+          <option value="">{t(linked.length > 0 ? "Choose an action" : "Choose an earlier step")}</option>
           {!!added.length && <optgroup label={t("Add result source")}>
             {added.map(source => <option key={source.id} value={`add:${source.id}`}>{stepTitle(recipe, methods, source.id!, t)}</option>)}
           </optgroup>}

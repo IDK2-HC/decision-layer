@@ -12,12 +12,14 @@ const KEY = "decision-layer.locale";
 
 const ko: Record<string, string> = {
   "Add result source": "결과 추가",
+  "Manage earlier results": "앞 단계 결과 관리",
+  "Choose an action": "할 작업 선택",
   "Change {from} to {to}": "{from}에서 {to}로 변경",
   "Disconnect {name}": "{name} 연결 끊기",
   "Earlier step": "앞 단계",
   "Step {number} · {name}": "{number}단계 · {name}",
   "Uses {output} for {input} as filters": "‘{output}’에서 가져온 값을 ‘{input}’ 조회 필터로 사용합니다.",
-  "Uses {output} for {input} as a table": "‘{output}’를 ‘{input}’ 분석에 입력표로 사용합니다.",
+  "Uses {output} for {input} as a table": "‘{output}’ 표를 ‘{input}’에 사용합니다.",
   "Uses {output} for {input}": "‘{output}’를 ‘{input}’에 사용합니다.",
   "Narrows the query": "조회 필터를 가져옵니다.",
   "Provides an input table": "입력표를 가져옵니다.",

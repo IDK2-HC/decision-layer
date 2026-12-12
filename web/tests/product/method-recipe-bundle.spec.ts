@@ -308,9 +308,9 @@ test("step inputs distinguish governed fields, verified table ports, and a stale
   const earlier = page.getByRole("region", { name: "앞 단계에서 가져오는 데이터", exact: true });
   await expect(earlier).toBeVisible();
   const links = page.getByRole("list", { name: "사용하는 이전 결과" });
-  await expect(links).toContainText("상품별 출고표");
-  await expect(links).toContainText("검토 입력");
-  await expect(links).toContainText("입력표로 사용합니다");
+  await expect(links).toContainText("‘상품별 출고표’ 표를 ‘검토 입력’에 사용합니다.");
+  const management = earlier.getByRole("combobox", { name: "앞 단계 결과 관리", exact: true });
+  await expect(management.locator("option").first()).toHaveText("할 작업 선택");
   await expect(links).not.toContainText("stale legacy output");
   const dates = page.getByRole("region", { name: "조회 기준 및 날짜", exact: true });
   await expect(dates).toContainText("평가 주 출고");
@@ -351,6 +351,7 @@ test("canonical empty handoffs and the keyboard add control remain usable at 320
   await expect(earlier.getByText("이전 결과를 사용하지 않음")).toBeVisible();
   await expect(earlier).not.toContainText("오래된 결과");
   const add = earlier.getByRole("combobox", { name: "앞 단계 결과 추가", exact: true });
+  await expect(add.locator("option").first()).toHaveText("앞 단계 선택");
   await page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true }).focus();
   await page.keyboard.press("Tab");
   await expect(add).toBeFocused();
@@ -386,7 +387,7 @@ test("the right panel can change and disconnect a result without stripping unrel
   await page.goto("recipes/manage-earlier-results/edit");
   await page.getByRole("button", { name: /^3단계 · 거래처 조사/ }).click();
   const earlier = page.getByRole("region", { name: "앞 단계에서 가져오는 데이터", exact: true });
-  const picker = earlier.getByRole("combobox", { name: "앞 단계 결과 추가", exact: true });
+  const picker = earlier.getByRole("combobox", { name: "앞 단계 결과 관리", exact: true });
   await expect(earlier.getByRole("combobox")).toHaveCount(1);
   await picker.focus();
   await expect(picker).toBeFocused();
@@ -398,6 +399,7 @@ test("the right panel can change and disconnect a result without stripping unrel
   expect(checked.at(-1)?.steps[2].method_version).toBe("1.0.0");
   await picker.selectOption("disconnect:step_2");
   await expect(earlier.getByText("이전 결과를 사용하지 않음", { exact: true })).toBeVisible();
+  await expect(earlier.getByRole("combobox", { name: "앞 단계 결과 추가", exact: true }).locator("option").first()).toHaveText("앞 단계 선택");
   await expect(earlier.getByRole("status")).toHaveCount(0);
   await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
   await expect.poll(() => checked.at(-1)?.steps[2].purpose).toBe("출고 거래처를 확인합니다.\n[[no-step-result]]");
