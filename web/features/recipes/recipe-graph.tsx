@@ -12,9 +12,9 @@ import { recipeFlow } from "./recipe-flow";
 export { recipeSteps } from "./recipe-flow";
 
 
-export function RecipeGraph({ recipe, projectedHandoffs, steps, methods, titleFor, selected, onSelect, actions, editing, onChange, onAdd, addBlocked }: {
+export function RecipeGraph({ recipe, checkedHandoffs, steps, methods, titleFor, selected, onSelect, actions, editing, onChange, onAdd, addBlocked }: {
   recipe: Recipe;
-  projectedHandoffs?: ResultHandoffPreview[];
+  checkedHandoffs?: ResultHandoffPreview[];
   steps: PlanStep[];
   methods: MethodManifest[] | null | undefined;
   titleFor: (ref: string) => string;
@@ -30,7 +30,7 @@ export function RecipeGraph({ recipe, projectedHandoffs, steps, methods, titleFo
 }) {
   const t = useT();
   if (recipe.mode === "pipeline") {
-    return <RecipeCanvas recipe={recipe} projectedHandoffs={projectedHandoffs} steps={steps} methods={methods}
+    return <RecipeCanvas recipe={recipe} checkedHandoffs={checkedHandoffs} steps={steps} methods={methods}
       titleFor={titleFor} selected={selected} onSelect={onSelect} onChange={onChange} onAdd={onAdd} addBlocked={addBlocked} />;
   }
   const byName = new Map(methods?.map(method => [method.name, method]));

@@ -58,9 +58,9 @@ function fieldsText(step: PlanStep, titleFor: (ref: string) => string) {
 
 const edgeKey = (link: Link) => `${link.kind}:${link.from}:${link.to}:${link.param ?? ""}${link.selection ? `:${link.selection}` : ""}`;
 
-function graph(recipe: Recipe, steps: PlanStep[], methods: MethodManifest[] | null | undefined, titleFor: (ref: string) => string, t: Translate, objects: SemanticObject[], hints: ResultHandoffPreview[]) {
+function graph(recipe: Recipe, steps: PlanStep[], methods: MethodManifest[] | null | undefined, titleFor: (ref: string) => string, t: Translate, objects: SemanticObject[], hints: ResultHandoffPreview[], canonical: boolean) {
   const byName = new Map(methods?.map(method => [method.name, method]));
-  const found = recipe.compiled_plan?.handoffs != null ? [] : links(steps, recipe.selections);
+  const found = canonical ? [] : links(steps, recipe.selections);
   const indices = new Map(steps.map((step, index) => [step.id || `step_${index + 1}`, index]));
   for (const hint of hints) {
     const from = indices.get(hint.from_step_id), to = indices.get(hint.to_step_id);
@@ -120,9 +120,9 @@ function graph(recipe: Recipe, steps: PlanStep[], methods: MethodManifest[] | nu
 
 const noHandoffs: ResultHandoffPreview[] = [];
 
-export function RecipeCanvas({ recipe, projectedHandoffs, steps, methods, titleFor, selected, onSelect, onChange, onAdd, addBlocked }: {
+export function RecipeCanvas({ recipe, checkedHandoffs, steps, methods, titleFor, selected, onSelect, onChange, onAdd, addBlocked }: {
   recipe: Recipe; steps: PlanStep[]; methods: MethodManifest[] | null | undefined; titleFor: (ref: string) => string;
-  projectedHandoffs?: ResultHandoffPreview[];
+  checkedHandoffs?: ResultHandoffPreview[];
   selected: number; onSelect: (index: number, focus?: string) => void; onChange?: (recipe: Recipe) => void; onAdd?: () => void;
   addBlocked?: string;
 }) {
@@ -131,12 +131,14 @@ export function RecipeCanvas({ recipe, projectedHandoffs, steps, methods, titleF
   const editable = !!onChange && recipe.authoring === "natural";
   const [notice, setNotice] = useState("");
   const [detailId, setDetailId] = useState<string | null>(null);
-  const hints = projectedHandoffs ?? recipe.compiled_plan?.handoffs ?? recipe.handoffs ?? noHandoffs;
+  const plan = checkedHandoffs ?? recipe.compiled_plan?.handoffs;
+  const hints = plan ?? recipe.handoffs ?? noHandoffs;
+  const canonical = plan != null;
   const { nodes, edges, found } = useMemo(() => {
-    const built = graph(recipe, steps, methods, titleFor, t, objects, hints);
+    const built = graph(recipe, steps, methods, titleFor, t, objects, hints, canonical);
     if (editable && !recipe.answer && !recipe.synthesis) built.nodes.push({ id: "outcome", kind: "result", icon: "ai", status: "skipped", title: t("Add an answer guide"), meta: t("Optional") });
     return built;
-  }, [recipe, steps, methods, titleFor, t, editable, objects, hints]);
+  }, [recipe, steps, methods, titleFor, t, editable, objects, hints, canonical]);
   const selectedId = selected === OUTCOME ? "outcome" : selected >= 0 ? `step:${selected}` : null;
   const detailLink = detailId ? found.find(link => edgeKey(link) === detailId) : undefined;
   const stepTitle = (index: number) => methods?.find(method => method.name === steps[index].method)?.label || methodName(steps[index].method, t);

@@ -409,15 +409,16 @@ test("new canonical handoffs override the saved snapshot in the flow and right p
     member: candidateMember, kind: "port" as const };
   const draft: Recipe = {
     ...handoffRecipe, name: "refresh-earlier-results", authoring: "natural",
-    compiled_plan: { handoffs: [original] }, steps: handoffRecipe.steps.slice(0, 3),
+    compiled_plan: { handoffs: [original] }, steps: handoffRecipe.steps.slice(0, 3).map((step, index) => index === 2 ? {
+      ...step, params: { filters: { source: "rows", step_id: "step_1", column: "product", top: 1 } },
+    } : step),
   };
-  let refreshed = false;
+  let checks = 0;
   await page.route("**/api/methods", route => route.fulfill({ json: handoffMethods }));
   await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects: [] } }));
   await page.route("**/api/recipes/refresh-earlier-results/edit", route => route.fulfill({ json: draft }));
   await page.route("**/api/recipes:compile", route => {
-    const handoffs = refreshed ? [{ ...original, output: "새 순위표", from_step_id: "step_2" }] : [];
-    refreshed = true;
+    const handoffs = ++checks === 2 ? [{ ...original, output: "새 순위표", from_step_id: "step_2" }] : [];
     return route.fulfill({ json: { status: "valid", diagnostics: [], recipe: draft, plan: { handoffs } } });
   });
   await page.goto("recipes/refresh-earlier-results/edit");
@@ -432,4 +433,45 @@ test("new canonical handoffs override the saved snapshot in the flow and right p
   await expect(earlier).toContainText("새 순위표");
   await expect(earlier).toContainText("품목 전체 비교");
   await expect(page.getByRole("button", { name: "새 순위표", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^2단계 · 품목 전체 비교/ }).click();
+  await page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true }).fill("품목 비교 지시를 바꿉니다.");
+  await page.getByRole("button", { name: /^3단계 · 거래처 조사/ }).click();
+  const inferred = page.locator('.react-flow__edge-path[id^="narrow:0:2:filters"]');
+  await expect(inferred).toHaveCount(1);
+  await check.click();
+  await expect(earlier).toContainText("이전 결과를 사용하지 않음");
+  await expect(inferred).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "새 순위표", exact: true })).toHaveCount(0);
+});
+
+test("edits to different receiving steps retain both recheck notices", async ({ page }) => {
+  const draft: Recipe = {
+    ...handoffRecipe, name: "stale-earlier-results", authoring: "natural", steps: handoffRecipe.steps.slice(0, 4),
+    compiled_plan: { handoffs: [
+      { from_step_id: "step_1", to_step_id: "step_2", output: "첫 순위표", target_input: "candidates", member: null },
+      { from_step_id: "step_3", to_step_id: "step_4", output: "둘째 순위표", target_input: "filters", member: null },
+    ] },
+  };
+  await page.route("**/api/methods", route => route.fulfill({ json: handoffMethods }));
+  await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects: [] } }));
+  await page.route("**/api/recipes/stale-earlier-results/edit", route => route.fulfill({ json: draft }));
+  await page.route("**/api/recipes:compile", route => route.fulfill({ json: { status: "valid", diagnostics: [], plan: { handoffs: [] } } }));
+  await page.goto("recipes/stale-earlier-results/edit");
+  const earlier = page.getByRole("region", { name: "앞 단계에서 가져오는 데이터", exact: true });
+  const instruction = page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true });
+  const second = page.getByRole("button", { name: /^2단계 · 품목 전체 비교/ });
+  const fourth = page.getByRole("button", { name: /^4단계 · 가격 검토/ });
+  await second.click();
+  await instruction.fill("첫 연결의 역할을 다시 확인합니다.");
+  await expect(earlier.getByRole("status")).toContainText("제품 순위");
+  await fourth.click();
+  await instruction.fill("둘째 연결의 사용 범위를 확인합니다.");
+  await expect(earlier.getByRole("status")).toContainText("거래처 조사");
+  await second.click();
+  await expect(earlier.getByRole("status")).toContainText("제품 순위");
+  await expect(earlier.getByText("이전 결과를 사용하지 않음", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
+  await expect(earlier.getByRole("status")).toHaveCount(0);
+  await fourth.click();
+  await expect(earlier.getByRole("status")).toHaveCount(0);
 });

@@ -172,7 +172,8 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
     const sameContext = JSON.stringify(context(recipe)) === JSON.stringify(context(next));
     const preview = handoffs.filter(handoff => sameContext && unchanged.has(handoff.from_step_id) && unchanged.has(handoff.to_step_id));
     const stale = handoffs.filter(handoff => !preview.includes(handoff));
-    if (stale.length) setStaleHandoffs(stale);
+    if (stale.length) setStaleHandoffs(previous => [...new Map([...previous, ...stale].map(edge =>
+      [JSON.stringify([edge.from_step_id, edge.to_step_id, edge.target_input]), edge])).values()]);
     setEdited(true);
     setRecipe({ ...next, compiled_plan: null, handoffs: preview });
     setError(""); setFieldError(null); clearReview();
@@ -304,7 +305,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
     {invalidOutcome && <p role="status">{t("Enter a result title and connect at least one Method.")}</p>}
     {fieldError && <p className={s.error} role="alert">{t("Check before saving:")} {fieldError.message}</p>}
     <div className={`${s.workspace} ${!steps.length ? s.emptyWorkspace : ""}`}>
-      <RecipeGraph recipe={recipe} projectedHandoffs={handoffs} steps={steps} methods={allMethods ?? methods} titleFor={title} selected={selected} onSelect={chooseStep} onChange={change} onAdd={openMethods} addBlocked={addBlocked} />
+      <RecipeGraph recipe={recipe} checkedHandoffs={checkedHandoffs} steps={steps} methods={allMethods ?? methods} titleFor={title} selected={selected} onSelect={chooseStep} onChange={change} onAdd={openMethods} addBlocked={addBlocked} />
       <aside ref={inspector} className={s.inspector} aria-label={t("Step settings")}>
         {adding ? <><h2>{t("Choose a Method")}</h2><label className={s.search}><Search size={16} /><input aria-label={t("Search Methods")} value={search} placeholder={t("trend, by group, matched")} onChange={e => setSearch(e.target.value)} /></label><div className={s.choices}>{choices.map(method => {
           const { takes, gives } = contract(method, t);
