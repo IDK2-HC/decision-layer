@@ -144,13 +144,17 @@ def create_router(settings, engine):
         if not current and not previous and not draft and space and space not in {s.id for s in await request.app.state.spaces.list()}:
             from ..spaces.models import UnknownSpace
             raise UnknownSpace("Space not found.")
-        if req.catalog_review:
+        async def verify_review():
             from ..recipes.drift import verify_catalog_review
 
             provider = request.app.state.provider
             refresh = getattr(provider, "refresh_catalog", None) or provider.discover
             verify_catalog_review(await refresh(creds), req.catalog_review)
-        entry = await store.write_source(name, req, caller.subject, getattr(caller, "name", None))
+
+        if req.catalog_review:
+            await verify_review()
+        entry = await store.write_source(name, req, caller.subject, getattr(caller, "name", None),
+                                         verify_review=verify_review if req.catalog_review else None)
         return publication(entry)
 
     @router.delete("/methods/{name}", status_code=204)

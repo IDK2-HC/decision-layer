@@ -400,9 +400,11 @@ class MethodAssets:
             )
         return value, current, draft
 
-    async def write_source(self, name, req, actor, actor_name=None):
+    async def write_source(self, name, req, actor, actor_name=None, *, verify_review=None):
         if req.implementation == "python" and not req.reviewed:
             raise AssetError("Review and trust this Python source before running its registration check")
+        if req.catalog_review and verify_review is None:
+            raise AssetConflict("The reviewed catalog cannot be verified for this publication.")
         with self.lock:
             value, current, draft = self.source_proposal(name, req)
             base = getattr(current, "registration", None)
@@ -418,6 +420,9 @@ class MethodAssets:
         report = await self._validate(value)
         if report["status"] != "pass":
             raise AssetError(report["message"], scope=report["scope"])
+        if verify_review:
+            # A provider definition can change while the isolated Python import runs.
+            await verify_review()
         with self.lock:
             self._source_base(name, req)
             if draft:

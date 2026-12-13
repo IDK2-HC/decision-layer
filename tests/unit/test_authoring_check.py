@@ -249,3 +249,32 @@ async def test_sample_override_is_distinct_from_saved_setting(proposals, local):
     assert "저장 기본값 · 검토 기준 중량 500" in receipt["markdown"]
     assert "이번 시험 입력 · 검토 기준 중량 1000" in receipt["markdown"]
     assert snapshot["recipe_source"]["inputs"]["threshold"]["default"] == 500
+
+async def test_python_catalog_change_during_registration_does_not_publish(local, monkeypatch):
+    from decision_layer.methods import isolation
+
+    client, app, provider = local
+    imports = []
+
+    async def execute(content, *args, **kwargs):
+        imports.append(content)
+        provider.catalog.get(COUNT).metadata["unit"] = "changed-during-registration"
+        return {"parameters": [{"name": "data", "required": True}]}
+
+    monkeypatch.setattr(isolation, "execute_isolated", execute)
+    name = "fixture.count"
+    method = {"implementation": "python", "version": "1.0.0", "content": "def analyze(data):\n    return data\n",
+              "skill_markdown": f'---\nname: {name}\nversion: "1.0.0"\ndescription: Review totals.\n---\nRecord results.'}
+    proposal = {"phase": "before_save", "methods": [
+        {"name": name, "method": method, "required_semantic_refs": [COUNT]},
+    ]}
+    async with client:
+        review = (await client.post("/authoring:check", json=proposal)).json()
+        assert review["status"] == "valid", review
+        snapshot = (await client.post("/authoring:check", json={
+            **proposal, "source": "all", "expected_review_sha256": review["review_sha256"],
+        })).json()
+        exact = snapshot["method_sources"][0]["method"]
+        changed = await client.put(f"/methods/{name}/source", json={**exact, "reviewed": True})
+    assert changed.status_code == 409 and len(imports) == 1
+    assert provider.calls == 0 and not app.state.method_assets.history()
