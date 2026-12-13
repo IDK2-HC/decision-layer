@@ -1,10 +1,10 @@
 ---
 name: dl-recipe
-description: Compose, validate, and activate a Decision Layer Recipe through MCP, or preview a saved version.
+description: Create a Decision Layer Recipe draft from an analysis Run or a recurring business question using published Methods. Use when asked to save or compose a reusable DL analysis procedure.
 ---
 
-Use the signed-in team, visible Cube catalog, and installed Method versions. Search with `find_recipes`. Read the active version with `get_recipe(name=...)` before updating. For a procedure based on a Run, use `get_recipe(from_run=...)` to obtain a candidate and review its recorded scope and selection rules.
+Use the signed-in Decision Layer MCP connection. Read `get_my_permissions`, `get_method(name="authoring")`, and the relevant catalog and Methods. For a completed Run, `get_recipe(from_run=...)` returns a candidate without saving. Bind exact fields and intended periods. Link earlier results only where a later step actually reads them.
 
-Use `authoring: natural` for a natural-language pipeline. Specify each step's purpose, exact `@cube.member` names, period rules, and the earlier evidence it consumes. Show the proposed changes before saving. When the user authorizes activation, submit the definition with `save_recipe(recipe=..., base_version=...)`. Use the active version for updates and omit it for a new Recipe. Apply any server diagnostics to the relevant step.
+If `check_authoring` is advertised, send the full candidate Recipe and all unpublished Methods together. Show the returned flow, step table and one question once. Use its plain text format for hosts without Mermaid. Before requesting publication run `phase: before_save`; open the exact copy only on request. After explicit approval publish Methods in the checked order, then `save_recipe` with the checked Recipe, base version, plan fingerprint and any returned catalog review. A failed or partial write calls for an exact recheck before resuming.
 
-If the user requests a test, call `preview_recipe` with the exact saved version and approved dates. Follow that Run with `get_run`. If a Skill waits, read its saved guide and use `run_skill_query` and `finish_skill_step` with the inherited scope. Check the results, handoffs, and query evidence. Use `start_analysis` with the saved Recipe for ordinary analysis.
+On an older server use established tools only. Web can check a Recipe using installed Methods. MCP `save_recipe` compiles and publishes after approval. An already registered draft can use `preview_recipe(draft=..., scope=...)` with confirmed dates. It creates an actual test Run, so obtain execution approval. Follow pending query Skill steps and use the recorded checks, results and Run link. Keep approval to run separate from approval to publish.
