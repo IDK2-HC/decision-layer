@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 import logging
+import re
 import time
 from typing import Any, Literal
 from urllib.parse import quote
@@ -208,6 +210,27 @@ def _recipe_method_error(recipe: dict, *, include_guides: bool = False) -> dict 
     return next((_not_exposed(name) for name in names if not allowed(name)), None)
 
 
+def _review_source_text(body: dict) -> str:
+    def block(filename: str, value: str) -> str:
+        fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", value)), default=0))
+        return f"**{filename}**\n\n{fence}\n{value}{'' if value.endswith(chr(10)) else chr(10)}{fence}"
+
+    files = []
+    if document := body.get("recipe_source"):
+        files.append(block("recipe.json", json.dumps(document, ensure_ascii=False, indent=2)))
+    requested = body.get("method_source", {})
+    if source := requested.get("content"):
+        files.append(block(_("Requested procedure source"), source))
+    if guide := requested.get("skill_markdown"):
+        files.append(block("SKILL.md", guide))
+    for item in body.get("method_sources", []):
+        method = item["method"]
+        files.append(block("SKILL.md" if method["implementation"] == "skill" else "method.py", method["content"]))
+        if guide := method.get("skill_markdown"):
+            files.append(block("SKILL.md", guide))
+    return "\n\n".join(files) if files else _("The requested file is unavailable in this review copy.")
+
+
 @mcp.tool(description=_(DOCS["check_authoring"]), annotations=ToolAnnotations(readOnlyHint=True))
 async def check_authoring(proposal: dict[str, Any]) -> CallToolResult:
     """Accept a compact read-only sketch or the exact publication proposal."""
@@ -252,9 +275,15 @@ async def check_authoring(proposal: dict[str, Any]) -> CallToolResult:
         return CallToolResult(content=[TextContent(type="text", text=markdown)],
                               structuredContent={"status": "blocked"}, isError=True)
     if body.get("status") == "valid":
-        body["presentation"] = {"locale": body.pop("locale", get_locale()),
-                                "format": "mermaid" if markdown.startswith("```mermaid\n") else "text",
-                                "final_answer": "verbatim"}
+        locale = body.pop("locale", get_locale())
+        if proposal.source:
+            markdown = _review_source_text(body)
+            body.pop("question", None)
+            body["presentation"] = {"locale": locale, "format": "requested_source"}
+        else:
+            body["presentation"] = {"locale": locale,
+                                    "format": "mermaid" if markdown.startswith("```mermaid\n") else "text",
+                                    "final_answer": "verbatim"}
     return CallToolResult(content=[TextContent(type="text", text=markdown)], structuredContent=body)
 
 

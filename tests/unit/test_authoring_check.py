@@ -354,3 +354,31 @@ def test_compact_flow_uses_no_team_default_for_multiple_manager_spaces():
     assert compact_flow({**proposal, "space_id": "team-two"}, {"team-one", "team-two"})["recipe"]["space"] == "team-two"
     with pytest.raises(ValueError):
         compact_flow({**proposal, "space": "team-one", "space_id": "team-two"}, {"team-one", "team-two"})
+
+async def test_mcp_explicit_source_has_its_own_presentation(proposals, local, monkeypatch):
+    from decision_layer.mcp import server
+
+    client, app, provider = local
+
+    async def call(method, path, **kwargs):
+        response = await client.request(method, path, **kwargs)
+        return response.json()
+
+    monkeypatch.setattr(server, "_call", call)
+    marker = "\n```text\nPrivate synthetic checklist\n```\n"
+    proposals["methods"][0]["method"]["content"] += marker
+    async with client:
+        ordinary = await server.check_authoring(proposals)
+        assert ordinary.structured_content["status"] == "valid"
+        assert ordinary.structured_content["presentation"]["final_answer"] == "verbatim"
+        assert "Private synthetic checklist" not in str(ordinary)
+        selection = {**proposals, "source": "method", "source_index": 1}
+        receipt = ordinary.structured_content["review_sha256"]
+        explicit = await server.check_authoring({**selection, "expected_review_sha256": receipt})
+        assert explicit.structured_content["presentation"] == {"locale": "ko", "format": "requested_source"}
+        assert explicit.structured_content["method_source"]["content"] == proposals["methods"][0]["method"]["content"]
+        assert "````\n---\nname: fixture.stage_0" in explicit.content[0].text
+        assert "fixture.stage_1" not in explicit.content[0].text
+        assert "저장할까요?" not in explicit.content[0].text and "question" not in explicit.structured_content
+        denied = await server.check_authoring({**selection, "expected_review_sha256": "0" * 64})
+        assert denied.is_error and "Private synthetic checklist" not in str(denied)
