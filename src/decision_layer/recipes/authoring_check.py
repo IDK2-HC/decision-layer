@@ -5,11 +5,13 @@ import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+import yaml
 
 from ..core.errors import DecisionLayerError
 from ..core.ids import SemanticRefStr
 from ..core.models import Recipe
 from ..methods.assets import AssetConflict, MethodWriteRequest, inspect_source, suggested_methods
+from ..methods.skills import _skill_document
 from ..service import ScopeIn
 from ..spaces.models import can_read
 from .compiler import compile_recipe, method_signature
@@ -49,6 +51,89 @@ class AuthoringCheck(BaseModel):
         if self.source and (self.phase != "before_save" or not self.expected_review_sha256):
             raise ValueError("Open source only from an exact checked publication copy.")
         return self
+
+
+_FLOW_METHOD_FIELDS = (
+    "version", "base_version", "revision", "implementation", "label", "description", "space", "authoring",
+    "data_inputs", "content", "skill_markdown", "reviewed", "note",
+)
+
+
+def compact_flow(proposal, managed_spaces):
+    """Normalize the MCP's read-only sketch; the publication interface remains exact."""
+    raw = dict(proposal)
+    if raw.get("phase", "flow") not in {"flow", "review"}:
+        return raw
+    raw["phase"] = "flow"
+    requested_space = raw.pop("space", None)
+    space_alias = raw.pop("space_id", None)
+    if requested_space and space_alias and requested_space != space_alias:
+        raise ValueError("Conflicting proposal spaces.")
+    requested_space = requested_space or space_alias
+    inferred_space = next(iter(managed_spaces)) if len(managed_spaces) == 1 else None
+    recipe = raw.get("recipe")
+    if isinstance(recipe, dict):
+        recipe = dict(recipe)
+        if requested_space and recipe.get("space") not in (None, requested_space):
+            raise ValueError("Conflicting proposal and Recipe spaces.")
+        if "space" not in recipe and (requested_space or inferred_space):
+            recipe["space"] = requested_space or inferred_space
+        recipe.setdefault("mode", "pipeline")
+        if raw.get("base_version") is None:
+            recipe.setdefault("version", "0.1.0")
+        if title := recipe.get("title"):
+            recipe.setdefault("description", title)
+        raw["recipe"] = recipe
+    team = (recipe or {}).get("space") if isinstance(recipe, dict) else requested_space or inferred_space
+    methods = raw.get("methods")
+    if not isinstance(methods, list):
+        return raw
+    normalized = []
+    for item in methods:
+        if not isinstance(item, dict):
+            normalized.append(item)
+            continue
+        item = dict(item)
+        if "method" not in item:
+            candidate = {key: item.pop(key) for key in _FLOW_METHOD_FIELDS if key in item}
+            kind = item.pop("kind", None)
+            if kind is not None and "implementation" not in candidate:
+                candidate["implementation"] = "skill" if kind in ("query_skill", "query") else kind
+            body = item.pop("body", None)
+            if body and isinstance(body, str) and "content" not in candidate and "skill_markdown" not in candidate:
+                if candidate.get("implementation", "skill") == "skill":
+                    candidate["implementation"] = "skill"
+                    if candidate.get("base_version") is None:
+                        candidate.setdefault("version", "0.1.0")
+                    header = {"name": item.get("name"), "version": candidate.get("version"),
+                              "description": candidate.get("description") or candidate.get("label"),
+                              "query_execution": True}
+                    if candidate.get("label"):
+                        header["label"] = candidate["label"]
+                    for key in ("roles", "parameters", "outputs", "require_matched_comparison", "suggested_methods"):
+                        if key in item:
+                            header[key] = item.pop(key)
+                    candidate["content"] = "---\n" + yaml.safe_dump(header, sort_keys=False, allow_unicode=True) + "---\n" + body
+                else:
+                    item["body"] = body
+            item["method"] = candidate
+        if isinstance(item["method"], dict):
+            candidate = dict(item["method"])
+            if "space" not in candidate and team:
+                candidate["space"] = team
+            if candidate.get("implementation") == "skill" and not candidate.get("content") and candidate.get("skill_markdown"):
+                candidate["content"] = candidate.pop("skill_markdown")
+            if "version" not in candidate and candidate.get("base_version") is None:
+                text = candidate.get("content") if candidate.get("implementation") == "skill" else candidate.get("skill_markdown")
+                try:
+                    header, _body = _skill_document(text if isinstance(text, str) else "")
+                except ValueError:
+                    header = {}
+                candidate["version"] = header.get("version", "0.1.0")
+            item["method"] = candidate
+        normalized.append(item)
+    raw["methods"] = normalized
+    return raw
 
 
 def issue(code, *, method=None, step=None, path=None, fix=None):

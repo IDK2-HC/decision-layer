@@ -305,3 +305,51 @@ async def test_recipe_catalog_change_after_compile_does_not_publish(proposals, l
         assert response.status_code == 409 and response.json()["error"]["code"] == "RECIPE_DRIFT"
         assert (await client.get("/recipes/synthetic-review")).status_code == 404
     assert provider.calls == 0 and len(app.state.method_assets.history()) == 5
+
+async def test_compact_mcp_flow_projects_only_mechanical_defaults(local, monkeypatch, tmp_path):
+    from decision_layer.mcp import server
+
+    client, app, provider = local
+    saved = bytes_in(tmp_path)
+
+    async def call(method, path, **kwargs):
+        if path == "/me/permissions":
+            return {"caller": {"space_roles": {"review-team": "manager", "another": "member"}}}
+        # This isolated fixture's local user has a private space-free registry.
+        # Inspect the normalized team before forwarding to that fixture.
+        assert kwargs["json"]["recipe"]["space"] == "review-team"
+        assert kwargs["json"]["methods"][0]["method"]["space"] == "review-team"
+        kwargs["json"]["recipe"]["space"] = None
+        kwargs["json"]["methods"][0]["method"]["space"] = None
+        response = await client.request(method, path, **kwargs)
+        return response.json()
+
+    monkeypatch.setattr(server, "_call", call)
+    proposal = {
+        "phase": "review", "format": "text",
+        "recipe": {"name": "orders-summary", "title": "Order summary", "steps": [
+            {"method": "fixture.short", "purpose": "Read the order count", "bindings": {"metric": COUNT}},
+        ]},
+        "methods": [{"name": "fixture.short", "kind": "skill", "label": "Order count", "body": "Read the bound measure."}],
+    }
+    async with client:
+        checked = await server.check_authoring(proposal)
+        assert checked.structured_content["status"] == "valid", checked
+        assert checked.structured_content["recipe_version"] == "0.1.0"
+        assert checked.structured_content.get("recipe_source") is None
+        assert "-->" not in checked.content[0].text
+        strict = await server.check_authoring({**proposal, "phase": "before_save"})
+        assert strict.structured_content["status"] == "needs_input"
+        assert strict.structured_content["diagnostics"][0]["code"] == "AUTHORING_INPUT_INVALID"
+        assert "Save this exact" not in strict.content[0].text
+    assert bytes_in(tmp_path) == saved and provider.calls == 0
+
+
+def test_compact_flow_uses_no_team_default_for_multiple_manager_spaces():
+    from decision_layer.recipes.authoring_check import compact_flow
+
+    proposal = {"recipe": {"name": "orders", "title": "Orders", "steps": []}}
+    assert "space" not in compact_flow(proposal, {"team-one", "team-two"})["recipe"]
+    assert compact_flow({**proposal, "space_id": "team-two"}, {"team-one", "team-two"})["recipe"]["space"] == "team-two"
+    with pytest.raises(ValueError):
+        compact_flow({**proposal, "space": "team-one", "space_id": "team-two"}, {"team-one", "team-two"})

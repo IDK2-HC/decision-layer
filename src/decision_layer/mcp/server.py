@@ -10,7 +10,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationError, model_validator
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from starlette.types import ASGIApp
@@ -29,7 +29,7 @@ from ..core.models import (
 from ..core.titles import RunTitle
 from ..core.periods import PeriodChoice
 from ..methods.assets import MethodWriteRequest
-from ..recipes.authoring_check import AuthoringCheck
+from ..recipes.authoring_check import AuthoringCheck, compact_flow
 from ..recipes.drift import CatalogReview
 from ..service import RecipeTrialEvidence, ScopeIn
 
@@ -87,10 +87,10 @@ def instructions() -> str:
             if RECIPES
             else []
         ),
+        _(SECTIONS["authoring_preflight"]),
         _(SECTIONS["record_question"]),
         _(SECTIONS["analysis_limits"]),
         _(SECTIONS["authoring_choice"]),
-        _(SECTIONS["authoring_preflight"]),
         _(SECTIONS["authoring_cube_gate"]),
         *([_(SECTIONS["recipe_authoring_approval"]), _(SECTIONS["recipe_authoring_qa"])] if RECIPES else []),
         _(SECTIONS["conclude"]),
@@ -209,8 +209,28 @@ def _recipe_method_error(recipe: dict, *, include_guides: bool = False) -> dict 
 
 
 @mcp.tool(description=_(DOCS["check_authoring"]), annotations=ToolAnnotations(readOnlyHint=True))
-async def check_authoring(proposal: AuthoringCheck) -> CallToolResult:
-    """Return server Markdown as a text content item, plus safe diagnostic data."""
+async def check_authoring(proposal: dict[str, Any]) -> CallToolResult:
+    """Accept a compact read-only sketch or the exact publication proposal."""
+    try:
+        if proposal.get("phase", "flow") in ("flow", "review"):
+            permissions = await _call("GET", "/me/permissions")
+            roles = permissions.get("caller", {}).get("space_roles", {})
+            managed = {space for space, role in roles.items() if role == "manager"}
+            proposal = compact_flow(proposal, managed)
+        proposal = AuthoringCheck.model_validate(proposal)
+    except (ValueError, TypeError) as error:
+        allowed_fields = {"recipe", "methods", "name", "title", "steps", "method", "phase", "scope",
+                          "space", "space_id", "version", "mode", "description", "bindings", "purpose", "params"}
+        fields = (sorted({str(part) for item in error.errors(include_input=False, include_context=False)
+                          for part in item["loc"] if part in allowed_fields})
+                  if isinstance(error, ValidationError) else ["space"])
+        title = _("Needs confirmation · The proposed steps are incomplete.")
+        question = _("Which steps should the analysis include?")
+        markdown = f"1. {title}\n\n| {_("Stage")} | {_("Receives")} | {_("Work")} | {_("Keeps")} |\n| --- | --- | --- | --- |\n| — | — | — | — |\n\n{question}"
+        return CallToolResult(content=[TextContent(type="text", text=markdown)],
+                              structuredContent={"status": "needs_input", "question": question,
+                                                 "diagnostics": [{"code": "AUTHORING_INPUT_INVALID", "fields": fields}]})
+
     names = [item.name for item in proposal.methods]
     if proposal.recipe:
         recipe = proposal.recipe.model_dump(mode="json")

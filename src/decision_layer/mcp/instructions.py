@@ -2,8 +2,8 @@
 
 SECTIONS = {
     'authoring_preflight': (
-        "When check_authoring is available, call it before presenting a new or revised proposal. Send all unpublished sources and the procedure together. "
-        "Show its Markdown once in order: flow, step table, then its last question. Use text format only if the host cannot render Mermaid. "
+        "When check_authoring is available, call it before any new or revised proposal. Use a compact flow proposal with the procedure and unpublished sources. For missing business inputs, return its one question and wait. "
+        "Copy its Markdown directly once: flow, step table, then its exact last question. Use text format only if the host cannot render Mermaid. "
         "After flow approval, check the exact copy with phase before_save. Open source only on request from that unchanged review. "
         "Ask only the reported question, do not save a blocked or incomplete proposal, and wait for the next user turn. "
         "After explicit approval publish in the returned order using the checked digests and normal save tools. Recheck before resuming partial success. "
@@ -53,7 +53,7 @@ SECTIONS = {
 }
 
 DOCS = {
-    'check_authoring': 'Check unpublished Method sources and a proposed Recipe together on a temporary catalog of Methods. Returns a Mermaid or text flow, a step table and one question. Does not save, create a Run, query data rows or import Python. Use before_save before proposing publication. Request exact source only when asked.',
+    'check_authoring': 'Check a proposal before answering about a new analysis. In flow mode supply proposal.recipe with name, title, and steps. Each step has method, purpose and any known bindings. Example: recipe name order-review, title Order review, step method analysis.metric_lookup with purpose Read total orders. Use proposal.methods entries with name, kind=skill, label, and body for a new query procedure. Defaults cover new versions and pipeline mode only. Leave unknown business choices open. Copy the returned flow, table, and question directly once. Use text for a client without Mermaid. No writes, data queries, Runs, or Python imports. before_save takes exact sources for separate approval.',
     'get_semantic_catalog': 'Read the full caller-visible semantic catalog: refs, titles, descriptions, data types, measures, dimensions, dates and provider-declared relationships. Choose inputs from these definitions; ask when meaning is ambiguous. This reads metadata, not data rows.',
     'list_methods': 'Registered analysis Methods (name, description, roles).',
     'start_analysis': "Start one Run for the user's original question. Pass a published recipe name (optionally @version) when it fits. Otherwise execute registered Methods with run_step. The title is a short topic summary. Use date_range, period or the Recipe defaults, and resolve an outstanding period on the same Run. Filters take canonical cube:// member references; use operator equals with a list of values to match multiple values.",
