@@ -59,6 +59,20 @@ def natural_recipe(recipe: Recipe, registry) -> bool:
     return False
 
 
+def method_signature(method) -> str:
+    snapshot = getattr(method, "source_snapshot", None)
+    if snapshot is None and getattr(method, "plain_authoring", False):
+        from ..methods.source import capture_source
+
+        snapshot = capture_source(method)
+    guide = getattr(method, "guide", None)
+    return digest({
+        "manifest": method.manifest.model_dump(mode="json", exclude={"retired_by"}),
+        "source": [item.sha256 for item in snapshot.files] if snapshot else [],
+        "guide": guide.sha256 if guide else None,
+    })
+
+
 def binding_method_signatures(recipe: Recipe, registry) -> dict[str, str]:
     definitions = [(step.method, step.method_version) for step in recipe.steps]
     if recipe.answer:
@@ -67,13 +81,7 @@ def binding_method_signatures(recipe: Recipe, registry) -> dict[str, str]:
     signatures = {}
     for name, version in definitions:
         method = registry.get(name, version)
-        snapshot = getattr(method, "source_snapshot", None)
-        guide = getattr(method, "guide", None)
-        signatures[f"{name}@{method.manifest.version}"] = digest({
-            "manifest": method.manifest.model_dump(mode="json", exclude={"retired_by"}),
-            "source": [item.sha256 for item in snapshot.files] if snapshot else [],
-            "guide": guide.sha256 if guide else None,
-        })
+        signatures[f"{name}@{method.manifest.version}"] = method_signature(method)
     return signatures
 
 
@@ -332,7 +340,7 @@ def _written_sources(recipe: Recipe, step: PlanStep) -> set[str]:
     return used
 
 
-async def compile_recipe(recipe: Recipe, registry, provider, credentials) -> dict:
+async def compile_recipe(recipe: Recipe, registry, provider, credentials, *, catalog=None) -> dict:
     """Accept canonical candidates from a client or infer unambiguous binds from mentions."""
     if recipe.mode != "pipeline":
         return result("blocked", [diagnostic("NATURAL_RECIPE_NEEDS_STEPS", None,
@@ -340,8 +348,9 @@ async def compile_recipe(recipe: Recipe, registry, provider, credentials) -> dic
                                              _("Put the Methods in order and describe what each one should do."))])
     recipe = recipe.model_copy(deep=True, update={"authoring": "natural", "compiled_plan": None, "routing": _clean_routing(recipe)})
     recipe = inline(recipe)
-    refresh = getattr(provider, "refresh_catalog", None) or provider.discover
-    catalog = await refresh(credentials)
+    if catalog is None:
+        refresh = getattr(provider, "refresh_catalog", None) or provider.discover
+        catalog = await refresh(credentials)
     by_ref = {item.ref: item for item in catalog.objects if item.public}
     by_name: dict[str, list] = {}
     for item in by_ref.values():

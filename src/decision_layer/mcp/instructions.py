@@ -1,6 +1,14 @@
 """Versioned instruction and tool-description text for the MCP interface."""
 
 SECTIONS = {
+    'authoring_preflight': (
+        "When check_authoring is available, call it before presenting a new or revised proposal. Send all unpublished sources and the procedure together. "
+        "Show its Markdown once in order: flow, step table, then its last question. Use text format only if the host cannot render Mermaid. "
+        "After flow approval, check the exact copy with phase before_save. Open source only on request from that unchanged review. "
+        "Ask only the reported question, do not save a blocked or incomplete proposal, and wait for the next user turn. "
+        "After explicit approval publish in the returned order using the checked digests and normal save tools. Recheck before resuming partial success. "
+        "Publication and approval to run a sample are separate."
+    ),
     'recipe_discovery_fallback': 'When a question-only search returns no candidates, use get_semantic_catalog and retry find_recipes with grounded goals. Compare candidate purpose, exclusions and procedure. Include a required lookback in the complete analysis period.',
     'discovery': "For a Method or Recipe listing, answer with names, short purposes and tool types by default; add inputs or other details when requested. Do not append generic disclaimers to discovery answers. Report actual errors and data-specific limitations when they affect the requested answer. Do not infer the user's industry from examples or add unrelated domain-availability statements. A missing domain-specific Recipe means no such saved procedure was found, not that the question cannot be answered: inspect the semantic catalog and registered Method capabilities before making an availability claim when the user asks about that analysis.",
     'analysis_limits': "Use recorded rankings for descriptive follow-up. Report missing results as unsupported with a specific reason. Never invent data, substitute missing metrics, or silently alter Cube models during analysis.",
@@ -45,6 +53,7 @@ SECTIONS = {
 }
 
 DOCS = {
+    'check_authoring': 'Check unpublished Method sources and a proposed Recipe together on a temporary catalog of Methods. Returns a Mermaid or text flow, a step table and one question. Does not save, create a Run, query data rows or import Python. Use before_save before proposing publication. Request exact source only when asked.',
     'get_semantic_catalog': 'Read the full caller-visible semantic catalog: refs, titles, descriptions, data types, measures, dimensions, dates and provider-declared relationships. Choose inputs from these definitions; ask when meaning is ambiguous. This reads metadata, not data rows.',
     'list_methods': 'Registered analysis Methods (name, description, roles).',
     'start_analysis': "Start one Run for the user's original question. Pass a published recipe name (optionally @version) when it fits. Otherwise execute registered Methods with run_step. The title is a short topic summary. Use date_range, period or the Recipe defaults, and resolve an outstanding period on the same Run. Filters take canonical cube:// member references; use operator equals with a list of values to match multiple values.",

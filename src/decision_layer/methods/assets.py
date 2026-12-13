@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..core.errors import DecisionLayerError
 from ..core.models import DataInput
 from ..i18n import _
+from ..recipes.drift import CatalogReview
 from .skills import SkillMethod, python_skill_guide, revised_python_skill
 
 
@@ -64,6 +65,8 @@ class MethodWriteRequest(DraftRequest):
     description: str | None = Field(default=None, min_length=1, max_length=300)
     reviewed: bool = False
     note: str | None = Field(default=None, max_length=500)
+    catalog_review: CatalogReview | None = None
+    expected_definition_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 def _bundle_fields(implementation: str, skill_markdown: str | None) -> dict:
@@ -82,6 +85,34 @@ def _declared_inputs(plain: bool, data_inputs: dict[str, DataInput] | None) -> d
     if not plain or not data_inputs:
         raise AssetError("Declare at least one input table for a plain Python Method.")
     return {"data_inputs": {name: spec.model_dump(mode="json") for name, spec in data_inputs.items()}}
+
+
+def inspect_source(value, *, base=None, signature=None):
+    """Build a Method from source and declarations without importing Python code."""
+    if value["implementation"] == "skill":
+        method = SkillMethod(value["content"])
+        if (method.manifest.name, method.manifest.version) != (value["name"], value["version"]):
+            raise ValueError("Skill name/version must match the publication fields")
+    elif value.get("authoring") == "plain":
+        from .plain import PlainPythonMethod, register_source
+
+        guide = value.get("skill_markdown")
+        if not guide:
+            raise ValueError("A Python Method requires its SKILL.md guide.")
+        python_skill_guide(guide, value["name"], value["version"])
+        raw = value.get("data_inputs")
+        inputs = {name: DataInput.model_validate(spec) for name, spec in raw.items()} if raw else None
+        registration = register_source(value["content"], guide, signature=signature, base=base, data_inputs=inputs)
+        method = PlainPythonMethod(value["content"], guide, registration, origin="managed")
+    else:
+        raise ValueError("Migrate this Python Method to SKILL.md and analyze before checking it.")
+    method.manifest.space = value.get("space")
+    return method
+
+
+def suggested_methods(method):
+    return [name for name in method.guide.suggested_methods
+            if method.manifest.implementation != "python" or name != method.manifest.name]
 
 
 class MethodAssets:
@@ -289,45 +320,23 @@ class MethodAssets:
         return current
 
     async def _validate(self, value):
-        name = value["name"]
         try:
-            registration = None
-            if value['implementation'] == 'skill':
-                method = SkillMethod(value['content'])
-                if method.manifest.name != name or method.manifest.version != value['version']:
-                    raise ValueError('Skill name/version must match the publication fields')
-                for suggested in method.guide.suggested_methods:self.registry.plannable(suggested)
-                manifest = method.manifest.model_dump(mode='json')
-                module = None
-            elif value.get('authoring') == 'plain':
+            active = self.registry._methods.get(value["name"])
+            base = getattr(active, "registration", None)
+            method = inspect_source(value, base=base)
+            for suggested in suggested_methods(method):
+                self.registry.plannable(suggested)
+            if method.manifest.implementation == "python":
                 from .context import Refused
                 from .isolation import execute_isolated
-                from .plain import register_source, source_signature
-
-                if not value.get('skill_markdown'):
-                    raise ValueError('A Python Method requires its SKILL.md guide.')
-                source_signature(value['content'])
-                guide = python_skill_guide(value['skill_markdown'], name, value['version'])
-                for suggested in guide.suggested_methods:
-                    if suggested != name:
-                        self.registry.plannable(suggested)
                 try:
                     signature = (await execute_isolated(value['content'], {}, {}, check=True, timeout=15))['parameters']
                 except Refused as exc:
                     raise ValueError(exc.message) from exc
-                active = self.registry._methods.get(name)
-                base = getattr(active, 'registration', None)
-                raw = value.get('data_inputs')
-                data_inputs = {name: DataInput.model_validate(spec) for name, spec in raw.items()} if raw else None
-                registration = register_source(
-                    value["content"], value["skill_markdown"], signature=signature,
-                    base=base, data_inputs=data_inputs,
-                )
-                manifest, module = registration.manifest.model_dump(mode="json"), None
-            else:
-                raise ValueError("Migrate this Python Method to SKILL.md and analyze before checking it.")
+                method = inspect_source(value, base=base, signature=signature)
+            registration = getattr(method, "registration", None)
             report = {'status':'pass','scope':'syntax_and_registration_only','analytical_quality_verified':False,
-                      'manifest':manifest,'module':module}
+                      'manifest':method.manifest.model_dump(mode="json"),'module':None}
             if registration:
                 report['registration'] = registration.model_dump(mode='json')
         except (SyntaxError, ValueError, TypeError) as exc:
@@ -350,48 +359,62 @@ class MethodAssets:
             raise AssetConflict("A saved draft changed. Reload before saving.")
         return current, draft, previous
 
+    def source_proposal(self, name, req):
+        """Normalize an exact publication request without writing a draft or registry."""
+        if len(req.content.encode()) > 150_000:
+            raise AssetError("Source exceeds the 150 KB limit")
+        current, draft, previous = self._source_base(name, req)
+        manifest = current.manifest if current else None
+        if req.base_version and tuple(map(int, req.version.split("."))) <= tuple(map(int, req.base_version.split("."))):
+            raise AssetConflict("Choose a version newer than the current published version.")
+        if not current and not draft and not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", name):
+            raise AssetError("Use a Method name such as common.weekly_change.")
+        base_kind = manifest.implementation if manifest else (draft or {}).get("implementation")
+        if base_kind and base_kind != req.implementation:
+            raise AssetConflict("An existing Method cannot change implementation.")
+        space = manifest.space if manifest else previous.get("space") if previous else draft["space"] if draft else req.space
+        if "space" in req.model_fields_set and space != req.space:
+            raise AssetConflict("An existing Method cannot change spaces.")
+        plain = req.implementation == "python"
+        if plain and current and not getattr(current, "plain_authoring", False):
+            raise AssetError("A trusted Python registration must be migrated through its project source.")
+        guide = req.skill_markdown
+        if plain and "skill_markdown" not in req.model_fields_set:
+            guide = draft.get("skill_markdown") if draft else getattr(current, "skill_markdown", None)
+            if guide:
+                guide = revised_python_skill(guide, req.version)
+        tables = _declared_inputs(plain, req.data_inputs)
+        if "data_inputs" not in req.model_fields_set and draft and draft.get("data_inputs") is not None:
+            tables = {"data_inputs": draft["data_inputs"]}
+        value = {
+            "name": name, "base_version": req.base_version, "version": req.version,
+            "content": req.content, "implementation": req.implementation,
+            "space": space,
+            **_bundle_fields(req.implementation, guide), **tables,
+        }
+        if plain:
+            value.update(
+                authoring="plain",
+                label=req.label or (manifest.label if manifest else (draft or {}).get("label")) or name,
+                description=req.description or (manifest.description if manifest else (draft or {}).get("description")) or "",
+            )
+        return value, current, draft
+
     async def write_source(self, name, req, actor, actor_name=None):
         if req.implementation == "python" and not req.reviewed:
             raise AssetError("Review and trust this Python source before running its registration check")
-        if len(req.content.encode()) > 150_000:
-            raise AssetError("Source exceeds the 150 KB limit")
         with self.lock:
-            current, draft, previous = self._source_base(name, req)
-            manifest = current.manifest if current else None
-            if req.base_version and tuple(map(int, req.version.split("."))) <= tuple(map(int, req.base_version.split("."))):
-                raise AssetConflict("Choose a version newer than the current published version.")
-            if not current and not draft and not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", name):
-                raise AssetError("Use a Method name such as common.weekly_change.")
-            base_kind = manifest.implementation if manifest else (draft or {}).get("implementation")
-            if base_kind and base_kind != req.implementation:
-                raise AssetConflict("An existing Method cannot change implementation.")
-            space = manifest.space if manifest else previous.get("space") if previous else draft["space"] if draft else req.space
-            if "space" in req.model_fields_set and space != req.space:
-                raise AssetConflict("An existing Method cannot change spaces.")
-            plain = req.implementation == "python"
-            if plain and current and not getattr(current, "plain_authoring", False):
-                raise AssetError("A trusted Python registration must be migrated through its project source.")
-            guide = req.skill_markdown
-            if plain and "skill_markdown" not in req.model_fields_set:
-                guide = draft.get("skill_markdown") if draft else getattr(current, "skill_markdown", None)
-                if guide:
-                    guide = revised_python_skill(guide, req.version)
-            tables = _declared_inputs(plain, req.data_inputs)
-            if "data_inputs" not in req.model_fields_set and draft and draft.get("data_inputs") is not None:
-                tables = {"data_inputs": draft["data_inputs"]}
-            value = {
-                "name": name, "base_version": req.base_version, "version": req.version,
-                "content": req.content, "implementation": req.implementation,
-                "revision": uuid4().hex, "actor": actor, "space": space,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-                **_bundle_fields(req.implementation, guide), **tables,
-            }
-            if plain:
-                value.update(
-                    authoring="plain",
-                    label=req.label or (manifest.label if manifest else (draft or {}).get("label")) or name,
-                    description=req.description or (manifest.description if manifest else (draft or {}).get("description")) or "",
-                )
+            value, current, draft = self.source_proposal(name, req)
+            base = getattr(current, "registration", None)
+            if req.expected_definition_sha256:
+                from ..recipes.compiler import method_signature
+                try:
+                    static = inspect_source(value, base=base)
+                except (SyntaxError, ValueError, TypeError) as exc:
+                    raise AssetConflict("The checked Method differs from the reviewed definition.") from exc
+                if method_signature(static) != req.expected_definition_sha256:
+                    raise AssetConflict("The checked Method differs from the reviewed definition.")
+            value.update(revision=uuid4().hex, actor=actor, updated_at=datetime.now(timezone.utc).isoformat())
         report = await self._validate(value)
         if report["status"] != "pass":
             raise AssetError(report["message"], scope=report["scope"])
@@ -399,7 +422,12 @@ class MethodAssets:
             self._source_base(name, req)
             if draft:
                 value["supersedes"] = draft["revision"]
-            return self._publish({**value, "validation": report}, req.note, actor, actor_name)
+            checked = {**value, "validation": report}
+            if req.expected_definition_sha256:
+                from ..recipes.compiler import method_signature
+                if method_signature(self.load(checked)) != req.expected_definition_sha256:
+                    raise AssetConflict("The checked Method differs from the reviewed definition.")
+            return self._publish(checked, req.note, actor, actor_name)
 
     def is_managed(self, name, version):
         return any(entry["version"] == version for entry in self.history(name))

@@ -584,7 +584,18 @@ def test_local_mcp_authenticated_http_and_packaged_stdio_execute(tmp_path, runti
                 async with streamable_http_client(endpoint, http_client=http) as (read, write):
                     async with ClientSession(read, write) as session:
                         await session.initialize()
-                        assert len((await session.list_tools()).tools) == 20
+                        tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+                        assert "check_authoring" in tools and tools["check_authoring"].annotations.read_only_hint
+                        check = await session.call_tool("check_authoring", {"proposal": {"recipe": {
+                            "name": "synthetic-preflight", "version": "0.1.0", "title": "Weekly orders",
+                            "description": "Read orders", "mode": "pipeline",
+                            "steps": [{"method": "test.lookup", "purpose": "Read @ecom_order.count",
+                                       "bindings": {"metric": COUNT}}],
+                        }}})
+                        assert not check.is_error and len(check.content) == 1
+                        assert check.content[0].text.startswith("```mermaid" if check.structured_content["status"] == "valid" else "1.")
+                        assert provider.calls == 0
+                        assert "cube://" not in str(check.structured_content)
                         return await _analysis(session)
 
         async def via_stdio():
@@ -596,7 +607,8 @@ def test_local_mcp_authenticated_http_and_packaged_stdio_execute(tmp_path, runti
             async with stdio_client(params) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
-                    assert len((await session.list_tools()).tools) == 20
+                    tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+                    assert "check_authoring" in tools and tools["check_authoring"].annotations.read_only_hint
                     return await _analysis(session)
 
         http_run = asyncio.run(via_http())

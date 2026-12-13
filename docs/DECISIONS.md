@@ -107,3 +107,9 @@ Execution rechecks bindings and validates recorded table inputs against the
 producer, result port and current invocation before calling the consumer.
 Existing Method definitions omit unset contracts when serialized, preserving
 their manifest signatures and existing Recipe and Run snapshot fingerprints.
+
+## Read-only authoring checks
+
+A bundle check compiles proposed Methods and a pipeline in a request-local registry. It reads the caller-visible catalog and checks base versions. It creates no persistent draft, registration, execution or data query. Python preparation uses static source declarations before any approved registration check can import it.
+
+Publishing uses the existing immutable Method and Recipe writers. Optional reviewed digests detect drift from the exact source and dependency-scoped catalog metadata. A checked digest records technical evidence. The user grants publication consent separately. After partial publication, the client checks the same bundle again and resumes from the first unpublished version. Publication and sampling remain separate operations.

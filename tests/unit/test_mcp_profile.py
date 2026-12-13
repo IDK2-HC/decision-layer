@@ -35,7 +35,7 @@ def test_default_tools_are_the_core_workflow(monkeypatch):
 
     names = {t.name for t in asyncio.run(s.mcp.list_tools())}
     assert names == {
-        "get_semantic_catalog", "list_methods", "get_method", "save_method", "archive_method",
+        "get_semantic_catalog", "list_methods", "get_method", "save_method", "archive_method", "check_authoring",
         "find_recipes", "get_recipe", "save_recipe", "preview_recipe", "archive_recipe",
         "get_my_permissions", "start_analysis", "list_my_runs", "get_run", "set_run_scope",
         "run_step", "complete_run", "run_skill_query", "get_skill_query", "finish_skill_step",

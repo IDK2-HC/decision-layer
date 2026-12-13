@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .core.titles import RunTitle
 from .core.periods import PeriodChoice, checked_range
 from .core.titles import RunTitle
+from .recipes.drift import CatalogReview
 
 from .core.models import AgentSelectionChoice, AnalysisGoal, ExecutionAuthor, Filter, PlannedRecipeHandoff, Recipe, RecipeReview, RecipeSelection, RunConclusion, SemanticRequirement, SemanticModelDraft, StepSelectionSource
 
@@ -94,6 +95,8 @@ class RecipeSaveRequest(BaseModel):
     base_version: str | None = None
     note: str | None = Field(default=None, max_length=500)
     trial: RecipeTrialEvidence | None = None
+    catalog_review: CatalogReview | None = None
+    expected_plan_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class RecipeRestoreRequest(BaseModel):

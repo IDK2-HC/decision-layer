@@ -7,6 +7,16 @@ Every Method has a `SKILL.md` describing the procedure, the evidence it needs, w
 | `SKILL.md` | Adaptive Cube queries, candidate selection, branching and evidence-led summaries | Actual queries and the reason for each recorded choice |
 | `Python + SKILL.md` | Fixed rankings, rates, contributions, statistical tests and policy thresholds | Exact Python source and SHA-256, input contract and result |
 
+## Check an authoring proposal before saving
+
+If the connected MCP server lists `check_authoring`, include the complete unpublished Method sources, the proposed Recipe and its active base version in one request. The server checks visible catalog definitions and compiles the proposed steps in a temporary registry. This reads catalog metadata without importing Python, querying business data, making a Run, or saving anything. Treat syntax and contract checks as separate from sample execution.
+
+Show the returned Markdown once: flow, step summary table, and the final question. Request `format: text` for a client without Mermaid. If a decision is missing or the proposal is blocked, resolve the reported issue before making another check. Do not ask to save.
+
+After the user confirms the flow, use `phase: before_save` on the exact copy. Show its contents only when requested, using `source` and `expected_review_sha256` from that check. On explicit approval, call the normal `save_method` tools in `publication_order` using the checked definition and catalog evidence. Then call `save_recipe` with the exact checked Recipe, active base, `expected_plan_fingerprint`, and `catalog_review` when returned. For Python set `reviewed: true` only when approved. Each publication is immutable. After a timeout or partial success recheck the same bundle, leave entries reported as published in place, and resume with the remaining entries. Recheck and obtain approval again if the review digest changed. Execute a sample only when separately authorized.
+
+If the tool is absent, use the existing registered-Method flow. The Web editor can check a Recipe with installed Methods, and the older MCP version can save an approved Method or Recipe via their ordinary tools. It cannot check unpublished Methods and a Recipe together.
+
 ## Discover and clarify
 
 If the target team, purpose or inputs are unclear, use `get_my_permissions` to check the caller's accessible Spaces. Ask two or three plain-language questions about the comparison, inputs, period and expected result. Use `find_recipes`, `list_methods` and `get_method` to check reuse before designing.

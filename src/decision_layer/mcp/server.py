@@ -12,6 +12,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import Field, model_validator
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from starlette.types import ASGIApp
 
 from ..core.ids import SemanticRefStr
@@ -28,6 +29,8 @@ from ..core.models import (
 from ..core.titles import RunTitle
 from ..core.periods import PeriodChoice
 from ..methods.assets import MethodWriteRequest
+from ..recipes.authoring_check import AuthoringCheck
+from ..recipes.drift import CatalogReview
 from ..service import RecipeTrialEvidence, ScopeIn
 
 from .presentation import (
@@ -87,6 +90,7 @@ def instructions() -> str:
         _(SECTIONS["record_question"]),
         _(SECTIONS["analysis_limits"]),
         _(SECTIONS["authoring_choice"]),
+        _(SECTIONS["authoring_preflight"]),
         _(SECTIONS["authoring_cube_gate"]),
         *([_(SECTIONS["recipe_authoring_approval"]), _(SECTIONS["recipe_authoring_qa"])] if RECIPES else []),
         _(SECTIONS["conclude"]),
@@ -204,6 +208,32 @@ def _recipe_method_error(recipe: dict, *, include_guides: bool = False) -> dict 
     return next((_not_exposed(name) for name in names if not allowed(name)), None)
 
 
+@mcp.tool(description=_(DOCS["check_authoring"]), annotations=ToolAnnotations(readOnlyHint=True))
+async def check_authoring(proposal: AuthoringCheck) -> CallToolResult:
+    """Return server Markdown as a text content item, plus safe diagnostic data."""
+    names = [item.name for item in proposal.methods]
+    if proposal.recipe:
+        recipe = proposal.recipe.model_dump(mode="json")
+        names.extend([step["method"] for step in recipe["steps"]])
+        names.extend(recipe["allowed_methods"])
+        names.extend(recipe["method_parameters"])
+        names.extend(guide["name"] for guide in recipe["guides"])
+        if recipe["answer"]:
+            names.append(recipe["answer"]["method"])
+    if (proposal.recipe and not RECIPES) or any(not allowed(name) for name in names):
+        body = {"status": "blocked"}
+    else:
+        # Method dependencies and a stored revision also need the active profile.
+        profile = {"X-Decision-Layer-Method-Profile": ",".join(sorted(METHODS))} if METHODS else {}
+        body = await _call("POST", "/authoring:check", json=proposal.model_dump(mode="json", exclude_unset=True),
+                           headers=profile)
+    if not isinstance(body, dict) or not (markdown := body.pop("markdown", None)):
+        markdown = _("The review is unavailable. Can you confirm the team and your authoring access?")
+        return CallToolResult(content=[TextContent(type="text", text=markdown)],
+                              structuredContent={"status": "blocked"}, isError=True)
+    return CallToolResult(content=[TextContent(type="text", text=markdown)], structuredContent=body)
+
+
 @mcp.tool(description=_(DOCS["get_recipe"]))
 async def get_recipe(name: str | None = None, version: str | None = None, from_run: str | None = None) -> dict:
     if not RECIPES:
@@ -221,7 +251,8 @@ async def get_recipe(name: str | None = None, version: str | None = None, from_r
 @mcp.tool(description=_(DOCS["save_recipe"]))
 async def save_recipe(recipe: Recipe, base_version: str | None = None, note: str | None = None,
                       required_semantic_refs: list[SemanticRefStr] | None = None,
-                      trial: RecipeTrialEvidence | None = None) -> dict:
+                      trial: RecipeTrialEvidence | None = None,
+                      expected_plan_fingerprint: str | None = None, catalog_review: CatalogReview | None = None) -> dict:
     if not RECIPES:
         return _recipe_disabled()
     document = recipe.model_dump(mode="json")
@@ -232,6 +263,8 @@ async def save_recipe(recipe: Recipe, base_version: str | None = None, note: str
     return await _call("PUT", f"/recipes/{quote(recipe.name, safe='')}", json={
         "recipe": document, "base_version": base_version, "note": note,
         **({"trial": trial.model_dump(mode="json")} if trial else {}),
+        **({"expected_plan_fingerprint": expected_plan_fingerprint} if expected_plan_fingerprint is not None else {}),
+        **({"catalog_review": catalog_review.model_dump(mode="json")} if catalog_review else {}),
     })
 
 

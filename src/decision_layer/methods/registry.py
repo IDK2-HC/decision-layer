@@ -35,12 +35,12 @@ class MethodRegistry:
         self._builtin_defaults: set[str] = set()
         self._archived: set[str] = set()
 
-    def copy(self, *, include_builtin_methods=True):
+    def copy(self, *, include_builtin_methods=True, visible=lambda method: True):
         target = MethodRegistry()
         target._methods = {name: method for name, method in self._methods.items()
-                           if include_builtin_methods or name not in self._builtin_defaults}
+                           if visible(method) and (include_builtin_methods or name not in self._builtin_defaults)}
         target._versions = {key: method for key, method in self._versions.items()
-                            if include_builtin_methods or key[0] not in self._builtin_defaults}
+                            if visible(method) and (include_builtin_methods or key[0] not in self._builtin_defaults)}
         target._builtin_defaults = set(self._builtin_defaults)
         target._archived = set(self._archived)
         return target

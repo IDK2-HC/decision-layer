@@ -132,7 +132,7 @@ def create_router(settings, engine):
                 "history":history, "space": asset.manifest.space}
 
     @router.put("/methods/{name}/source")
-    async def write_source(name: str, req: MethodWriteRequest, caller: Caller, request: Request):
+    async def write_source(name: str, req: MethodWriteRequest, caller: Caller, request: Request, creds: Creds):
         """Check and activate this exact source as a new immutable version."""
         store = request.app.state.method_assets
         current = registry._methods.get(name)
@@ -144,6 +144,12 @@ def create_router(settings, engine):
         if not current and not previous and not draft and space and space not in {s.id for s in await request.app.state.spaces.list()}:
             from ..spaces.models import UnknownSpace
             raise UnknownSpace("Space not found.")
+        if req.catalog_review:
+            from ..recipes.drift import verify_catalog_review
+
+            provider = request.app.state.provider
+            refresh = getattr(provider, "refresh_catalog", None) or provider.discover
+            verify_catalog_review(await refresh(creds), req.catalog_review)
         entry = await store.write_source(name, req, caller.subject, getattr(caller, "name", None))
         return publication(entry)
 

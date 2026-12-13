@@ -11,9 +11,10 @@ from fastapi import APIRouter
 from .dependencies import Caller, Creds, run_origin, waited, require_recipe_permission
 from .agent import require_agent_execution
 
+from ..recipes.authoring_check import AuthoringCheck, check_authoring
 from ..recipes.authoring import RecipeConflict, RecipeEditError, check_recipe_semantics
 from ..recipes.compiler import compile_recipe, natural_recipe, verify_identity
-from ..recipes.drift import RecipeDrift, check_catalog
+from ..recipes.drift import RecipeDrift, check_catalog, verify_catalog_review
 from ..recipes.trial import require_trial
 from ..runs.check_evidence import RunResponse, run_response
 from ..runs.store import UnknownRun
@@ -96,6 +97,31 @@ def create_router(settings, provider, recipes, engine):
         if live:
             await check_recipe_semantics(recipe, provider, creds)
         return {"valid": True, "semantic_checked": live}
+
+    @router.post("/authoring:check")
+    async def authoring_check(req: AuthoringCheck, caller: Caller, creds: Creds, request: Request):
+        from .permissions import require_method_authoring
+        from ..spaces.models import UnknownSpace
+
+        known_spaces = {space.id for space in await request.app.state.spaces.list()}
+
+        def authorize_method(space, *, execute):
+            require_method_authoring(settings, caller, space=space, execute=execute)
+            if space and space not in known_spaces:
+                raise UnknownSpace("Space not found.")
+
+        def authorize_recipe(space, *, publish):
+            require_recipe_permission(settings, caller, space=space, publish=publish)
+            if space and space not in known_spaces:
+                raise UnknownSpace("Space not found.")
+
+        # A request may narrow its own registry; it cannot widen caller access.
+        profile = request.headers.get("X-Decision-Layer-Method-Profile")
+        methods = frozenset(profile.split(",")) if profile else frozenset()
+        return await check_authoring(req, assets=request.app.state.method_assets, recipes=recipes,
+                                     provider=provider, creds=creds, authorize_method=authorize_method,
+                                     authorize_recipe=authorize_recipe, caller=caller,
+                                     method_allowed=lambda name: not methods or name in methods)
 
     @router.post("/recipes:compile")
     async def recipe_compile(req: RecipeSaveRequest, caller: Caller, creds: Creds):
@@ -201,7 +227,7 @@ def create_router(settings, provider, recipes, engine):
             if source.preview or source.status != "completed" or source.running:
                 raise RecipeEditError(_("Choose a completed analysis as the Recipe source."), field="origin_runs")
         candidate = req.recipe.model_copy(update={"version": recipes.next_version(name, req.recipe.version), "status": "published"})
-        if req.trial or natural_recipe(candidate, registry) or existing is not None and existing.authoring == "natural":
+        if req.expected_plan_fingerprint or req.trial or natural_recipe(candidate, registry) or existing is not None and existing.authoring == "natural":
             if not candidate.title.strip():
                 raise RecipeEditError(_("Write a short title first: people find the procedure by it."), field="title")
             if not candidate.description.strip():
@@ -211,9 +237,14 @@ def create_router(settings, provider, recipes, engine):
                 raise RecipeEditError(_("Review the step instructions before saving this Recipe."),
                                       field="steps", diagnostics=compiled["diagnostics"])
             candidate = Recipe.model_validate(compiled["recipe"])
+            if req.expected_plan_fingerprint and req.expected_plan_fingerprint != candidate.compiled_plan.fingerprint:
+                raise RecipeConflict(_("The checked procedure changed. Review the current copy again."))
         else:
             recipes.validate(candidate)
         await check_recipe_semantics(candidate, provider, creds)
+        if req.catalog_review:
+            refresh = getattr(provider, "refresh_catalog", None) or provider.discover
+            verify_catalog_review(await refresh(creds), req.catalog_review)
         if req.trial:
             try:
                 trial_run = await engine._owned(req.trial.run_id, _caller)

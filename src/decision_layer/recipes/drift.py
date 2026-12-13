@@ -8,7 +8,10 @@ import os
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from ..core.errors import DecisionLayerError
+from ..core.ids import SemanticRefStr
 from ..core.models import CompiledRecipePlan, Recipe, SemanticCatalog
 from ..recipes.wiring import short
 
@@ -42,6 +45,34 @@ def visible_signatures(catalog: SemanticCatalog, refs: set[str]) -> dict[str, st
             "format": item.metadata.get("format"),
         })
     return result
+
+
+class CatalogReview(BaseModel):
+    """Optional exact evidence for publication outside a compiled Recipe plan."""
+
+    model_config = ConfigDict(extra="forbid")
+    refs: list[SemanticRefStr] = Field(min_length=1, max_length=100)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+def review_catalog(catalog: SemanticCatalog, refs: set[str]) -> CatalogReview | None:
+    if not refs:
+        return None
+    # Include the date dependency even when only the measure was named.
+    refs = refs | {item.time_dimension for item in catalog.objects
+                   if item.ref in refs and item.time_dimension}
+    signed = visible_signatures(catalog, refs)
+    if signed.keys() != refs:
+        raise RecipeDrift("The reviewed fields are no longer available.")
+    concepts = {item.ref: item.metadata.get("concept") for item in catalog.objects if item.ref in refs}
+    return CatalogReview(refs=sorted(refs), sha256=digest({
+        "semantics": signed, "concepts": concepts, "model": model_signatures(refs, model_manifest()),
+    }))
+
+
+def verify_catalog_review(catalog, approved: CatalogReview):
+    if review_catalog(catalog, set(approved.refs)) != approved:
+        raise RecipeDrift("The reviewed fields changed. Review the current catalog again.")
 
 
 def model_manifest() -> dict | None:
