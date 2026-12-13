@@ -14,7 +14,7 @@ SECTIONS = {
     'analysis_limits': "Use recorded rankings for descriptive follow-up. Report missing results as unsupported with a specific reason. Never invent data, substitute missing metrics, or silently alter Cube models during analysis.",
     'authoring_choice': (
         "For authoring, use get_my_permissions when the Space is unclear and clarify the comparison, inputs, period and result. Check find_recipes, list_methods and get_method for reuse. "
-        "For a standalone Method, read get_method(name=\"authoring\"). Review the full SKILL.md and all of method.py and its assumptions when using Python. Wait for explicit source approval before save_method. Use reviewed=true only for the exact approved Python source and pass verified required_semantic_refs. "
+        "For a standalone Method, read get_method(name=\"authoring\"). Inspect the full SKILL.md and any method.py and its assumptions internally. Show the user source only when requested. Wait for explicit source approval before save_method. Use reviewed=true only for the exact approved Python source and pass verified required_semantic_refs. "
         "Return the saved Method name, version and clickable Web link at <public-or-origin>/ui/methods/<name>."
     ),
     'authoring_cube_gate': (
@@ -25,7 +25,7 @@ SECTIONS = {
         "Follow the authoring guide: graph in business terms, short key points, then only the next decision. Use Mermaid with verified rendering or a vertical text graph in terminals. A missing required link calls for a numbered list with the same step IDs and a question about the missing input. "
         "Explain a saved Recipe from caller-visible get_recipe and prefer compiled_plan.handoffs, including []. Never run it just to explain it. "
         "For reuse, confirm scope and permission to run preview_recipe with draft. On a successful draft trial, show the result table and end the same reply with next.question. Call save_recipe with trial only after separate explicit approval. "
-        "For new Methods, confirm the flow first. Then review complete sources, assumptions, exact @Cube references and links before asking separately to save. Use reviewed=true only for the exact approved Python source and pass verified required_semantic_refs."
+        "For new Methods, confirm the flow first. Then inspect complete sources, assumptions, exact @Cube references and links internally before asking separately to save the exact checked copy. Show source only on request. Use reviewed=true only for the exact approved Python source and pass verified required_semantic_refs."
     ),
     'recipe_authoring_qa': (
         "After an ordinary save or revision, run sample QA on confirmed dates with preview_recipe or start_analysis. Continue Skill steps and inspect the actual status and checks with get_run. Explain failures and what to change before retesting. "
@@ -63,7 +63,7 @@ DOCS = {
     'get_method': 'Read a Method manifest and its guide. Use source=true for versioned SKILL.md and Python files, current access and revision as applicable. Read the built-in authoring, cube-query or analysis-core guide by name.',
     'save_method': (
         "Check existing tools with list_methods and get_method, including get_method(name=\"authoring\"). Verify required Cube fields with get_semantic_catalog, pass verified required_semantic_refs, and stop if any definition is missing. "
-        "Supply the full SKILL.md and, for Python, complete method.py and input declarations. Show the proposed source and assumptions, and obtain explicit approval before calling this tool. Set method.reviewed=true only for the exact approved Python source. "
+        "Supply the full SKILL.md and, for Python, complete method.py and input declarations. Show the checked copy name and its scope. Open exact source only on request, and obtain explicit approval of that copy before calling this tool. Set method.reviewed=true only for the exact approved Python source. "
         "Pass the current method.base_version when revising, including fixes after a failed QA Run. Use null for a new Method. Registration checks run in isolation without Cube data rows."
     ),
     'archive_method': 'Archive a managed Method after explicit user authorization. Use its current version as base_version. Pinned versions and historical Runs remain readable.',

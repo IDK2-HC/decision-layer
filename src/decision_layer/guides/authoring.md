@@ -49,7 +49,7 @@ On a new Method, an optional `input_contract` with `version: 1` and `source: cat
 
 Describe what to query, compare, and pass on in `SKILL.md`. A query needs an execution plan that binds available measures, dimensions and scope. Interpretations and meeting summaries can cite completed steps. A guide is not itself evidence that a query or statistical check ran.
 
-For a standalone Method, show the complete `SKILL.md`. For Python, include all of `method.py` and its analytical assumptions. Wait for explicit source approval before registering with `save_method`.
+For a standalone Method, check the complete `SKILL.md`, the Python source if applicable, and its analytical assumptions. Show the checked copy name and scope by default. Open its exact source only on request. Wait for approval of that copy before registering with `save_method`.
 
 ## Recipe
 
@@ -166,7 +166,7 @@ explicit source.
 #### Save review
 
 When the new Method sources and required mappings are ready, show the graph
-and key items first. In a separate review area,
+and key items first. When the user requests source, open a separate review area and
 show the full proposed `SKILL.md`, all of `method.py` and its analytical
 assumptions when applicable, and the exact `@Cube` references and connections
 between steps. Use an expandable area where the client supports it or a
