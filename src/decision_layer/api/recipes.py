@@ -242,15 +242,19 @@ def create_router(settings, provider, recipes, engine):
         else:
             recipes.validate(candidate)
         await check_recipe_semantics(candidate, provider, creds)
-        if req.catalog_review:
-            refresh = getattr(provider, "refresh_catalog", None) or provider.discover
-            verify_catalog_review(await refresh(creds), req.catalog_review)
         if req.trial:
             try:
                 trial_run = await engine._owned(req.trial.run_id, _caller)
             except UnknownRun:
                 raise RecipeEditError(_("Choose your own draft trial or run the trial again."), field="trial") from None
             require_trial(candidate, trial_run, req.trial.scope)
+        if req.expected_plan_fingerprint or req.catalog_review:
+            refresh = getattr(provider, "refresh_catalog", None) or provider.discover
+            latest = await refresh(creds)
+            if req.expected_plan_fingerprint:
+                check_catalog(candidate, latest)
+            if req.catalog_review:
+                verify_catalog_review(latest, req.catalog_review)
         saved = recipes.activate(candidate, req.base_version, actor=_caller.subject, actor_name=_caller.name, note=req.note,
                                  trial_run_id=req.trial.run_id if req.trial else None)
         return view_response(saved)

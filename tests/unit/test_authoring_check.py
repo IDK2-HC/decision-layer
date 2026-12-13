@@ -278,3 +278,30 @@ async def test_python_catalog_change_during_registration_does_not_publish(local,
         changed = await client.put(f"/methods/{name}/source", json={**exact, "reviewed": True})
     assert changed.status_code == 409 and len(imports) == 1
     assert provider.calls == 0 and not app.state.method_assets.history()
+
+async def test_recipe_catalog_change_after_compile_does_not_publish(proposals, local, monkeypatch):
+    client, app, provider = local
+    async with client:
+        first = (await client.post("/authoring:check", json=proposals)).json()
+        snapshot = (await client.post("/authoring:check", json={
+            **proposals, "source": "all", "expected_review_sha256": first["review_sha256"],
+        })).json()
+        for item in snapshot["method_sources"]:
+            published = await client.put(f'/methods/{item["name"]}/source', json=item["method"])
+            assert published.status_code == 200, published.text
+        assert len(app.state.method_assets.history()) == 5
+
+        resolve = provider.resolve
+
+        async def changed_on_resolve(refs, creds):
+            objects = await resolve(refs, creds)
+            provider.catalog.get(COUNT).metadata["unit"] = "changed-after-compile"
+            return objects
+
+        monkeypatch.setattr(provider, "resolve", changed_on_resolve)
+        save = {"recipe": snapshot["recipe_source"], "catalog_review": snapshot["catalog_review"],
+                "expected_plan_fingerprint": first["plan_fingerprint"]}
+        response = await client.put("/recipes/synthetic-review", json=save)
+        assert response.status_code == 409 and response.json()["error"]["code"] == "RECIPE_DRIFT"
+        assert (await client.get("/recipes/synthetic-review")).status_code == 404
+    assert provider.calls == 0 and len(app.state.method_assets.history()) == 5
