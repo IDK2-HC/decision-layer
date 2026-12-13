@@ -43,7 +43,7 @@ from .presentation import (
 )
 
 from ..env import env
-from ..i18n import _, negotiate, set_locale
+from ..i18n import _, get_locale, negotiate, set_locale
 
 # the MCP server speaks one language per process: DL_LOCALE (e.g. ko), default en
 LOCALE = negotiate(env("DL_LOCALE"))
@@ -251,6 +251,10 @@ async def check_authoring(proposal: dict[str, Any]) -> CallToolResult:
         markdown = _("The review is unavailable. Can you confirm the team and your authoring access?")
         return CallToolResult(content=[TextContent(type="text", text=markdown)],
                               structuredContent={"status": "blocked"}, isError=True)
+    if body.get("status") == "valid":
+        body["presentation"] = {"locale": get_locale(),
+                                "format": "mermaid" if markdown.startswith("```mermaid\n") else "text",
+                                "final_answer": "verbatim"}
     return CallToolResult(content=[TextContent(type="text", text=markdown)], structuredContent=body)
 
 

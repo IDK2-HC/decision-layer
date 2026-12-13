@@ -336,6 +336,7 @@ async def test_compact_mcp_flow_projects_only_mechanical_defaults(local, monkeyp
         checked = await server.check_authoring(proposal)
         assert checked.structured_content["status"] == "valid", checked
         assert checked.structured_content["recipe_version"] == "0.1.0"
+        assert checked.structured_content["presentation"] == {"locale": "en", "format": "text", "final_answer": "verbatim"}
         assert checked.structured_content.get("recipe_source") is None
         assert "-->" not in checked.content[0].text
         strict = await server.check_authoring({**proposal, "phase": "before_save"})
