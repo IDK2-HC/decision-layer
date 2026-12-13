@@ -249,7 +249,8 @@ async def check_authoring(proposal: dict[str, Any]) -> CallToolResult:
                   if isinstance(error, ValidationError) else ["space"])
         title = _("Needs confirmation · The proposed steps are incomplete.")
         question = _("Which steps should the analysis include?")
-        markdown = f"1. {title}\n\n| {_("Stage")} | {_("Receives")} | {_("Work")} | {_("Keeps")} |\n| --- | --- | --- | --- |\n| — | — | — | — |\n\n{question}"
+        headers = " | ".join((_("Stage"), _("Receives"), _("Work"), _("Keeps")))
+        markdown = f"1. {title}\n\n| {headers} |\n| --- | --- | --- | --- |\n| — | — | — | — |\n\n{question}"
         return CallToolResult(content=[TextContent(type="text", text=markdown)],
                               structuredContent={"status": "needs_input", "question": question,
                                                  "diagnostics": [{"code": "AUTHORING_INPUT_INVALID", "fields": fields}]})
