@@ -252,7 +252,7 @@ async def check_authoring(proposal: dict[str, Any]) -> CallToolResult:
         return CallToolResult(content=[TextContent(type="text", text=markdown)],
                               structuredContent={"status": "blocked"}, isError=True)
     if body.get("status") == "valid":
-        body["presentation"] = {"locale": get_locale(),
+        body["presentation"] = {"locale": body.pop("locale", get_locale()),
                                 "format": "mermaid" if markdown.startswith("```mermaid\n") else "text",
                                 "final_answer": "verbatim"}
     return CallToolResult(content=[TextContent(type="text", text=markdown)], structuredContent=body)

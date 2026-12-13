@@ -4,7 +4,7 @@ import re
 from collections import Counter
 
 from ..core.errors import DecisionLayerError
-from ..i18n import _
+from ..i18n import _, get_locale
 from .wiring import authored_instruction, fixed_parameters, short
 
 
@@ -209,4 +209,4 @@ def render_review(req, status, diagnostics, registry, definitions, base, compile
     table.extend("| " + " | ".join(row) + " |" for row in rows)
     return {"markdown": "\n\n".join([_flow(rows, edges, req.format, status),
                                       "\n".join([*lines, "", *table]), question]),
-            "question": question}
+            "question": question, "locale": get_locale()}
