@@ -9,7 +9,7 @@ import type { MethodManifest, PlanStep, Recipe, ResultHandoffPreview, SemanticOb
 import { type Translate, useT } from "@/lib/i18n";
 import { methodName } from "@/lib/method-name";
 import { stepFields } from "./recipe-facts";
-import { changedDate, countStepInstruction, instructionParts, replacingDateRole, restoreDate, STEP_INSTRUCTION_LIMIT, stepFieldChoices,
+import { changedDate, countStepInstruction, instructionParts, replacingScalarRole, restoreDate, STEP_INSTRUCTION_LIMIT, stepFieldChoices,
   stepInstructionForEditing, stepMentionFields, updateStepInstruction, type DateChange } from "./step-field-mentions";
 import { queryCriteria, type QueryCriterion } from "./step-query-criteria";
 import { changeResultSource } from "./step-order";
@@ -101,7 +101,7 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
   const displayedStep = evidenceStep ?? step;
   const fieldEvidence = stepFields(displayedStep, manifest, recipe, objects, catalogReady);
   const criteria = queryCriteria(displayedStep, manifest, recipe, fieldEvidence, periods, t);
-  const instruction = working?.state ?? stepInstructionForEditing(step, fields, manifest, t, fieldEvidence.fields, !editableInstruction);
+  const instruction = working?.state ?? stepInstructionForEditing(step, fields, t, !editableInstruction);
 
   function updateStep(updated: PlanStep) {
     onRecipeChange?.({ ...recipe, steps: recipe.steps.map((item, index) => index === stepIndex ? updated : item) });
@@ -139,7 +139,7 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
         onChange={(text, inputType) => editInstruction(updateStepInstruction(step, instruction, text, fields, manifest, undefined, inputType))}
         onPickMention={(field, text, at, replacement) => editInstruction(updateStepInstruction(step, instruction, text, fields, manifest, field, undefined, at, replacement))}
         replaceMention={(text, start, end) => {
-          const role = replacingDateRole(instruction, fields, manifest, text, start, end);
+          const role = replacingScalarRole(instruction, fields, manifest, text, start, end);
           return role ? field => field.input?.id === role : undefined;
         }}
         onPendingMention={onPendingMention}
@@ -150,7 +150,7 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
       {editableInstruction && dateChange && step.bindings[dateChange.role] === dateChange.current && <div className={s.dateChange}>
         <span role="status">{dateChange.label} · {fields.find(field => field.ref === dateChange.previous)?.title} → {fields.find(field => field.ref === dateChange.current)?.title ?? t("Needs binding")}</span>
         <button type="button" aria-label={t("Undo change to {role}", { role: dateChange.label })}
-          onClick={() => editInstruction(restoreDate(step, instruction, dateChange, fields, manifest, t), true)}>{t("Undo")}</button>
+          onClick={() => editInstruction(restoreDate(step, instruction, dateChange, fields, manifest), true)}>{t("Undo")}</button>
       </div>}
     </div>
     <EarlierResults step={step} manifest={manifest} recipe={recipe} methods={methods} checkedHandoffs={checkedHandoffs} staleHandoffs={staleHandoffs}
