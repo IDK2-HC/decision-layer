@@ -27,7 +27,6 @@ function inputSources(step: PlanStep, recipe: Recipe, checkedHandoffs?: ResultHa
   const written = plan == null ? resultSources(step.purpose) ?? stepUses(step, recipe.selections) : [];
   return { handoffs, linked: [...new Set([...checked, ...written])] };
 }
-
 function stepTitle(recipe: Recipe, methods: MethodManifest[], id: string, t: Translate) {
   const index = recipe.steps.findIndex(step => step.id === id);
   const source = recipe.steps[index];
@@ -222,17 +221,4 @@ function StepDataLinks({ evidence }: { evidence: ReturnType<typeof stepFields> }
     {atRunTime && <p className={s.hint}>{t("Selected at run time")}</p>}
     {unavailable > 0 && <p className={s.notice} role="alert">{t("{count} field references are unavailable.", { count: unavailable })}</p>}
   </section>;
-}
-
-/** Saved Recipe detail uses the same field links and date evidence as the editor. */
-export function StepMetricNote({ step, manifest, recipe, objects, catalogReady, periods }: {
-  step: PlanStep; manifest?: MethodManifest; recipe: Recipe; objects: SemanticObject[]; catalogReady: boolean;
-  periods?: Record<string, string>;
-}) {
-  const t = useT();
-  const evidence = stepFields(step, manifest, recipe, objects, catalogReady);
-  return <>
-    <StepDataLinks evidence={evidence} />
-    <QueryDates criteria={queryCriteria(step, manifest, recipe, evidence, periods, t)} />
-  </>;
 }

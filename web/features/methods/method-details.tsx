@@ -197,13 +197,21 @@ function PythonSource({ source }: { source: MethodSourceInfo }) {
 }
 
 /** The same details are used in the library and Recipe inspector. */
-export function MethodDetails({ name, embedded = false, initialTab }: { name: string; embedded?: boolean; initialTab?: string }) {
+export function MethodDetails({ name, version, embedded = false, initialTab }: {
+  name: string; version?: string | null; embedded?: boolean; initialTab?: string;
+}) {
   const t = useT();
   const tabId = useId();
   const { data: catalog, error, reload } = useApi<ToolCatalogue>('/tools');
   const tool = catalog?.tools.find(v => v.name === name);
-  const manifest = tool?.manifest;
-  const { data: source, error: sourceError, reload: reloadSource } = useApi<MethodSourceInfo>(catalog && (!tool || manifest) ? `/methods/${encodeURIComponent(name)}/source` : null);
+  const pinned = !!version && tool?.version !== version;
+  const path = `/methods/${encodeURIComponent(name)}`;
+  const search = version ? `?version=${encodeURIComponent(version)}` : "";
+  const { data: pinnedManifest } = useApi<MethodManifest>(catalog && pinned ? `${path}${search}` : null);
+  const manifest = pinned ? pinnedManifest : tool?.manifest;
+  const { data: source, error: sourceError, reload: reloadSource } = useApi<MethodSourceInfo>(
+    catalog && (!tool || tool.manifest || pinned) ? `${path}/source${search}` : null,
+  );
   const [view, setView] = useState('default');
   const [aiOpen, setAiOpen] = useState(false);
   useEffect(() => {
@@ -234,7 +242,7 @@ export function MethodDetails({ name, embedded = false, initialTab }: { name: st
         <div className={s.meta}>
           <span className={s.badge}>{t(skill ? 'Analysis guide' : 'Python calculation')}</span>
           {tool && <span className={s.badge}>{tool.space ? tool.scope_name : t('Common')}</span>}
-          {tool ? <span className={s.muted}>v{tool.version}</span> : <span className={s.draftBadge}>{t('Not published yet')}</span>}
+          {tool || version ? <span className={s.muted}>v{version ?? tool?.version}</span> : <span className={s.draftBadge}>{t('Not published yet')}</span>}
           {tool?.published_version && tool.published_version !== tool.version && <span className={s.muted}>{t('Published version {version}', { version: tool.published_version })}</span>}
           {guide && (mentions(guide).length > 0 || guide.includes('cube://')) && <CubeStudioLink />}
         </div>

@@ -20,8 +20,7 @@ import { RecipeEditor } from "@/features/recipes/recipe-editor";
 import { RecipeGraph, recipeSteps } from "@/features/recipes/recipe-graph";
 import { OUTCOME } from "@/features/recipes/investigation-map";
 import { parameterLabel } from "@/features/recipes/editor-model";
-import { StepMetricNote, StepWiringNote } from "@/features/recipes/step-panel";
-import { readableInstruction } from "@/features/recipes/wiring";
+import { StepReadCard } from "@/features/recipes/step-read-card";
 import { useApi, useCatalog } from "@/lib/hooks";
 import { type Translate, useT } from "@/lib/i18n";
 import styles from "../../library.module.css";
@@ -189,13 +188,13 @@ function RecipeDetails({ name }: { name: string }) {
           })}</dl>
 
         </> : step ? <>
-          <h2 aria-live="polite">{manifest ? methodTitle(manifest, t) : methodName(step.method, t)}</h2>
+          <div className={styles.recipeStepHeading}>
+            <h2 aria-live="polite">{manifest ? methodTitle(manifest, t) : methodName(step.method, t)}</h2>
+            <button type="button" onClick={() => setMethodPanel(step.method)}><PanelRightOpen size={14} />{t("View analysis tool")}</button>
+          </div>
           {(methodType || version) && <p className={styles.recipeMethodMeta}>{[methodType, version && `v${version}`].filter(Boolean).join(" · ")}</p>}
-          <p>{readableInstruction(step.purpose, objects) || (manifest && methodSummary(manifest, t))}</p>
-          {pipeline && <>
-            <StepWiringNote step={step} manifest={manifest} recipe={recipe} methods={methods ?? []} />
-            <StepMetricNote step={step} manifest={manifest} recipe={recipe} objects={objects} catalogReady={catalogReady} />
-          </>}
+          <StepReadCard step={step} manifest={manifest} recipe={recipe} methods={methods ?? []} objects={objects}
+            catalogReady={catalogReady} fallback={manifest && methodSummary(manifest, t)} />
           {!pipeline && manifest && !field && Object.keys(manifest.roles).length > 0 && <p className={styles.recipeDependency}>
             <strong>{t("Inputs at run time")}</strong><br/>
             {Object.entries(manifest.roles).map(([name, role]) => role.label || name).join(" · ")}
@@ -209,7 +208,7 @@ function RecipeDetails({ name }: { name: string }) {
             <strong>{t("Output")}</strong> <code>{link.output}</code> → {methodByName.get(link.to_method)?.label || link.to_method} · {parameterLabel(link.parameter, t)}
           </p>)}
 
-          {procedure.slice(0, selected).map((prior, index) => {
+          {!(pipeline && recipe.compiled_plan?.handoffs) && procedure.slice(0, selected).map((prior, index) => {
             const fields = prior.id && dependencies?.get(prior.id);
             if (!fields) return null;
             const inputs = [...fields].map(field => manifest?.parameters?.[field]?.label || manifest?.roles?.[field]?.label || field);
@@ -218,7 +217,6 @@ function RecipeDetails({ name }: { name: string }) {
               {" → "}{inputs.join(" · ")}
             </p>;
           })}
-          <button type="button" className={`dl-btn dl-btn-secondary dl-btn-block ${styles.recipeToolButton}`} onClick={() => setMethodPanel(step.method)}><PanelRightOpen size={15} />{t("View analysis tool")}</button>
         </> : <>
           <h2 aria-live="polite">{t("Analysis subject")}</h2>
           <p>{recipe.semantic_scope.primary_metric ? metric : t("No metric chosen yet")} {catalogReady && objects.some(object => object.ref === recipe.semantic_scope.primary_metric) && <CubeLink semanticRef={recipe.semantic_scope.primary_metric} />}</p>
@@ -230,7 +228,8 @@ function RecipeDetails({ name }: { name: string }) {
       </div>
     </div>
     <InspectorDialog title={t("Analysis tool")} size="sheet" open={methodPanel !== null} onClose={() => setMethodPanel(null)}>
-      {methodPanel && <MethodDetails key={methodPanel} name={methodPanel} embedded />}
+      {methodPanel && <MethodDetails key={methodPanel} name={methodPanel} embedded
+        version={selected === OUTCOME ? recipe.answer?.version : step?.method_version} />}
       {methodPanel && <Link className={styles.recipeToolPage} href={`/methods/${encodeURIComponent(methodPanel)}`}>{t("Open as a full page")} <ArrowRight size={13} /></Link>}
     </InspectorDialog></>}
     {view === "history" && <RecipeHistory name={recipe.name} />}

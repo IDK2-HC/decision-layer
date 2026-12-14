@@ -128,6 +128,7 @@ export interface MethodManifest {
   /** Replacement of a retired tool: kept for past Runs, not offered for new steps. */
   retired_by?: string | null;
   requires_period?: boolean;
+  require_matched_comparison?: boolean;
 }
 
 export interface ResultOutput { label: string; keys: Record<string, string>; order?: string; columns?: Record<string, string[] | null> }
