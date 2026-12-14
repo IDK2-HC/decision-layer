@@ -106,8 +106,12 @@ function graph(recipe: Recipe, steps: PlanStep[], methods: MethodManifest[] | nu
   }
   if (recipe.answer) {
     // The answer is a Skill guide the AI follows when it writes the Run's answer; it reads every step.
-    const skill = byName.get(recipe.answer.method);
-    nodes.push({ id: "outcome", kind: "result", icon: "ai", title: skill?.label || recipe.answer.method, meta: t("Answer · written by the AI with this guide") });
+    const pin = !editable ? recipe.answer.version : undefined;
+    const skill = methods?.find(method => method.name === recipe.answer?.method && (!pin || method.version === pin));
+    const hint = t("Answer · written by the AI with this guide");
+    nodes.push({ id: "outcome", kind: "result", icon: "ai",
+      title: skill?.label || (pin ? t("Answer guide (Skill)") : recipe.answer.method),
+      meta: pin ? `v${pin} · ${hint}` : hint });
     steps.forEach((_, index) => { if (!found.some(link => link.from === index)) edges.push({ id: `outcome:${index}`, from: `step:${index}`, to: "outcome", kind: "result" }); });
   } else if (recipe.synthesis) {
     nodes.push({ id: "outcome", kind: "result", icon: "flag", title: recipe.synthesis.title, meta: t("Final result") });

@@ -48,6 +48,16 @@ function RecipeDetails({ name }: { name: string }) {
   );
   const { data: methods } = useApi<MethodManifest[]>(name === "new" ? null : "/methods");
   const methodByName = useMemo(() => new Map(methods?.map(method => [method.name, method])), [methods]);
+  const answer = recipe?.answer;
+  const answerPin = answer?.version && methodByName.get(answer.method)?.version !== answer.version ? answer.version : null;
+  const { data: exactAnswer } = useApi<MethodManifest>(answerPin && answer
+    ? `/methods/${encodeURIComponent(answer.method)}?version=${encodeURIComponent(answerPin)}` : null);
+  const readingMethods = useMemo(() => {
+    if (!answerPin || !answer) return methods;
+    const available = (methods ?? []).filter(method => method.name !== answer.method);
+    return exactAnswer?.name === answer.method && exactAnswer.version === answerPin
+      ? [...available, exactAnswer] : available;
+  }, [answer, answerPin, exactAnswer, methods]);
   const { objects, loaded: catalogReady } = useCatalog();
   const [activeTab, setActiveTab] = useState("procedure");
   const [selected, setSelected] = useState(0);
@@ -173,13 +183,13 @@ function RecipeDetails({ name }: { name: string }) {
     {view === "procedure" && <>
     <div className={styles.recipeWorkspace}>
       <div className={styles.recipeCanvas}>
-        <RecipeGraph recipe={recipe} steps={procedure} methods={methods} titleFor={ref => titleFor(ref, objects, t)} selected={selected} onSelect={selectStep}
+        <RecipeGraph recipe={recipe} steps={procedure} methods={readingMethods} titleFor={ref => titleFor(ref, objects, t)} selected={selected} onSelect={selectStep}
           />
         {editError && <p className={styles.error} role="alert">{editError}</p>}
       </div>
       <div className={styles.recipeSide}>
       <aside ref={inspector} className={styles.recipeInspector} aria-label={t("Selected analysis details")}>
-        {selected === OUTCOME && recipe.answer ? <AnswerPanel recipe={recipe} methods={methods ?? []}
+        {selected === OUTCOME && recipe.answer ? <AnswerPanel recipe={recipe} methods={readingMethods ?? []}
           onOpen={name => setMethodPanel({ name, version: recipe.answer?.version })} />
         : selected === OUTCOME && recipe.synthesis ? <>
           <h2>{recipe.synthesis.title}</h2>

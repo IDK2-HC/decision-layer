@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { Plus, Sparkles } from "lucide-react";
 import type { MethodManifest, PlanStep, Recipe } from "@/lib/api";
-import { useApi } from "@/lib/hooks";
 import { type Translate, useT } from "@/lib/i18n";
 import s from "./recipe-periods.module.css";
 
@@ -34,11 +33,8 @@ export function AnswerPanel({ recipe, methods, onOpen, onChange }: {
 }) {
   const t = useT();
   const skills = methods.filter(method => method.implementation === "skill" && !method.agent_executable && (!method.space || method.space === recipe.space));
-  const latest = methods.find(method => method.name === recipe.answer?.method);
-  const pinned = !onChange && recipe.answer?.version && recipe.answer.version !== latest?.version;
-  const { data: exact } = useApi<MethodManifest>(pinned && recipe.answer
-    ? `/methods/${encodeURIComponent(recipe.answer.method)}?version=${encodeURIComponent(recipe.answer.version!)}` : null);
-  const chosen = pinned ? exact : latest;
+  const chosen = methods.find(method => method.name === recipe.answer?.method
+    && (onChange || !recipe.answer.version || method.version === recipe.answer.version));
   const version = recipe.answer?.version ?? chosen?.version;
   return <div className={s.panel}>
     <h2><Sparkles size={16} aria-hidden="true" />{t("Answer")}</h2>
