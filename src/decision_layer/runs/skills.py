@@ -63,6 +63,34 @@ def active(run, step_id):
     return record
 
 
+def fixed_skill_dataset(run, record, request):
+    contract = record.skill.manifest.skill_dataset
+    bindings = record.step.bindings
+    params = record.step.params
+    dates = (params.get("comparison") if contract.period_role == "comparison" else
+             run.scope_resolution.get("evaluation_week") or run.plan.scope.get("date_range"))
+    inherited = [Filter.model_validate(value) for value in [*run.plan.scope.get("filters", []), *params.get("filters", [])]]
+    inherited.extend(Filter(member=value["member"], operator="equals", values=[value["value"]])
+                     for value in params.get("population", []))
+    spec = request.spec
+    if (not dates or request.period_role != contract.period_role or not spec.time or spec.grain != "aggregate"
+            or spec.entity or spec.order or spec.limit_rows != contract.limit_rows
+            or spec.measures != [bindings[name] for name in contract.measures]
+            or spec.dimensions != [bindings[name] for name in contract.dimensions]
+            or spec.time.dimension != bindings[contract.date_role] or spec.time.granularity != contract.granularity
+            or spec.time.date_range != tuple(dates) or spec.filters != inherited):
+        raise InvalidBinding(_("Use the complete declared dataset without additional filters."))
+
+
+def full_skill_outputs(outputs, source):
+    for name, output in outputs.items():
+        keys = tuple(output.fields)
+        observed = {tuple(row.get(output.fields[key]) for key in keys) for row in source.result.primary.data}
+        exported = {tuple(row[key] for key in keys) for row in output.rows}
+        if exported != observed or len(output.rows) != len(observed):
+            raise InvalidBinding(_("Include every observed key exactly once in {name}.", name=name))
+
+
 async def query(engine, creds, run, step_id, req, author=None):
     record = active(run, step_id)
     previous = next((q for q in record.skill.queries if q.id == req.id), None)
@@ -70,6 +98,12 @@ async def query(engine, creds, run, step_id, req, author=None):
         if previous.spec != req.spec or previous.purpose != req.purpose or previous.period_role != req.period_role:
             raise InvalidBinding(_("Query ID already records a different request."))
         return previous
+    contract = record.skill.manifest.skill_dataset
+    if contract:
+        if record.skill.queries and any(attempt.step_id == step_id and (attempt.label or "").startswith("skill:")
+                                         for attempt in run.query_attempts):
+            raise InvalidBinding(_("This Skill already attempted its declared dataset."))
+        fixed_skill_dataset(run, record, req)
     if len(record.skill.queries) >= 12:
         raise InvalidBinding(_("This Skill step reached its 12 query-attempt limit."))
     item = SkillQueryRecord(**req.model_dump(exclude={"author"}), author=author or req.author)
@@ -120,6 +154,8 @@ async def query(engine, creds, run, step_id, req, author=None):
                            for value in record.step.params.get("population", []))]
             verify_skill_query(record, inherited, req)
         dataset = await ctx.dataset(spec, with_sql=True, label=f"skill:{req.id}")
+        if contract and (not dataset.provenance or any(q.retrieval_complete is not True for q in dataset.provenance)):
+            raise InvalidBinding(_("Complete retrieval of the declared dataset could not be verified."))
         columns = [ArtifactColumn(name=c.ref, ref=c.ref, role=c.role, granularity=c.granularity) for c in dataset.columns]
         rows = [dict(zip([c.ref for c in dataset.columns], row)) for row in dataset.rows]
         refs = list(dict.fromkeys([*spec.measures,*spec.dimensions, spec.time.dimension,*(f.member for f in spec.filters)]))
@@ -258,6 +294,12 @@ def finish(engine, run, step_id, req, author=None):
     successful = [q for q in queries if q.status == "success" and q.result and q.result.primary and q.result.primary.data]
     if req.status == "completed" and not successful:
         raise InvalidBinding(_("A completed Skill needs non-empty recorded query evidence; otherwise refuse it."))
+    contract = record.skill.manifest.skill_dataset
+    if req.status == "completed" and contract:
+        if (len(successful) != 1 or not successful[0].result.provenance.queries
+                or any(q.retrieval_complete is not True for q in successful[0].result.provenance.queries)):
+            raise InvalidBinding(_("Completion requires the single complete declared dataset."))
+        fixed_skill_dataset(run, record, successful[0])
     comparisons = []
     if req.status == "completed" and record.skill.manifest.require_matched_comparison:
         current = [query for query in successful if query.period_role == "current"]
@@ -295,6 +337,8 @@ def finish(engine, run, step_id, req, author=None):
         result.primary = Artifact(type="table", title=_("Recorded Skill query results"),data=rows)
         if declared or req.outputs:
             tables = declared_tables(declared, req.outputs, successful)
+            if contract:
+                full_skill_outputs(req.outputs, successful[0])
             candidate_query_evidence(record, successful, req.outputs, comparisons)
             result.artifacts = [*tables[1:], *result.artifacts, result.primary]
             result.primary = tables[0]

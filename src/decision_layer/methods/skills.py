@@ -9,7 +9,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..core.models import BoundPairInput, DataInput, MethodGuide, MethodManifest, ResultOutput, ResultPort, RoleSpec, ParamSpec
+from ..core.models import BoundPairInput, DataInput, MethodGuide, MethodManifest, ResultOutput, ResultPort, RoleSpec, ParamSpec, SkillDatasetContract
 from .base import Method
 
 
@@ -23,6 +23,7 @@ class MethodHeader(BaseModel):
 
 
 class SkillHeader(MethodHeader):
+    skill_dataset: SkillDatasetContract | None = None
     query_execution: bool = False
     require_matched_comparison: bool = False
     roles: dict[str, RoleSpec] = Field(default_factory=dict)
@@ -152,7 +153,7 @@ class SkillMethod(Method):
             result_ports={name: ResultPort(path="primary.data" if index == 0 else f"artifacts.{index - 1}.data",
                                            label=output.label, type="table")
                           for index, (name, output) in enumerate(header.outputs.items())},
-            require_matched_comparison=header.require_matched_comparison)
+            require_matched_comparison=header.require_matched_comparison, skill_dataset=header.skill_dataset)
 
     @classmethod
     def from_file(cls, path: str | Path):

@@ -222,6 +222,13 @@ def test_pair_inputs_reject_cross_invocation_and_accept_an_open_recorded_table(c
     assert check_recorded_result_inputs(run, step, method, registry, catalog, evidence) == {
         "targets": [f"{MODEL}/group", f"{MODEL}/location"],
     }
+    target_spec = method.manifest.parameters["targets"]
+    method.manifest.parameters["targets"] = target_spec.model_copy(update={"recorded_result": True})
+    published_columns = producer.result_outputs
+    producer.result_outputs = {}
+    with pytest.raises(InvalidBinding, match="pair key columns"):
+        check_recorded_result_inputs(run, step, method, registry, catalog, evidence)
+    producer.result_outputs = published_columns
     source.invocation_id = "other-invocation"
     with pytest.raises(InvalidBinding, match="this invocation"):
         check_recorded_result_inputs(run, step, method, registry, catalog, evidence)

@@ -128,3 +128,9 @@ successful producer in the same Recipe invocation and the exact stored table,
 including a completely empty result. The consumer owns its calculation's
 shape and business checks. Use a semantic result input contract when the
 column concepts, units, or grain also need engine validation.
+
+A query Skill can opt into one fixed dataset. Its declared field order, bound
+dates, inherited filters and row limit are checked before any provider read and
+again before completion. The Skill must have one completely retrieved table
+and export every observed key when its output declares keys. Query retries
+with the same ID reuse the recorded attempt.

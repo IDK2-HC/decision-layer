@@ -205,7 +205,7 @@ class _OptionalInputContract(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         data = handler(self)
-        for name in ("input_contract", "date_role", "pair_input", "field_refs", "recorded_result"):
+        for name in ("input_contract", "date_role", "pair_input", "field_refs", "recorded_result", "skill_dataset"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data
@@ -388,7 +388,19 @@ class ResultOutput(BaseModel):
     columns: dict[str, list[str] | None] = Field(default_factory=dict)
 
 
+class SkillDatasetContract(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    measures: list[str] = Field(min_length=1)
+    dimensions: list[str] = Field(min_length=1)
+    date_role: str
+    granularity: Granularity
+    period_role: Literal["current", "comparison"]
+    limit_rows: int = Field(ge=1, le=1000)
+
+
 class MethodManifest(_OptionalInputContract):
+    skill_dataset: SkillDatasetContract | None = None
     source_free: bool = False
     result_ports: dict[str, ResultPort] = Field(default_factory=dict)
     source_method: VersionedRefStr | None = None
@@ -419,6 +431,20 @@ class MethodManifest(_OptionalInputContract):
 
     @model_validator(mode="after")
     def _input_contract(self) -> "MethodManifest":
+        if contract := self.skill_dataset:
+            if self.implementation != "skill" or not self.agent_executable or self.require_matched_comparison:
+                raise ValueError("A fixed Skill dataset needs a query-executing Skill")
+            expected = [*((key, "measure") for key in contract.measures),
+                        *((key, "dimension") for key in contract.dimensions), (contract.date_role, "time_dimension")]
+            if len({key for key, _ in expected}) != len(expected) or any(
+                key not in self.roles or not self.roles[key].required or self.roles[key].multiple or self.roles[key].kind != kind
+                for key, kind in expected
+            ):
+                raise ValueError("A fixed Skill dataset needs distinct required field roles")
+            if contract.period_role == "comparison" and (
+                "comparison" not in self.parameters or self.parameters["comparison"].type != "date_range"
+            ):
+                raise ValueError("A fixed comparison query needs a comparison period parameter")
         if set(self.provides_when) - set(self.provides) or any(
                 not names or set(names) - set(self.parameters) for names in self.provides_when.values()):
             raise ValueError("Conditional result capabilities must reference declared capabilities and parameters")

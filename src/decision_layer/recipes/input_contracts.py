@@ -23,6 +23,8 @@ def checked_port(producer, spec, *, field):
 
 
 def paired_columns(producer, port, output, keys, *, field):
+    if output is None:
+        raise InvalidBinding(_("The earlier Method does not declare the pair key columns."), field=field)
     # A Python result layout publishes actual row keys. ResultOutput.keys can
     # describe those roles to a reader using different, display-only labels.
     layout = getattr(getattr(producer, "registration", None), "layout", None)
@@ -125,11 +127,6 @@ def check_recorded_result_inputs(run, step, method, registry, catalog, resolutio
             artifact = source.result.artifacts[index] if index < len(source.result.artifacts) else None
         if not artifact or artifact.type != "table" or not isinstance(artifact.data, list) or artifact.data != step.params.get(name):
             raise InvalidBinding(_("The input does not match the table recorded by the producer."), field=field)
-        if spec.recorded_result:
-            refs[name] = list(dict.fromkeys(
-                ref for ref in source.result.provenance.semantic_refs
-                if (obj := catalog.get(ref)) and obj.public
-            ))
         pair = method.manifest.pair_input
         if pair and name == pair.parameter:
             roles = paired_columns(producer, port, output, pair.keys, field=field)
@@ -143,6 +140,11 @@ def check_recorded_result_inputs(run, step, method, registry, catalog, resolutio
                     raise InvalidBinding(_("The recorded table does not identify a verified pair key."), field=field)
                 verified.append(ref)
             refs[name] = verified
+        elif spec.recorded_result:
+            refs[name] = list(dict.fromkeys(
+                ref for ref in source.result.provenance.semantic_refs
+                if (obj := catalog.get(ref)) and obj.public
+            ))
         if spec.input_contract:
             expected = {column: source.step.bindings.get(role) for role, column in output.keys.items()}
             if any(expected.get(column.name) != column.ref for column in artifact.columns):
