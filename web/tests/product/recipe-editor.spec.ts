@@ -114,7 +114,8 @@ test("catalog suggestions open on @ and preserve Korean composition and the care
   await expect(suggestions).toHaveCount(0);
   await cdp.send("Input.insertText", { text: "한글" });
   await page.keyboard.insertText("@");
-  await expect(suggestions.getByRole("option")).toHaveCount(3);
+  await expect(suggestions.getByRole("option")).toHaveCount(2);
+  await expect(suggestions.getByRole("option", { name: /모델.*observations/ })).toHaveCount(0);
   await page.keyboard.insertText("상");
   await expect(suggestions.getByRole("option")).toHaveCount(1);
   await expect(suggestions.getByRole("option")).toContainText("상품");

@@ -19,7 +19,10 @@ from .handoffs import earlier_steps, result_handoffs
 from .input_contracts import check_result_sources
 from .periods import inline, ref as period_ref
 from .routing import semantic_refs
-from .wiring import authored_instruction, fixed_parameters, instruction_sources, mentions, open_inputs, references, short
+from .wiring import (
+    STEP_INSTRUCTION_LIMIT, authored_instruction, fixed_parameters, has_unresolved_mentions, instruction_length,
+    instruction_sources, mentions, open_inputs, references, short,
+)
 
 _PATTERNS = json.loads(files(__package__).joinpath("compiler_patterns.json").read_text(encoding="utf-8"))
 
@@ -369,6 +372,11 @@ async def compile_recipe(recipe: Recipe, registry, provider, credentials, *, cat
             continue
         manifest = method.manifest
         text = authored_instruction(step.purpose)
+        if instruction_length(text, lambda token: len(by_name.get(token, ())) == 1) > STEP_INSTRUCTION_LIMIT:
+            blocked.append(diagnostic("INSTRUCTION_TOO_LONG", step, _("Step instructions may contain up to 3,000 text characters"),
+                                      _("Shorten the step instruction or select the exact Cube field.")))
+            steps.append(step)
+            continue
         sources = instruction_sources(step.purpose)
         if sources is not None:
             earlier = {sid for sid, _prior in earlier_steps(recipe, index)}
@@ -403,7 +411,7 @@ async def compile_recipe(recipe: Recipe, registry, provider, credentials, *, cat
             else:
                 blocked.append(diagnostic("MEMBER_UNAVAILABLE", step, _("A selected field is unavailable."),
                                           _("Choose a visible Cube field.")))
-        if "@" in text and not mentions(text):
+        if has_unresolved_mentions(text):
             unresolved.append(diagnostic("MEMBER_NEEDS_EXACT_REFERENCE", step, _("Choose the exact Cube field for the @ mention."),
                                          _("Select the field from autocomplete so the instruction stores its exact name.")))
         already_used = {value for raw in bindings.values() for value in (raw if isinstance(raw, list) else [raw])

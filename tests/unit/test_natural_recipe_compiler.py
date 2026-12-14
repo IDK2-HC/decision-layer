@@ -170,6 +170,26 @@ def test_natural_rest_saves_three_thousand_instruction_characters(cube_meta, tmp
     invalid = c.put("/recipes/long-instruction", json={"recipe": draft, "base_version": "1.0.0"})
     assert invalid.status_code == 422, invalid.json()
     assert "3,000 text characters" in invalid.text
+    draft["steps"][0]["purpose"] = wording[:-1] + " @123456789"
+    invalid = c.post("/recipes:compile", json={"recipe": draft})
+    assert invalid.status_code == 422 and "3,000 text characters" in invalid.text
+    for unresolved in ("@not_available.unknown", "@ecom_order.return_rateX"):
+        draft["steps"][0]["purpose"] = wording[:-3] + " " + unresolved
+        invalid = c.post("/recipes:compile", json={"recipe": draft})
+        assert invalid.status_code == 200 and invalid.json()["status"] == "blocked"
+        assert invalid.json()["diagnostics"][0]["code"] == "INSTRUCTION_TOO_LONG"
+    draft["steps"][0]["purpose"] = wording[:-3] + " @ecom_order.return_rate.x"
+    invalid = c.post("/recipes:compile", json={"recipe": draft})
+    assert invalid.status_code == 422 and "3,000 text characters" in invalid.text
+    valid = c.post("/recipes:compile", json={"recipe": draft | {"steps": [
+        draft["steps"][0] | {"purpose": "평가 기간 추이를 비교한다. @ecom_order.return_rate."},
+    ]}})
+    assert valid.json()["status"] == "valid", valid.json()
+    for text in ("@ecom_order.return_rate.x", "@ecom_order.return_rate. @ecom_order.return_rate.x"):
+        draft["steps"][0]["purpose"] = "평가 기간 추이를 비교한다. " + text
+        invalid = c.post("/recipes:compile", json={"recipe": draft})
+        assert invalid.json()["status"] == "needs_input", invalid.json()
+        assert invalid.json()["diagnostics"][0]["code"] == "MEMBER_NEEDS_EXACT_REFERENCE"
     assert c.get("/recipes/long-instruction").json() == stored
     assert c.get("/runs").json() == []
     assert c.app.state.provider.client.loads == c.app.state.provider.client.sqls == []

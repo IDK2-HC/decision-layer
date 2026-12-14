@@ -37,3 +37,5 @@
 .mention.inline .backdrop { position: absolute; inset: 0; z-index: 0; overflow: hidden; background: var(--panel); color: var(--text); pointer-events: none }
 .tag { border-radius: 4px; background: #e0e7ff; color: #3730a3; box-shadow: 0 0 0 1px #e0e7ff }
 .unknownTag { background: none; color: inherit; text-decoration: underline dashed #b42318; text-underline-offset: 3px }
+.overLimit { display: block; color: var(--muted); }
+.ref.inputContext { white-space: normal; overflow-wrap: anywhere; }

@@ -84,6 +84,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
   const [staleHandoffs, setStaleHandoffs] = useState<NonNullable<Recipe["handoffs"]>>([]);
   const [planError, setPlanError] = useState("");
   const [compiling, setCompiling] = useState(false);
+  const [pendingMention, setPendingMention] = useState(false);
   const inspector = useRef<HTMLElement>(null);
   const editorBar = useRef<HTMLDivElement>(null);
   const embedded = !!onExit;
@@ -182,6 +183,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
     setError(""); setFieldError(null); clearReview();
   }
   async function compilePlan(candidate = recipeForRequest()): Promise<RecipeCompileResult | null> {
+    if (pendingMention) return null;
     const sourceRecipe = recipe;
     setCompiling(true); setPlanError("");
     try {
@@ -266,7 +268,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
     }
   }
   async function save() {
-    if (!canEdit || !dirty || busy || !recipe.name) return;
+    if (!canEdit || !dirty || busy || pendingMention || !recipe.name) return;
     const pending = recipe;
     setBusy(true); setError(""); setFieldError(null);
     try {
@@ -297,7 +299,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
         {dirty && saved && <button type="button" className={s.secondary} title={t("Revert to the saved version")} onClick={() => { setRecipe(saved); setSelected(-1); setFieldError(null); clearReview(); }}><Undo2 size={16} />{t("Revert")}</button>}
         {!saved && !embedded && <button type="button" className={s.secondary} onClick={() => setDrafting(true)}>{t("Ask AI for a Recipe proposal")}</button>}
         {embedded && <button type="button" className={s.secondary} disabled={busy} onClick={exitEditor}>{t("Close editor")}</button>}
-        <button type="button" disabled={!canEdit || !dirty || busy || compiling || invalidOutcome || !steps.length} onClick={() => void save()}>
+        <button type="button" disabled={!canEdit || !dirty || busy || compiling || pendingMention || invalidOutcome || !steps.length} onClick={() => void save()}>
           <Save size={16} />{t(busy ? "Saving…" : "Save Recipe")}
         </button>
       </div>
@@ -373,13 +375,14 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
             staleHandoffs={staleHandoffs}
             methods={allMethods ?? methods ?? []} objects={objects} catalogReady={catalogReady}
             needsReview={edited && !planResult?.recipe?.compiled_plan && JSON.stringify(active) !== JSON.stringify(saved?.steps[selected])}
+            onPendingMention={setPendingMention}
             onRecipeChange={canEdit ? change : undefined} /> : !settingsError && <p role="status">{t("Loading analysis settings…")}</p>}
 
         </div>}
       </aside>
     </div>
     {steps.length > 0 && <RecipePlanReview recipe={recipe} result={planResult} error={planError} compiling={compiling}
-      busy={busy} titleFor={ref => byRef.get(ref)?.title || ref} methodFor={displayMethod}
+      busy={busy || pendingMention} titleFor={ref => byRef.get(ref)?.title || ref} methodFor={displayMethod}
       onCheck={() => void compilePlan()}
       onEditStep={index => {
         chooseStep(index);

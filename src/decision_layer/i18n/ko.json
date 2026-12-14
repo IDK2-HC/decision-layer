@@ -504,6 +504,8 @@
   "Choose the field for {role}.": "{role}에 사용할 필드를 정해 주세요.",
   "Explain the source of these inputs: {inputs}": "다음 입력을 어디에서 가져올지 적어 주세요. {inputs}",
   "Describe what this step should do.": "이 단계에서 수행할 일을 적어 주세요.",
+  "Step instructions may contain up to 3,000 text characters": "단계 지시는 3,000자까지 쓸 수 있어요.",
+  "Shorten the step instruction or select the exact Cube field.": "지시를 줄이거나 @ 목록에서 사용할 필드를 골라 주세요.",
   "Write the calculation, the records it should read and any period comparison.": "어떤 자료를 읽고 계산하는지, 어느 기간을 비교하는지 적으세요.",
   "Name the period, value or earlier result this step should use.": "이 단계가 사용할 기간, 값 또는 앞 단계 결과를 문장에 명시하세요.",
   "Some fields named in the instruction are not connected to this Method.": "지침에 언급한 일부 필드가 이 Method의 입력에 연결되지 않았습니다.",

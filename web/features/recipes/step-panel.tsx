@@ -8,10 +8,11 @@ import type { MethodManifest, PlanStep, Recipe, ResultHandoffPreview, SemanticOb
 import { type Translate, useT } from "@/lib/i18n";
 import { methodName } from "@/lib/method-name";
 import { stepFields } from "./recipe-facts";
-import { STEP_INSTRUCTION_LIMIT, stepFieldChoices, stepInstructionForEditing, updateStepInstruction } from "./step-field-mentions";
+import { changedDate, countStepInstruction, instructionParts, replacingDateRole, restoreDate, STEP_INSTRUCTION_LIMIT, stepFieldChoices,
+  stepInstructionForEditing, updateStepInstruction, type DateChange } from "./step-field-mentions";
 import { queryCriteria, type QueryCriterion } from "./step-query-criteria";
 import { changeResultSource } from "./step-order";
-import { countInstructionText, instructionSegments, instructionText, mentionLabel, mentions, objectForMention, readableInstruction, resultSources, stepUses, wiringOf } from "./wiring";
+import { mentionLabel, mentions, objectForMention, readableInstruction, resultSources, stepUses, wiringOf } from "./wiring";
 import s from "./step-panel.module.css";
 
 type StepSources = {
@@ -77,15 +78,21 @@ function EarlierResults({ step, manifest, recipe, methods, checkedHandoffs, stal
 }
 
 /** The receiving instruction owns its earlier-result references. */
-export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects, catalogReady, evidenceStep, periods, checkedHandoffs, staleHandoffs, needsReview, onRecipeChange }: StepSources & {
+export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects, catalogReady, evidenceStep, periods, checkedHandoffs, staleHandoffs, needsReview, onRecipeChange, onPendingMention }: StepSources & {
   stepIndex: number; manifest: MethodManifest; objects: SemanticObject[]; evidenceStep?: PlanStep; periods?: Record<string, string>;
   checkedHandoffs?: ResultHandoffPreview[]; staleHandoffs?: ResultHandoffPreview[]; catalogReady: boolean;
   needsReview?: boolean; onRecipeChange?: (recipe: Recipe) => void;
+  onPendingMention?: (pending: boolean) => void;
 }) {
   const t = useT();
   const fields = objects.filter(object => object.public !== false);
-  const [editedInstruction, setEditedInstruction] = useState<string>();
-  const editableInstruction = !!onRecipeChange && catalogReady && (editedInstruction === instructionText(step.purpose)
+  const [editedInstruction, setEditedInstruction] = useState<ReturnType<typeof updateStepInstruction>>();
+  const [dateChange, setDateChange] = useState<DateChange>();
+  const working = editedInstruction && editedInstruction.step.purpose === step.purpose
+    && JSON.stringify(editedInstruction.step.bindings) === JSON.stringify(step.bindings)
+    && JSON.stringify(editedInstruction.step.field_refs) === JSON.stringify(step.field_refs) ? editedInstruction : undefined;
+  const instruction = working?.state ?? stepInstructionForEditing(step, fields, manifest, t);
+  const editableInstruction = !!onRecipeChange && catalogReady && (!!working
     || mentions(step.purpose).every(name => objectForMention(name, fields)));
   const { linked } = inputSources(step, recipe, checkedHandoffs);
   const earlier = recipe.steps.slice(0, stepIndex).filter(item => item.id);
@@ -99,9 +106,11 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
     onRecipeChange?.({ ...recipe, steps: recipe.steps.map((item, index) => index === stepIndex ? updated : item) });
   }
 
-  function editInstruction(updated: PlanStep) {
-    setEditedInstruction(instructionText(updated.purpose));
-    updateStep(updated);
+  function editInstruction(updated: ReturnType<typeof updateStepInstruction>, undo = false) {
+    const change = changedDate(step, updated.step, instruction, manifest, fields, t);
+    if (undo || change) setDateChange(undo ? undefined : change);
+    setEditedInstruction(updated);
+    if (JSON.stringify(updated.step) !== JSON.stringify(step)) updateStep(updated.step);
   }
 
   function editSource(option: string) {
@@ -122,15 +131,25 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
       <h3>{t("What this step does")}</h3>
       {editableInstruction ? <MentionTextarea label={t("What this step does")} rows={4} maxLength={STEP_INSTRUCTION_LIMIT}
         objects={stepFieldChoices(step, manifest, fields, t)}
-        value={stepInstructionForEditing(step, fields)}
+        value={instruction.text}
         placeholder={t("e.g. Choose products worth discussing, then break down the change by @customer.")}
-        mentionText={field => mentionLabel(field, fields)}
-        segments={text => instructionSegments(text, fields)}
-        onChange={text => editInstruction(updateStepInstruction(step, text, fields, manifest))}
-        onPickMention={(field, text) => editInstruction(updateStepInstruction(step, text, fields, manifest, field))}
-        countText={text => countInstructionText(text, fields)} />
+        mentionText={field => field.displayLabel ?? mentionLabel(field, fields)}
+        segments={text => instructionParts(text, fields, instruction.tags)}
+        onChange={(text, inputType) => editInstruction(updateStepInstruction(step, instruction, text, fields, manifest, undefined, inputType))}
+        onPickMention={(field, text, at, replacement) => editInstruction(updateStepInstruction(step, instruction, text, fields, manifest, field, undefined, at, replacement))}
+        replaceMention={(text, start, end) => {
+          const role = replacingDateRole(instruction, fields, manifest, text, start, end);
+          return role ? field => field.input?.id === role : undefined;
+        }}
+        onPendingMention={onPendingMention}
+        countText={(text, field) => countStepInstruction(text, fields, instruction, field)} />
         : <p className={s.description}>{readableInstruction(step.purpose, fields)}</p>}
       {editableInstruction && <p className={s.hint}>{t("Use @ for fields. Describe the period and how to use any earlier results.")}</p>}
+      {editableInstruction && dateChange && step.bindings[dateChange.role] === dateChange.current && <div className={s.dateChange}>
+        <span role="status">{dateChange.label} · {fields.find(field => field.ref === dateChange.previous)?.title} → {fields.find(field => field.ref === dateChange.current)?.title ?? t("Needs binding")}</span>
+        <button type="button" aria-label={t("Undo change to {role}", { role: dateChange.label })}
+          onClick={() => editInstruction(restoreDate(step, instruction, dateChange, fields, manifest, t), true)}>{t("Undo")}</button>
+      </div>}
       {onRecipeChange && fieldEvidence.unavailable > 0 && <p className={s.notice} role="alert">
         {t("{count} field references are unavailable.", { count: fieldEvidence.unavailable })}
       </p>}

@@ -35,7 +35,7 @@ export function inputLabel(name: string, manifest: MethodManifest) {
   return manifest.roles[name]?.label || manifest.parameters[name]?.label || name;
 }
 
-const MENTION = /@([A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)/g;
+const MENTION = /@([A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_]|\.[A-Za-z0-9_])/g;
 
 /** `cube.member` names written as `@cube.member` in an instruction. */
 export function mentions(text?: string | null): string[] {
@@ -85,53 +85,6 @@ export function instructionForEditing(text: string | null | undefined, objects: 
     const object = objectForMention(name, objects);
     return object ? `@${mentionLabel(object, objects)}` : whole;
   });
-}
-
-/** Edited text → stored instruction: each `@label` becomes `@cube.member` (the longest label wins). */
-export function instructionToStore(text: string, objects: SemanticObject[]) {
-  const labels = objects.map(object => [mentionLabel(object, objects), shortRef(object.ref)] as const)
-    .filter(([label]) => label).sort((a, b) => b[0].length - a[0].length);
-  let out = "", rest = text;
-  for (let at = rest.indexOf("@"); at >= 0; at = rest.indexOf("@")) {
-    out += rest.slice(0, at + 1);
-    rest = rest.slice(at + 1);
-    const hit = labels.find(([label]) => rest.startsWith(label) &&
-      !(/[A-Za-z0-9_]$/.test(label) && /^[A-Za-z0-9_]/.test(rest.slice(label.length))));
-    if (hit) { out += hit[1]; rest = rest.slice(hit[0].length); }
-  }
-  return out + rest;
-}
-
-export function countInstructionText(text: string, fields: SemanticObject[]) {
-  const stored = instructionToStore(text.replace(/@[^\s@]*$/, ""), fields);
-  return [...instructionText(stored).replace(MENTION, "").trim()].length;
-}
-
-export type Segment = { text: string; kind: "text" | "mention" | "unknown" };
-
-/** Instruction text as plain runs and @ tags (known fields, or an @word that names none). */
-export function instructionSegments(text: string, fields: SemanticObject[], models: SemanticChoice[] = []): Segment[] {
-  const labels = [...fields.map(field => mentionLabel(field, fields)), ...models.map(model => model.title)]
-    .filter(Boolean).sort((a, b) => b.length - a.length);
-  const out: Segment[] = [];
-  let plain = "";
-  for (let i = 0; i < text.length;) {
-    if (text[i] === "@") {
-      const rest = text.slice(i + 1);
-      const label = labels.find(item => rest.startsWith(item));
-      const word = label ?? /^[^\s@]+/.exec(rest)?.[0];
-      if (word) {
-        if (plain) out.push({ text: plain, kind: "text" });
-        out.push({ text: `@${word}`, kind: label ? "mention" : "unknown" });
-        plain = "";
-        i += 1 + word.length;
-        continue;
-      }
-    }
-    plain += text[i++];
-  }
-  if (plain) out.push({ text: plain, kind: "text" });
-  return out;
 }
 
 const resultMention = /\[\[step:([A-Za-z_][A-Za-z0-9_-]*)\]\]/g;

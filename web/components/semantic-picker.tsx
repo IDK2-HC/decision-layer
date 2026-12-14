@@ -8,7 +8,7 @@ import s from "./semantic-picker.module.css";
 const LIMIT = 40;
 export type SemanticChoice = Pick<SemanticObject, "ref" | "title" | "description" | "metric_kind"> & {
   kind: SemanticObject["kind"] | "model";
-  input?: { id: string; label: string };
+  input?: { id: string; label: string; current?: string };
   distinguishByRef?: boolean;
 };
 
@@ -45,7 +45,8 @@ export function SemanticOption({ object, hideRef }: { object: SemanticChoice; hi
   return <>
     <span className={s.kind} data-kind={object.kind}>{kindLabel(object, t)}</span>
     <span className={s.title}>{object.title}</span>
-    {object.input && <span className={s.ref}>{object.input.label}</span>}
+    {object.input && <span className={`${s.ref} ${s.inputContext}`}>{object.input.label}
+      {object.input.current && <> · {t("Currently {field}", { field: object.input.current })}</>}</span>}
     {(!hideRef || object.distinguishByRef) && <span className={s.ref}>{object.metric_kind ? `${metricKind(object.metric_kind, t)} · ` : ""}{member}</span>}
   </>;
 }

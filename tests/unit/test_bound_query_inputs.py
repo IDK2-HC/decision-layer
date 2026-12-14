@@ -119,10 +119,10 @@ def test_absent_fields_and_step_prose_round_trip():
                             execution="dataframe", roles={}, outputs=[])
     assert "pair_input" not in legacy.model_dump()
     assert "field_refs" not in PlanStep(method="demo.old").model_dump()
-    typed = PlanStep(method="demo.old", purpose="a" * 600 + "\n[[step:earlier]]", field_refs=[f"{MODEL}/quantity"])
+    typed = PlanStep(method="demo.old", purpose="a" * 3_000 + "\n[[step:earlier]]", field_refs=[f"{MODEL}/quantity"])
     assert PlanStep.model_validate_json(typed.model_dump_json()) == typed
-    with pytest.raises(ValueError, match="600"):
-        PlanStep(method="demo.old", purpose="a" * 601)
+    with pytest.raises(ValueError, match="3,000"):
+        PlanStep(method="demo.old", purpose="a" * 3_001)
 
 
 @pytest.mark.asyncio

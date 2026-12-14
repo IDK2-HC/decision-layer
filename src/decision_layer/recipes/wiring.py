@@ -22,7 +22,20 @@ from ..core.models import AgentSelectionChoice, PlanStep, RecordedAgentSelection
 from ..i18n import _
 from ..methods import InvalidBinding
 
-MENTION = re.compile(r"@([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)")
+MENTION = re.compile(r"@([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_]|\.[A-Za-z0-9_])")
+STEP_INSTRUCTION_LIMIT = 3_000
+
+
+def instruction_length(text: str, resolved=None) -> int:
+    """Count prose, consulting the caller's catalog when it is available."""
+    def count_or_skip(match):
+        return "" if resolved is None or resolved(f"{match[1]}.{match[2]}") else match[0]
+
+    return len(MENTION.sub(count_or_skip, text).strip())
+
+
+def has_unresolved_mentions(text: str) -> bool:
+    return "@" in MENTION.sub("", text)
 
 
 _STEP_RESULT = re.compile(r"\[\[step:([A-Za-z_][A-Za-z0-9_-]*)\]\]")

@@ -372,7 +372,20 @@ test("inline mentions save a 3,000-character instruction and preserve unrelated 
   await expect(dates).toContainText("연결된 날짜 열 · 출고일");
   const body = "가".repeat(3000);
   const current = body + "\n\n@출고중량 @출고일 @제품군";
-  await text.fill(current + " @분류");
+  const check = page.getByRole("button", { name: "실행 계획 확인", exact: true });
+  await text.fill("가".repeat(2999));
+  await text.evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(area.value.length, area.value.length));
+  await page.keyboard.insertText(" @123456789");
+  await expect(text).toHaveValue("가".repeat(2999) + " @123456789");
+  await expect(panel.getByText("3,010 / 3,000자.", { exact: false })).toBeVisible();
+  await expect(check).toBeDisabled();
+  await text.press("Escape");
+  await text.fill(current);
+  await text.evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(area.value.length, area.value.length));
+  await text.press("Space");
+  await text.press("@");
+  await expect(check).toBeDisabled();
+  await page.keyboard.insertText("분류");
   await expect(page.getByRole("option", { name: /분류/ })).toBeVisible();
   await text.press("Enter");
   await expect(text).toHaveValue(current + " @분류 ");
@@ -380,17 +393,20 @@ test("inline mentions save a 3,000-character instruction and preserve unrelated 
   await expect(panel.getByRole("combobox", { name: "연결할 입력" })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: /지시에서 .* 삭제/ })).toHaveCount(0);
   await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
-  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([metric, date, group, field]);
+  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([group]);
   expect(checked.at(-1)?.steps[0]).toMatchObject({
-    purpose: body + "\n\n@sales.net @sales.shipped_at @sales.product_group @sales.category ",
+    purpose: expect.stringMatching(/^가{3000}\s+@sales\.category$/),
     bindings: step.bindings, params: step.params,
   });
 
   await text.fill(current.replace(" @제품군", ""));
   await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
-  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([metric, date]);
+  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([]);
   expect(checked.at(-1)?.steps[0].bindings).toEqual({ weight: metric, when: date, filter: ["$scope.preferred_dimensions.0"] });
-  await text.fill(body + "\n\n@출고중량 @등록일");
+  await text.fill(body + "\n\n@출고중량 ");
+  await text.evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(area.value.length, area.value.length));
+  await text.press("@");
+  await page.keyboard.insertText("등록일");
   await expect(page.getByRole("option", { name: /등록일.*날짜 기준/ })).toBeVisible();
   await text.press("Enter");
   await expect(dates).toContainText("연결된 날짜 열 · 등록일");
@@ -398,11 +414,166 @@ test("inline mentions save a 3,000-character instruction and preserve unrelated 
   await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
   await expect.poll(() => checked.at(-1)?.steps[0].bindings.when).toBe(secondDate);
   expect(checked.at(-1)?.steps[0]).toMatchObject({
-    field_refs: [metric, secondDate], bindings: { weight: metric, when: secondDate, filter: ["$scope.preferred_dimensions.0"] }, params: step.params,
+    field_refs: [], bindings: { weight: metric, when: secondDate, filter: ["$scope.preferred_dimensions.0"] }, params: step.params,
   });
   await text.fill("가" + await text.inputValue());
-  await expect(text).toHaveValue(body + "\n\n@출고중량 @등록일 ");
+  await expect(text).toHaveValue(body + "\n\n@출고중량 @등록일 (날짜 기준) ");
 });
+
+test("shared date connections can be removed, selected and undone independently", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 840 });
+  const shipped = "cube://local/sales/shipped_at";
+  const recorded = "cube://local/sales/recorded_at";
+  const method = { ...handoffMethods[0], roles: {
+    current: { kind: "time_dimension", label: "평가 주 기준" }, prior: { kind: "time_dimension", label: "직전 주 기준" },
+  } };
+  const step = { ...handoffRecipe.steps[0], purpose: "두 주를 비교합니다.", field_refs: [shipped],
+    bindings: { current: shipped, prior: shipped }, params: { preserve: 7 } };
+  const draft: Recipe = { ...handoffRecipe, name: "shared-date-slots", authoring: "natural", steps: [step] };
+  let checked: Recipe | undefined;
+  await page.route("**/api/methods", route => route.fulfill({ json: [method] }));
+  await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects: [
+    { ref: shipped, kind: "time_dimension", title: "출고일", public: true },
+    { ref: recorded, kind: "time_dimension", title: "등록일", public: true },
+  ] } }));
+  await page.route("**/api/recipes/shared-date-slots/edit", route => route.fulfill({ json: draft }));
+  await page.route("**/api/recipes:compile", route => {
+    checked = route.request().postDataJSON().recipe;
+    return route.fulfill({ json: { status: "valid", diagnostics: [], plan: { handoffs: [] } } });
+  });
+  await page.goto("recipes/shared-date-slots/edit");
+  await page.getByRole("button", { name: /^1단계 · 제품 순위/ }).click();
+  const text = page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true });
+  const currentTag = "@출고일 (평가 주 기준)";
+  const priorTag = "@출고일 (직전 주 기준)";
+  await expect(text).toHaveValue(`두 주를 비교합니다.\n\n${currentTag} ${priorTag}`);
+  await text.evaluate((area: HTMLTextAreaElement) => {
+    area.focus();
+    area.setSelectionRange(area.value.length, area.value.length);
+  });
+  await text.press("Backspace");
+  await expect(text).toHaveValue(`두 주를 비교합니다.\n\n${currentTag} `);
+  await text.evaluate((area: HTMLTextAreaElement) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "붙여넣은 문장 @출고일");
+    area.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", bubbles: true }));
+  });
+  await expect(text).toHaveValue(`붙여넣은 문장 @출고일\n\n${currentTag}`);
+  const check = page.getByRole("button", { name: "실행 계획 확인", exact: true });
+  await check.click();
+  await expect.poll(() => checked?.steps[0].bindings).toEqual({ current: shipped });
+  expect(checked?.steps[0]).toMatchObject({ purpose: "붙여넣은 문장", field_refs: [shipped], params: step.params });
+
+  const undo = page.getByRole("button", { name: "직전 주 기준 변경 되돌리기", exact: true });
+  await undo.focus();
+  await undo.press("Enter");
+  await expect(text).toHaveValue(new RegExp(priorTag.replace(/[()]/g, "\\$&")));
+  await check.click();
+  await expect.poll(() => checked?.steps[0].bindings).toEqual(step.bindings);
+
+  await text.focus();
+  await text.evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(area.value.length, area.value.length));
+  await text.press("Space");
+  await text.press("@");
+  await page.keyboard.insertText("등록일");
+  const option = page.getByRole("option", { name: /등록일.*직전 주 기준.*현재 출고일/ });
+  await expect(option).toBeVisible();
+  await text.press("ArrowDown");
+  await text.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "직전 주 기준 · 출고일 → 등록일" })).toBeVisible();
+  await check.click();
+  await expect.poll(() => checked?.steps[0].bindings).toEqual({ current: shipped, prior: recorded });
+  await undo.click();
+  await check.click();
+  await expect.poll(() => checked?.steps[0].bindings).toEqual(step.bindings);
+  expect(checked?.steps[0]).toMatchObject({ field_refs: step.field_refs, params: step.params });
+});
+
+for (const shared of [false, true]) {
+  test(`an authored date and undo with ${shared ? "two date roles" : "one date role"}`, async ({ page }, testInfo) => {
+    const shipped = "cube://local/sales/shipped_at";
+    const recorded = "cube://local/sales/recorded_at";
+    const metric = "cube://local/sales/net";
+    const method = { ...handoffMethods[0], roles: {
+      when: { kind: "time_dimension", label: "비교 날짜" }, metric: { kind: "measure", label: "금액" },
+      ...(shared ? { baseline: { kind: "time_dimension", label: "직전 날짜" } } : {}),
+    } };
+    const catalog = { objects: [
+      { ref: shipped, kind: "time_dimension", title: "출고일", public: true },
+      { ref: recorded, kind: "time_dimension", title: "등록일", public: true },
+      { ref: metric, kind: "measure", title: "금액", public: true },
+    ] };
+    const other = { metric, ...(shared ? { baseline: shipped } : {}) };
+    const purpose = "비교 기준 @sales.shipped_at 뒤 문장.\n[[no-step-result]]";
+    const step: Recipe["steps"][number] = { ...handoffRecipe.steps[0], purpose,
+      field_refs: [shipped, metric], bindings: { when: shipped, ...other }, params: {} };
+    const draft: Recipe = { ...handoffRecipe, name: "authored-date", authoring: "natural", steps: [step] };
+    const checks: Recipe[] = [];
+    await page.route("**/api/methods", route => route.fulfill({ json: [method] }));
+    await page.route("**/api/semantic/catalog", route => route.fulfill({ json: catalog }));
+    await page.route("**/api/recipes/authored-date/edit", route => route.fulfill({ json: draft }));
+    await page.route("**/api/recipes:compile", route => {
+      checks.push(route.request().postDataJSON().recipe as Recipe);
+      return route.fulfill({ json: { status: "valid", diagnostics: [], plan: { handoffs: [] } } });
+    });
+    await page.goto("recipes/authored-date/edit");
+    await page.getByRole("button", { name: /^1단계 · 제품 순위/ }).click();
+    const text = page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true });
+    const check = page.getByRole("button", { name: "실행 계획 확인", exact: true });
+    const undo = page.getByRole("button", { name: "비교 날짜 변경 되돌리기", exact: true });
+    const saveCheck = async (expected: Partial<typeof step>) => {
+      const count = checks.length + 1;
+      await check.click();
+      await expect.poll(() => checks.length).toBe(count);
+      await expect(check).toBeEnabled();
+      expect(checks.at(-1)?.steps[0]).toMatchObject(expected);
+    };
+    await expect(text).toHaveValue(/^비교 기준 @출고일 뒤 문장/);
+    await saveCheck(step);
+    await text.focus();
+    await text.evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(area.value.length, area.value.length));
+    await text.press("Space");
+    await text.press("@");
+    await page.keyboard.insertText("등록일");
+    await expect(page.getByRole("option", { name: /등록일.*비교 날짜.*현재 출고일/ })).toBeVisible();
+    await text.press("Enter");
+    await expect(text).toHaveValue(shared ? /^비교 기준 @출고일 뒤 문장/ : /^비교 기준 @등록일 \(비교 날짜\) 뒤 문장/);
+    const exchanged = { ...step, purpose: shared ? purpose : purpose.replace("shipped_at", "recorded_at"),
+      bindings: { when: recorded, ...other }, field_refs: shared ? step.field_refs : [recorded, metric] };
+    await saveCheck(exchanged);
+    await undo.click();
+    await saveCheck(step);
+    await text.evaluate((area: HTMLTextAreaElement, label) => {
+      area.focus();
+      const end = area.value.indexOf(label) + label.length;
+      area.setSelectionRange(end, end);
+    }, shared ? "@출고일 (비교 날짜)" : "@출고일");
+    await page.keyboard.press("Backspace");
+    await expect(text).not.toHaveValue(shared ? /@출고일 \(비교 날짜\)/ : /@출고일/);
+    await saveCheck({ ...step, purpose: shared ? purpose : purpose.replace("@sales.shipped_at", ""),
+      bindings: other, field_refs: shared ? step.field_refs : [metric] });
+    await undo.click();
+    await expect(text).toHaveValue(/^비교 기준 @출고일 뒤 문장/);
+    await saveCheck(step);
+
+    const label = shared ? "@출고일 (비교 날짜)" : "@출고일";
+    await text.evaluate((area: HTMLTextAreaElement, name) => {
+      area.focus();
+      const start = area.value.indexOf(name);
+      area.setSelectionRange(start, start + name.length);
+    }, label);
+    await page.keyboard.press("@");
+    await expect(check).toBeDisabled();
+    await page.keyboard.insertText("등록일");
+    await expect(page.getByRole("option", { name: /등록일.*비교 날짜.*현재 출고일/ })).toBeVisible();
+    await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await saveCheck(exchanged);
+    await undo.click();
+    await expect(text).toHaveValue(/^비교 기준 @출고일 뒤 문장/);
+    await saveCheck(step);
+    await testInfo.attach("authored-date-payloads", { contentType: "application/json", body: JSON.stringify({ catalog, checks, shared }) });
+  });
+}
 
 test("query dates follow effective period settings and show explicit Python date fields once", async ({ page }) => {
   const workDay = "cube://local/work/work_day";
