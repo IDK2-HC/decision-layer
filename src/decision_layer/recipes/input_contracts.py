@@ -9,13 +9,13 @@ from .wiring import fixed_parameters
 def result_contracts(manifest):
     pair = manifest.pair_input
     return ((name, spec) for name, spec in manifest.parameters.items()
-            if spec.input_contract or (pair and name == pair.parameter))
+            if spec.input_contract or spec.recorded_result or (pair and name == pair.parameter))
 
 
 def checked_port(producer, spec, *, field):
     port = producer.result_ports.get(spec.result_port)
     output = producer.result_outputs.get(spec.result_port)
-    if not port or port.type != "table" or not output or not (
+    if not port or port.type != "table" or (not output and not spec.recorded_result) or not (
         port.path == "primary.data" or port.path.startswith("artifacts.") and port.path.count(".") == 2
     ):
         raise InvalidBinding(_("The earlier Method has no compatible declared table port."), field=field)
@@ -123,8 +123,13 @@ def check_recorded_result_inputs(run, step, method, registry, catalog, resolutio
         if port.path != "primary.data":
             index = int(port.path.split(".")[1])
             artifact = source.result.artifacts[index] if index < len(source.result.artifacts) else None
-        if not artifact or artifact.type != "table" or artifact.data != step.params.get(name):
+        if not artifact or artifact.type != "table" or not isinstance(artifact.data, list) or artifact.data != step.params.get(name):
             raise InvalidBinding(_("The input does not match the table recorded by the producer."), field=field)
+        if spec.recorded_result:
+            refs[name] = list(dict.fromkeys(
+                ref for ref in source.result.provenance.semantic_refs
+                if (obj := catalog.get(ref)) and obj.public
+            ))
         pair = method.manifest.pair_input
         if pair and name == pair.parameter:
             roles = paired_columns(producer, port, output, pair.keys, field=field)

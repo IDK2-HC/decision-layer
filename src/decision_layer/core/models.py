@@ -205,7 +205,7 @@ class _OptionalInputContract(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         data = handler(self)
-        for name in ("input_contract", "date_role", "pair_input", "field_refs"):
+        for name in ("input_contract", "date_role", "pair_input", "field_refs", "recorded_result"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data
@@ -318,6 +318,8 @@ class InputVisibility(BaseModel):
 
 
 class ParamSpec(_OptionalInputContract):
+    # Derived tables can require a persisted producer without a semantic grain contract.
+    recorded_result: Literal[True] | None = None
     input_contract: ResultInputContract | None = None
     result_port: str | None = None
     result_bundle: str | None = None
@@ -339,6 +341,11 @@ class ParamSpec(_OptionalInputContract):
 
     @model_validator(mode="after")
     def result_contract_is_typed(self):
+        if self.recorded_result and (
+            self.type != "table" or not self.required or not self.result_port
+            or self.default is not None or self.source_policy or self.input_contract
+        ):
+            raise ValueError("A recorded result needs a required table with an earlier result port")
         if self.input_contract and (
             self.type != "table" or not self.required or not self.result_port
             or self.default is not None or self.result_bundle

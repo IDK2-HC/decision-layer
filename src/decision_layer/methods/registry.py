@@ -121,7 +121,7 @@ class MethodRegistry:
         pair = method.manifest.pair_input
         for key, spec in method.manifest.parameters.items():
             paired = pair is not None and key == pair.parameter
-            if spec.input_contract or paired:
+            if spec.input_contract or spec.recorded_result or paired:
                 result_refs = (verified_result_refs or {}).get(key)
                 if result_refs is None or (paired and not result_refs):
                     raise InvalidBinding(_("The result input has no verified producer in this invocation."), field=f"params.{key}")

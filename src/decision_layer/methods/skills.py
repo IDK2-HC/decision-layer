@@ -44,7 +44,7 @@ class PythonSkillHeader(MethodHeader):
     def declared_result_inputs(self):
         for name, spec in self.result_inputs.items():
             paired = self.pair_input and name == self.pair_input.parameter and spec.required and spec.type == "table" and spec.result_port
-            if not name.isidentifier() or not (spec.input_contract or paired):
+            if not name.isidentifier() or not (spec.input_contract or spec.recorded_result or paired):
                 raise ValueError("Result inputs need a named contract or the declared paired table port")
         return self
 
@@ -86,7 +86,7 @@ def python_skill_guide(text: str, name: str, version: str, *, manifest=None) -> 
                 raise ValueError(f"Compiled {field} must match the Python Method's SKILL.md declaration.")
         if "result_inputs" in spec.model_fields_set and spec.result_inputs != {
             name: value for name, value in manifest.parameters.items()
-            if value.input_contract or (manifest.pair_input and name == manifest.pair_input.parameter)
+            if value.input_contract or value.recorded_result or (manifest.pair_input and name == manifest.pair_input.parameter)
         }:
             raise ValueError("Compiled result inputs must match the Python Method's SKILL.md declaration.")
     return _skill_guide(text, spec, body)

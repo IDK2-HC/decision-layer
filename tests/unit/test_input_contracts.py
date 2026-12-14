@@ -134,9 +134,19 @@ def test_catalog_query_declares_the_actual_grain_keys(fixture):
         check_query_inputs(producer.manifest, {"weight": AMOUNT}, provider.catalog)
 
 
-@pytest.mark.parametrize("explicit", [False, True])
-async def test_compile_publish_and_run_the_declared_table_from_the_same_invocation(fixture, explicit):
-    provider, own, _, consumer, draft, store = fixture
+@pytest.mark.parametrize("explicit, recorded", [(False, False), (True, False), (True, True)])
+async def test_compile_publish_and_run_the_declared_table_from_the_same_invocation(fixture, explicit, recorded):
+    provider, own, producer, consumer, draft, store = fixture
+    if recorded:
+        producer.rows = []
+        producer.manifest.result_outputs = {}
+        consumer.manifest = consumer.manifest.model_copy(update={
+            "parameters": {"shipments": ParamSpec(type="table", required=True, result_port="shipments", recorded_result=True)}
+        })
+        assert "recorded_result" not in ParamSpec(type="table").model_dump(mode="json")
+        with pytest.raises(InvalidBinding, match="verified producer"):
+            await own.run(consumer.manifest.name, ExecutionContext(provider, CREDS, provider.catalog, Scope()),
+                          {}, {"shipments": []})
     if explicit:
         draft.steps[1].params["shipments"] = "$steps.ship.primary.data"
     compiled = await compile_recipe(draft, own, provider, CREDS)
@@ -153,8 +163,8 @@ async def test_compile_publish_and_run_the_declared_table_from_the_same_invocati
                                  scope={"date_range": Q3})
         assert run.status == "completed"
         assert consumer.calls == 1
-        assert run.steps[1].result.primary.data == [{"product": "A", "weight": 7000}]
-        assert run.steps[1].result.provenance.semantic_refs == [CAT, AMOUNT]
+        assert run.steps[1].result.primary.data == producer.rows
+        assert run.steps[1].result.provenance.semantic_refs == ([CAT, AMOUNT] if not recorded else run.steps[0].result.provenance.semantic_refs)
         assert run.steps[1].input_resolutions[0]["source"]["step_id"] == run.steps[0].step.id
         assert Run.model_validate_json(run.model_dump_json()) == run
         assert provider.calls == 0

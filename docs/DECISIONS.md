@@ -119,3 +119,12 @@ Existing date resolution and legacy registered pair inputs retain their paths.
 A bundle check compiles proposed Methods and a pipeline in a request-local registry. It reads the caller-visible catalog and checks base versions. It creates no persistent draft, registration, execution or data query. Python preparation uses static source declarations before any approved registration check can import it.
 
 Publishing uses the existing immutable Method and Recipe writers. Optional reviewed digests detect drift from the exact source and dependency-scoped catalog metadata. A checked digest records technical evidence. The user grants publication consent separately. After partial publication, the client checks the same bundle again and resumes from the first unpublished version. Publication and sampling remain separate operations.
+
+## Recorded table handoffs for derived results
+
+A required table parameter may opt into `recorded_result` and declare a result
+port. Compilation links the exact earlier port. Execution requires a
+successful producer in the same Recipe invocation and the exact stored table,
+including a completely empty result. The consumer owns its calculation's
+shape and business checks. Use a semantic result input contract when the
+column concepts, units, or grain also need engine validation.
