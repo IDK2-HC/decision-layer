@@ -58,7 +58,7 @@ function fieldsText(step: PlanStep, titleFor: (ref: string) => string) {
 
 const edgeKey = (link: Link) => `${link.kind}:${link.from}:${link.to}:${link.param ?? ""}${link.selection ? `:${link.selection}` : ""}`;
 
-function graph(recipe: Recipe, steps: PlanStep[], methods: MethodManifest[] | null | undefined, titleFor: (ref: string) => string, t: Translate, objects: SemanticObject[], hints: ResultHandoffPreview[], canonical: boolean) {
+function graph(recipe: Recipe, steps: PlanStep[], methods: MethodManifest[] | null | undefined, titleFor: (ref: string) => string, t: Translate, objects: SemanticObject[], hints: ResultHandoffPreview[], canonical: boolean, editable: boolean) {
   const byName = new Map(methods?.map(method => [method.name, method]));
   const found = canonical ? [] : links(steps, recipe.selections);
   const indices = new Map(steps.map((step, index) => [step.id || `step_${index + 1}`, index]));
@@ -139,7 +139,7 @@ export function RecipeCanvas({ recipe, checkedHandoffs, steps, methods, titleFor
   const hints = plan ?? recipe.handoffs ?? noHandoffs;
   const canonical = plan != null;
   const { nodes, edges, found } = useMemo(() => {
-    const built = graph(recipe, steps, methods, titleFor, t, objects, hints, canonical);
+    const built = graph(recipe, steps, methods, titleFor, t, objects, hints, canonical, editable);
     if (editable && !recipe.answer && !recipe.synthesis) built.nodes.push({ id: "outcome", kind: "result", icon: "ai", status: "skipped", title: t("Add an answer guide"), meta: t("Optional") });
     return built;
   }, [recipe, steps, methods, titleFor, t, editable, objects, hints, canonical]);
