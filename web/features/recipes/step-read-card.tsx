@@ -31,6 +31,7 @@ function readDateRows(step: PlanStep, manifest: MethodManifest | undefined, reci
   const byRef = new Map(evidence.fields.map(field => [field.ref, field]));
   const rows = new Map<string, DateRow>();
   const displayedDates = new Set<string>();
+  const calculationPeriods = new Set<string>();
   const matched = manifest?.require_matched_comparison && !evidence.inputs.length
     && evidence.stepDates.boundDateRefs.length === 1;
   if (matched) {
@@ -42,10 +43,14 @@ function readDateRows(step: PlanStep, manifest: MethodManifest | undefined, reci
         t(recipeUsesWeek ? "Evaluation week" : "Analysis period"),
         ...criteria.flatMap(row => row.period ? [row.period] : []),
       ]) });
-      return { rows, displayedDates };
+      return { rows, displayedDates, calculationPeriods };
     }
   }
   for (const item of criteria) {
+    if (item.id.startsWith("period:")) {
+      calculationPeriods.add(item.period ?? item.label);
+      continue;
+    }
     const refs = item.boundDateRefs.filter(ref => byRef.has(ref));
     const dates = refs.map(ref => byRef.get(ref)!);
     const key = refs.length ? refs.sort().join(" ") : item.id;
@@ -57,7 +62,7 @@ function readDateRows(step: PlanStep, manifest: MethodManifest | undefined, reci
       ? t("Date basis needs checking · {dates}", { dates: item.candidates.join(", ") }) : t("Date basis needs checking");
     rows.set(key, row);
   }
-  return { rows, displayedDates };
+  return { rows, displayedDates, calculationPeriods };
 }
 
 function FieldSources({ fields, evidence }: { fields: SemanticObject[]; evidence: StepEvidence }) {
@@ -71,7 +76,7 @@ function FieldSources({ fields, evidence }: { fields: SemanticObject[]; evidence
   }
   if (!groups.size && !evidence.atRunTime && !evidence.needsBinding && !evidence.unavailable) return null;
   return <section className={s.block} aria-label={t("Data for this step")}>
-    <header className={s.fieldsHeading}><h3>{t("Data for this step")}</h3>{groups.size > 0 && <CubeStudioLink />}</header>
+    <header className={s.fieldsHeading}><h3>{t("Data for this step")}</h3>{groups.size > 0 && <CubeStudioLink className={s.readStudio} />}</header>
     {[...groups].map(([key, group]) => <div className={s.readSource} key={key}>
       <h4>{group.title}</h4>
       <ul className={s.readFields}>
@@ -99,26 +104,24 @@ export function StepReadCard({ step, manifest, recipe, methods, objects, catalog
   const mentionFields = stepMentionFields(objects.filter(object => object.public !== false), t);
   const purpose = stepInstructionForEditing(step, mentionFields, t, true);
   const evidence = stepFields(step, manifest, recipe, objects, catalogReady);
-  const { rows, displayedDates } = readDateRows(step, manifest, recipe, evidence, methods, t);
+  const { rows, displayedDates, calculationPeriods } = readDateRows(step, manifest, recipe, evidence, methods, t);
   const queries = evidence.inputs.length > 0 || evidence.stepDates.boundDateRefs.length > 0 || manifest?.agent_executable;
   const dataFields = evidence.fields.filter(field => !queries || !displayedDates.has(field.ref));
-  const dateRows = [...rows].filter(([key]) => queries || key.startsWith("period:"));
-  const dateHeading = t(queries ? "Query criteria and dates" : "Calculation periods");
-  return <>
+  return <div className={s.readCard}>
     <p className={s.instructionText}>{purpose.text ? instructionParts(purpose.text, mentionFields, purpose.tags).map((part, index) =>
       part.kind === "mention" ? <mark key={index} className={mentionStyles.tag}>{part.text}</mark> : part.text) : fallback}</p>
     {recipe.mode === "pipeline" && <>
       <StepWiringNote step={step} manifest={manifest} recipe={recipe} methods={methods} />
       <FieldSources evidence={evidence} fields={dataFields} />
-      {dateRows.length > 0 && <section className={s.block} aria-label={dateHeading}>
-        <header className={s.fieldsHeading}><h3>{dateHeading}</h3>
-          {!dataFields.length && displayedDates.size > 0 && <CubeStudioLink />}
+      {queries && rows.size > 0 && <section className={s.block} aria-label={t("Query criteria and dates")}>
+        <header className={s.fieldsHeading}><h3>{t("Query criteria and dates")}</h3>
+          {!dataFields.length && displayedDates.size > 0 && <CubeStudioLink className={s.readStudio} />}
         </header>
-        <ul className={s.criteria}>
-          {dateRows.map(([key, row]) => <li key={key}>
+        <ul className={`${s.criteria} ${s.readCriteria}`}>
+          {[...rows].map(([key, row]) => <li key={key}>
             <strong>{row.label}</strong>
             {(row.periods.size > 0 || row.dates.length > 0) && <dl className={s.readDate}>
-              {row.periods.size > 0 && <><dt>{t(queries ? "Query period" : "Period")}</dt><dd>{[...row.periods].join(" · ")}</dd></>}
+              {row.periods.size > 0 && <><dt>{t("Query period")}</dt><dd>{[...row.periods].join(" · ")}</dd></>}
               {row.dates.length > 0 && <><dt>{t("Date basis")}</dt><dd>{row.dates.map(date =>
                 <CubeLink semanticRef={date.ref} key={date.ref}>{date.title}</CubeLink>)}</dd></>}
             </dl>}
@@ -126,6 +129,10 @@ export function StepReadCard({ step, manifest, recipe, methods, objects, catalog
           </li>)}
         </ul>
       </section>}
+      {calculationPeriods.size > 0 && <section className={s.block} aria-label={t("Calculation periods")}>
+        <h3>{t("Calculation periods")}</h3>
+        <p className={s.readCalculation}>{[...calculationPeriods].join(" · ")}</p>
+      </section>}
     </>}
-  </>;
+  </div>;
 }
