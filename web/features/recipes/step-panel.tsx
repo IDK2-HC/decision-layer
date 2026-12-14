@@ -4,13 +4,14 @@ import { useState, type ReactNode } from "react";
 import { Lock, Sparkles } from "lucide-react";
 import { CubeLink, CubeStudioLink } from "@/components/cube-link";
 import { MentionTextarea } from "@/components/mention-textarea";
-import type { MethodManifest, PlanStep, Recipe, ResultHandoffPreview, RoleSpec, SemanticObject } from "@/lib/api";
+import type { MethodManifest, PlanStep, Recipe, ResultHandoffPreview, SemanticObject } from "@/lib/api";
 import { type Translate, useT } from "@/lib/i18n";
 import { methodName } from "@/lib/method-name";
 import { stepFields } from "./recipe-facts";
+import { STEP_INSTRUCTION_LIMIT, stepFieldChoices, stepInstructionForEditing, updateStepInstruction } from "./step-field-mentions";
 import { queryCriteria, type QueryCriterion } from "./step-query-criteria";
 import { changeResultSource } from "./step-order";
-import { countInstructionText, instructionForEditing, instructionToStore, mentions, objectForMention, readableInstruction, resultSources, stepUses, wiringOf, withResultSources, withoutFieldMention } from "./wiring";
+import { countInstructionText, instructionSegments, instructionText, mentionLabel, mentions, objectForMention, readableInstruction, resultSources, stepUses, wiringOf } from "./wiring";
 import s from "./step-panel.module.css";
 
 type StepSources = {
@@ -83,36 +84,24 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
 }) {
   const t = useT();
   const fields = objects.filter(object => object.public !== false);
-  const editableInstruction = !!onRecipeChange && catalogReady && mentions(step.purpose).every(name => objectForMention(name, fields));
-  const sources = resultSources(step.purpose);
+  const [editedInstruction, setEditedInstruction] = useState<string>();
+  const editableInstruction = !!onRecipeChange && catalogReady && (editedInstruction === instructionText(step.purpose)
+    || mentions(step.purpose).every(name => objectForMention(name, fields)));
   const { linked } = inputSources(step, recipe, checkedHandoffs);
   const earlier = recipe.steps.slice(0, stepIndex).filter(item => item.id);
   const added = earlier.filter(item => !linked.includes(item.id!));
 
-  const priorFields = [...(step.field_refs ?? []), ...mentions(step.purpose).flatMap(name => {
-    const field = objectForMention(name, fields);
-    return field ? [field.ref] : [];
-  })];
+  const displayedStep = evidenceStep ?? step;
+  const fieldEvidence = stepFields(displayedStep, manifest, recipe, objects, catalogReady);
+  const criteria = queryCriteria(displayedStep, manifest, recipe, fieldEvidence, periods, t);
 
   function updateStep(updated: PlanStep) {
     onRecipeChange?.({ ...recipe, steps: recipe.steps.map((item, index) => index === stepIndex ? updated : item) });
   }
 
-  function setInstruction(text: string) {
-    const wording = instructionToStore(text, fields);
-    updateStep({ ...step, ...(priorFields.length ? { field_refs: [...new Set(priorFields)] } : {}),
-      purpose: (sources === null ? wording : withResultSources(wording, sources)) || null, purpose_context: "procedure" });
-  }
-
-  function addField(field: SemanticObject, text: string) {
-    const wording = instructionToStore(text, fields);
-    updateStep({ ...step, field_refs: [...new Set([...priorFields, field.ref])],
-      purpose: (sources === null ? wording : withResultSources(wording, sources)) || null, purpose_context: "procedure" });
-  }
-
-  function removeField(ref: string) {
-    updateStep({ ...step, field_refs: step.field_refs?.filter(value => value !== ref),
-      purpose: withoutFieldMention(step.purpose, ref) || null });
+  function editInstruction(updated: PlanStep) {
+    setEditedInstruction(instructionText(updated.purpose));
+    updateStep(updated);
   }
 
   function editSource(option: string) {
@@ -131,12 +120,21 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
     {!onRecipeChange && <p className={s.hint}>{t("You can view this step. To change it, ask for team edit access.")}</p>}
     <div className={s.block} data-recipe-field={`steps[${stepIndex}].purpose`}>
       <h3>{t("What this step does")}</h3>
-      {editableInstruction ? <MentionTextarea label={t("What this step does")} rows={3} maxLength={600} objects={fields}
-        value={instructionForEditing(step.purpose, fields)}
+      {editableInstruction ? <MentionTextarea label={t("What this step does")} rows={4} maxLength={STEP_INSTRUCTION_LIMIT}
+        objects={stepFieldChoices(step, manifest, fields, t)}
+        value={stepInstructionForEditing(step, fields)}
         placeholder={t("e.g. Choose products worth discussing, then break down the change by @customer.")}
-        onChange={setInstruction} onPickMention={addField} countText={text => countInstructionText(text, fields)} />
+        mentionText={field => mentionLabel(field, fields)}
+        segments={text => instructionSegments(text, fields)}
+        onChange={text => editInstruction(updateStepInstruction(step, text, fields, manifest))}
+        onPickMention={(field, text) => editInstruction(updateStepInstruction(step, text, fields, manifest, field))}
+        countText={text => countInstructionText(text, fields)} />
         : <p className={s.description}>{readableInstruction(step.purpose, fields)}</p>}
       {editableInstruction && <p className={s.hint}>{t("Use @ for fields. Describe the period and how to use any earlier results.")}</p>}
+      {onRecipeChange && fieldEvidence.unavailable > 0 && <p className={s.notice} role="alert">
+        {t("{count} field references are unavailable.", { count: fieldEvidence.unavailable })}
+      </p>}
+      {onRecipeChange && criteria.length > 0 && <QueryDates criteria={criteria} compact />}
     </div>
     <EarlierResults step={step} manifest={manifest} recipe={recipe} methods={methods} checkedHandoffs={checkedHandoffs} staleHandoffs={staleHandoffs}
       editor={onRecipeChange && (added.length > 0 || linked.length > 0) ? <label className={s.sourceControl}>
@@ -156,46 +154,9 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
           </optgroup>}
         </select>
       </label> : undefined} />
-    <StepMetricNote step={evidenceStep ?? step} manifest={manifest} recipe={recipe} objects={objects} catalogReady={catalogReady} periods={periods}
-      removeField={onRecipeChange && catalogReady ? removeField : undefined}
-      editor={onRecipeChange && catalogReady ? <BindingEditor step={step} manifest={manifest} fields={fields}
-        onSelect={(role, ref) => updateStep({ ...step, bindings: { ...step.bindings, [role]: ref } })} /> : undefined} />
+    {!onRecipeChange && <StepMetricNote step={displayedStep} manifest={manifest} recipe={recipe} objects={objects} catalogReady={catalogReady} periods={periods} />}
     {needsReview && <p className={s.hint} role="status">{t("Inputs changed. Check this step again.")}</p>}
   </section>;
-}
-
-function matchesRole(field: SemanticObject, role: RoleSpec) {
-  const kind = role.accepted_kinds?.includes(field.kind) ??
-    (role.kind === field.kind || role.kind === "dimension" && field.kind === "time_dimension");
-  const contract = role.input_contract;
-  return kind && (!role.data_type || role.data_type === field.data_type) &&
-    (!role.metric_kinds || role.metric_kinds.some(kind => kind === field.metric_kind)) &&
-    (!contract?.allowed_refs?.length || contract.allowed_refs.includes(field.ref)) &&
-    (!contract?.concept || contract.concept === field.metadata?.concept) &&
-    (!contract?.unit || contract.unit === field.metadata?.unit);
-}
-
-function BindingEditor({ step, manifest, fields, onSelect }: {
-  step: PlanStep; manifest: MethodManifest; fields: SemanticObject[]; onSelect: (role: string, ref: string) => void;
-}) {
-  const t = useT();
-  const [role, setRole] = useState("");
-  const labels = Object.entries(manifest.roles).filter(([, spec]) => !spec.multiple && spec.kind !== "entity");
-  if (!labels.length || !fields.length) return null;
-  return <div className={s.sourceControl}>
-    <label>{t("Choose an input to connect")}
-      <select className={s.add} value={role} onChange={event => setRole(event.target.value)}>
-        <option value="">{t("Choose an input")}</option>
-        {labels.map(([name, spec], index) => <option value={name} key={name}>{spec.label ? t(spec.label) : t("Input {number}", { number: index + 1 })}</option>)}
-      </select>
-    </label>
-    {role && manifest.roles[role] && <label>{t("Connect a Cube field")}
-      <select className={s.add} value="" onChange={event => { if (event.target.value) onSelect(role, event.target.value); }}>
-        <option value="">{fields.find(field => field.ref === step.bindings[role])?.title ?? t("Choose a field")}</option>
-        {fields.filter(field => matchesRole(field, manifest.roles[role])).map(field => <option value={field.ref} key={field.ref}>{field.title}</option>)}
-      </select>
-    </label>}
-  </div>;
 }
 
 /** Saved Recipe evidence retains the legacy wiring indicator where applicable. */
@@ -212,8 +173,8 @@ export function StepWiringNote({ step, manifest, recipe, methods }: StepSources)
   </>;
 }
 
-function FieldGroup({ label, fields, unbound, onRemove, authored }: {
-  label: string; fields: SemanticObject[]; unbound?: Set<string>; onRemove?: (ref: string) => void; authored?: boolean;
+function FieldGroup({ label, fields, unbound, authored }: {
+  label: string; fields: SemanticObject[]; unbound?: Set<string>; authored?: boolean;
 }) {
   const t = useT();
   if (!fields.length) return null;
@@ -223,17 +184,13 @@ function FieldGroup({ label, fields, unbound, onRemove, authored }: {
       {authored && <span className={s.mentionMark} aria-hidden="true">@</span>}
       <CubeLink semanticRef={field.ref}>{field.title}</CubeLink>
       {unbound?.has(field.ref) && <small className={s.hint}> · {t("Needs binding")}</small>}
-      {onRemove && <button type="button" aria-label={t("Remove {field} from the instruction", { field: field.title })}
-        onClick={() => onRemove(field.ref)}>×</button>}
     </li>)}</ul>
   </div>;
 }
 
-function QueryDates({ criteria }: { criteria: QueryCriterion[] }) {
+function QueryDates({ criteria, compact }: { criteria: QueryCriterion[]; compact?: boolean }) {
   const t = useT();
-  return <section className={s.block} aria-label={t("Query criteria and dates")}>
-    <h3>{t("Query criteria and dates")}</h3>
-    {criteria.length ? <ul className={s.criteria}>
+  const dates = criteria.length ? <ul className={s.criteria}>
       {criteria.map(({ id, label, period, boundDates, candidates, needsDate }) => <li key={id}>
         <strong>{label}</strong>
         {period && period !== label && <p>{period}</p>}
@@ -241,14 +198,21 @@ function QueryDates({ criteria }: { criteria: QueryCriterion[] }) {
         {(candidates.length > 0 || needsDate) && <p className={s.hint}>{candidates.length > 0
           ? t("Date basis needs checking · {dates}", { dates: candidates.join(", ") }) : t("Date basis needs checking")}</p>}
       </li>)}
-    </ul> : <p className={s.hint}>{t("No query dates are declared")}</p>}
+    </ul> : <p className={s.hint}>{t("No query dates are declared")}</p>;
+  if (compact) return <details className={s.dateDetails}>
+    <summary>{t("Query criteria and dates")}</summary>
+    {dates}
+  </details>;
+  return <section className={s.block} aria-label={t("Query criteria and dates")}>
+    <h3>{t("Query criteria and dates")}</h3>
+    {dates}
   </section>;
 }
 
 /** The selected step’s governed fields and query-time evidence. */
-export function StepMetricNote({ step, manifest, recipe, objects, catalogReady, periods, removeField, editor }: {
+export function StepMetricNote({ step, manifest, recipe, objects, catalogReady, periods }: {
   step: PlanStep; manifest?: MethodManifest; recipe: Recipe; objects: SemanticObject[]; catalogReady: boolean;
-  periods?: Record<string, string>; removeField?: (ref: string) => void; editor?: ReactNode;
+  periods?: Record<string, string>;
 }) {
   const t = useT();
   const evidence = stepFields(step, manifest, recipe, objects, catalogReady);
@@ -257,13 +221,12 @@ export function StepMetricNote({ step, manifest, recipe, objects, catalogReady, 
   return <>
     <section className={s.block} aria-label={t("Data for this step")}>
       <header className={s.fieldsHeading}><h3>{t("Data for this step")}</h3>{(mentionedFields.length > 0 || additionalFields.length > 0) && <CubeStudioLink />}</header>
-      <FieldGroup label={t("Named with @ in the instruction")} fields={mentionedFields} unbound={unboundMentions} onRemove={removeField} authored />
+      <FieldGroup label={t("Named with @ in the instruction")} fields={mentionedFields} unbound={unboundMentions} authored />
       <FieldGroup label={t("Also used by the analysis tool")} fields={additionalFields} />
       {!mentionedFields.length && !additionalFields.length && !atRunTime && !needsBinding && unavailable === 0 && <p className={s.hint}>{t("No catalog fields recorded")}</p>}
       {needsBinding && <p className={s.hint}>{t("Needs binding")}</p>}
       {atRunTime && <p className={s.hint}>{t("Selected at run time")}</p>}
       {unavailable > 0 && <p className={s.notice} role="alert">{t("{count} field references are unavailable.", { count: unavailable })}</p>}
-      {editor}
     </section>
     <QueryDates criteria={criteria} />
   </>;

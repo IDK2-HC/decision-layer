@@ -12,6 +12,7 @@
 .uses p, .criteria p { margin: 3px 0 0; font-size: 12px; line-height: 1.5 }
 .criteria li { padding: 5px 0; font-size: 13px }
 .criteria li + li { border-top: 1px solid var(--line) }
+.dateDetails > summary { width: fit-content; color: var(--muted); font-size: 12px; cursor: pointer }
 .sourceControl { display: grid; gap: 5px; min-width: 0; font-size: 12px }
 .add { width: 100%; max-width: 100%; min-height: 36px; font-size: 13px }
 .agent { border-color: #c7d2fe; background: #f5f7ff }
@@ -31,5 +32,4 @@
 .fieldGroup .chips { display: flex; flex-wrap: wrap; gap: 6px }
 .chips li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%;
   padding: 3px 7px; border: 1px solid var(--line); border-radius: 9px; overflow-wrap: anywhere }
-.chips button { min-width: 26px; min-height: 26px; color: var(--muted); background: transparent; border: 0; cursor: pointer }
 .mentionMark { color: var(--muted); font-weight: 650 }

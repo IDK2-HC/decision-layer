@@ -148,6 +148,34 @@ async def test_model_drift_is_dependency_scoped_and_fails_closed(tmp_path, cube_
 
 
 @pytest.mark.usefixtures("query_methods")
+def test_natural_rest_saves_three_thousand_instruction_characters(cube_meta, tmp_path):
+    c = client(cube_meta, secret="s", recipes_dir=str(tmp_path))
+    lead = "평가 기간 추이를 비교한다. "
+    wording = lead + "가" * (3_000 - len(lead))
+    instruction = wording + "\n\n@ecom_order.return_rate"
+    draft = {
+        "name": "long-instruction", "title": "Long instruction", "description": "Inspect the trend",
+        "version": "1.0.0", "authoring": "natural", "mode": "pipeline",
+        "steps": [{"id": "trend", "method": "test.series", "purpose": instruction,
+                   "field_refs": [RR], "bindings": {"metric": RR}, "params": {"granularity": "month"}}],
+    }
+    saved = c.put("/recipes/long-instruction", json={"recipe": draft})
+    assert saved.status_code == 200, saved.json()
+    stored = c.get("/recipes/long-instruction").json()
+    assert stored["steps"][0]["purpose"] == instruction
+    assert stored["steps"][0]["field_refs"] == [RR]
+    assert stored["steps"][0]["bindings"] == {"metric": RR}
+
+    draft["steps"][0]["purpose"] = "가" + instruction
+    invalid = c.put("/recipes/long-instruction", json={"recipe": draft, "base_version": "1.0.0"})
+    assert invalid.status_code == 422, invalid.json()
+    assert "3,000 text characters" in invalid.text
+    assert c.get("/recipes/long-instruction").json() == stored
+    assert c.get("/runs").json() == []
+    assert c.app.state.provider.client.loads == c.app.state.provider.client.sqls == []
+
+
+@pytest.mark.usefixtures("query_methods")
 def test_natural_rest_save_compiles_proposal_without_running_and_preview_is_independent(cube_meta, tmp_path):
     import json
 

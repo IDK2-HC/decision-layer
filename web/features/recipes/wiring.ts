@@ -95,7 +95,8 @@ export function instructionToStore(text: string, objects: SemanticObject[]) {
   for (let at = rest.indexOf("@"); at >= 0; at = rest.indexOf("@")) {
     out += rest.slice(0, at + 1);
     rest = rest.slice(at + 1);
-    const hit = labels.find(([label]) => rest.startsWith(label));
+    const hit = labels.find(([label]) => rest.startsWith(label) &&
+      !(/[A-Za-z0-9_]$/.test(label) && /^[A-Za-z0-9_]/.test(rest.slice(label.length))));
     if (hit) { out += hit[1]; rest = rest.slice(hit[0].length); }
   }
   return out + rest;
@@ -103,11 +104,7 @@ export function instructionToStore(text: string, objects: SemanticObject[]) {
 
 export function countInstructionText(text: string, fields: SemanticObject[]) {
   const stored = instructionToStore(text.replace(/@[^\s@]*$/, ""), fields);
-  return [...instructionText(stored).replace(MENTION, "")].length;
-}
-
-export function withoutFieldMention(purpose: string | null | undefined, ref: string) {
-  return (purpose ?? "").replace(MENTION, (whole, name: string) => name === shortRef(ref) ? "" : whole);
+  return [...instructionText(stored).replace(MENTION, "").trim()].length;
 }
 
 export type Segment = { text: string; kind: "text" | "mention" | "unknown" };

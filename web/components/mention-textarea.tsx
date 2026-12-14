@@ -14,7 +14,7 @@ export function MentionTextarea<T extends SemanticChoice>({ id: inputId, value, 
   /** Splits the text into plain runs and @ tags, drawn as tags inside the box. */
   segments?: (text: string) => Segment[];
   countText?: (text: string) => number;
-  onPickMention?: (object: T, remainingText: string) => void;
+  onPickMention?: (object: T, textWithMention: string) => void;
 }) {
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
@@ -61,17 +61,12 @@ export function MentionTextarea<T extends SemanticChoice>({ id: inputId, value, 
   function pick(object: T) {
     if (!mention || composing.current) return;
     const end = mention.start + 1 + mention.query.length;
-    if (onPickMention) {
-      caret.current = mention.start;
-      onPickMention(object, value.slice(0, mention.start) + value.slice(end));
-      setMention(null);
-      return;
-    }
     const inserted = `@${mentionText ? mentionText(object) : object.title} `;
     const next = value.slice(0, mention.start) + inserted + value.slice(end);
-    if (maxLength !== undefined && next.length > maxLength) return;
+    if (maxLength !== undefined && (countText?.(next) ?? next.length) > maxLength) return;
     caret.current = mention.start + inserted.length;
-    onChange(next);
+    if (onPickMention) onPickMention(object, next);
+    else onChange(next);
     setMention(null);
   }
   const keys = useSemanticKeys(objects, mention?.query ?? "", pick, () => setMention(null), true);

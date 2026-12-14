@@ -264,7 +264,7 @@ test("a legacy Recipe keeps its read-only graph and version", async ({page}) => 
   await expect(page.getByRole("heading", {name:"지금 실행", exact:true})).toHaveCount(0);
 });
 
-test("step inputs distinguish governed fields, verified table ports, and a stale link", async ({ page }) => {
+test("step instructions show governed fields next to verified earlier results", async ({ page }) => {
   const metric = "cube://local/sales/net";
   const category = "cube://local/sales/channel";
   const optional = "cube://local/sales/customer_group";
@@ -312,28 +312,27 @@ test("step inputs distinguish governed fields, verified table ports, and a stale
   const management = earlier.getByRole("combobox", { name: "앞 단계 결과 관리", exact: true });
   await expect(management.locator("option").first()).toHaveText("할 작업 선택");
   await expect(links).not.toContainText("stale legacy output");
-  const dates = page.getByRole("region", { name: "조회 기준 및 날짜", exact: true });
+  const panel = page.getByRole("region", { name: "단계 설정", exact: true });
+  const dates = panel.locator("details").filter({ hasText: "조회 기준 및 날짜" });
+  await dates.getByText("조회 기준 및 날짜", { exact: true }).click();
   await expect(dates).toContainText("평가 주 출고");
   await expect(dates).toContainText("시스템 등록일");
   await expect(dates).toContainText("출고일");
   await expect(dates).toContainText("확인 필요");
   await expect(dates).not.toContainText("연결된 날짜 열");
   await expect(dates).not.toContainText(/\breview\b|\bperiod\b|\bcurrent\b/);
-  const fields = page.getByRole("region", { name: "이 단계에서 사용하는 데이터(Cube 지표·차원)", exact: true });
-  await expect(fields.getByRole("list", { name: "지시에서 @로 지정" }).getByRole("link", { name: "출고중량" })).toHaveCount(1);
-  await expect(fields.getByRole("listitem").filter({ hasText: "고객 분류" })).toContainText("연결 확인 필요");
-  await expect(fields.getByRole("list", { name: "분석 도구가 추가로 사용" }).getByRole("link", { name: "출고 채널" })).toHaveCount(1);
-  await expect(fields.getByRole("link", { name: "출고일", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "단계 설정", exact: true }).locator("details")).toHaveCount(0);
-  await expect(fields).not.toContainText(hidden);
-  await page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true }).fill("추가 확인합니다.");
+  await expect(panel.getByRole("heading", { level: 3 })).toHaveText(["이 단계에서 할 일", "앞 단계에서 가져오는 데이터"]);
+  await expect(panel.getByRole("combobox", { name: "연결할 입력" })).toHaveCount(0);
+  const instruction = panel.getByRole("textbox", { name: "이 단계에서 할 일", exact: true });
+  await expect(instruction).toHaveValue("@출고중량과 @고객 분류을 확인합니다.\n\n@출고 채널 @시스템 등록일");
+  await expect(instruction).not.toHaveValue(/private_field|숨긴 필드/);
+  await instruction.fill(`${await instruction.inputValue()}\n추가 확인합니다.`);
   await expect(earlier.getByRole("status")).toContainText("이전 확인 결과 · 재확인 필요");
   await expect(earlier.getByText("이전 결과를 사용하지 않음", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "상품별 출고표", exact: true })).toHaveCount(0);
-  await expect(fields).toContainText("연결 확인 필요");
 });
 
-test("step field chips leave a 600-character instruction and existing date bindings independent", async ({page}) => {
+test("inline mentions save a 3,000-character instruction and preserve unrelated bindings", async ({page}) => {
   await page.setViewportSize({ width: 320, height: 840 });
   const metric = "cube://local/sales/net";
   const date = "cube://local/sales/shipped_at";
@@ -342,7 +341,9 @@ test("step field chips leave a 600-character instruction and existing date bindi
   const method = { ...handoffMethods[0], roles: { weight: { kind: "measure", label: "출고량" },
     when: { kind: "time_dimension", label: "날짜 기준" } },
     data_inputs: { snapshot: { date_role: "when", label: "현재 조회", period_parameter: "day" } } };
-  const step = { ...handoffRecipe.steps[0], purpose: "검토합니다.", bindings: { weight: metric, when: date },
+  const group = "cube://local/sales/product_group";
+  const step = { ...handoffRecipe.steps[0], purpose: "검토합니다.", field_refs: [group],
+    bindings: { weight: metric, when: date, filter: [group, "$scope.preferred_dimensions.0"] },
     params: { day: { source: "period", expression: "today" }, option: 7 } };
   const draft: Recipe = { ...handoffRecipe, name: "independent-step-fields", authoring: "natural", steps: [step] };
   const checked: Recipe[] = [];
@@ -352,6 +353,7 @@ test("step field chips leave a 600-character instruction and existing date bindi
     { ref: date, kind: "time_dimension", title: "출고일", public: true },
     { ref: secondDate, kind: "time_dimension", title: "등록일", public: true },
     { ref: field, kind: "dimension", title: "분류", public: true },
+    { ref: group, kind: "dimension", title: "제품군", public: true },
   ] } }));
   await page.route("**/api/recipes/independent-step-fields/edit", route => route.fulfill({ json: draft }));
   await page.route("**/api/recipes:compile", route => {
@@ -361,32 +363,45 @@ test("step field chips leave a 600-character instruction and existing date bindi
   await page.goto("recipes/independent-step-fields/edit");
   await page.getByRole("button", { name: /^1단계 · 제품 순위/ }).click();
   const text = page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true });
-  const body = "가".repeat(600);
-  await text.fill(body + "@분류");
+  await expect(text).toHaveValue("검토합니다.\n\n@출고중량 @출고일 @제품군");
+  await text.fill(`${await text.inputValue()} @sales.rec`);
+  await expect(text).toHaveValue("검토합니다.\n\n@출고중량 @출고일 @제품군 @sales.rec");
+  const panel = page.getByRole("region", { name: "단계 설정", exact: true });
+  const dates = panel.locator("details").filter({ hasText: "조회 기준 및 날짜" });
+  await dates.getByText("조회 기준 및 날짜", { exact: true }).click();
+  await expect(dates).toContainText("연결된 날짜 열 · 출고일");
+  const body = "가".repeat(3000);
+  const current = body + "\n\n@출고중량 @출고일 @제품군";
+  await text.fill(current + " @분류");
   await expect(page.getByRole("option", { name: /분류/ })).toBeVisible();
   await text.press("Enter");
-  await expect(text).toHaveValue(body);
-  const fields = page.getByRole("region", { name: "이 단계에서 사용하는 데이터(Cube 지표·차원)", exact: true });
-  await expect(fields.getByRole("list", { name: "지시에서 @로 지정" }).getByRole("link", { name: "분류" })).toHaveCount(1);
-  await expect(page.getByRole("region", { name: "조회 기준 및 날짜", exact: true })).toContainText("연결된 날짜 열 · 출고일");
+  await expect(text).toHaveValue(current + " @분류 ");
+  await expect(panel.getByRole("region", { name: "이 단계에서 사용하는 데이터(Cube 지표·차원)" })).toHaveCount(0);
+  await expect(panel.getByRole("combobox", { name: "연결할 입력" })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: /지시에서 .* 삭제/ })).toHaveCount(0);
   await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
-  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([field]);
-  expect(checked.at(-1)?.steps[0]).toMatchObject({ purpose: body, bindings: step.bindings, params: step.params });
-  const remove = fields.getByRole("button", { name: "지시에서 분류 삭제" });
-  await remove.focus();
-  await remove.press("Enter");
-  await expect(fields.getByRole("link", { name: "분류" })).toHaveCount(0);
-  await expect(text).toHaveValue(body);
+  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([metric, date, group, field]);
+  expect(checked.at(-1)?.steps[0]).toMatchObject({
+    purpose: body + "\n\n@sales.net @sales.shipped_at @sales.product_group @sales.category ",
+    bindings: step.bindings, params: step.params,
+  });
+
+  await text.fill(current.replace(" @제품군", ""));
   await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
-  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([]);
-  expect(checked.at(-1)?.steps[0]).toMatchObject({ purpose: body, bindings: step.bindings, params: step.params });
-  await fields.getByRole("combobox", { name: "연결할 입력" }).selectOption("when");
-  await fields.getByRole("combobox", { name: "Cube 필드 연결" }).selectOption(secondDate);
-  await expect(page.getByRole("region", { name: "조회 기준 및 날짜", exact: true })).toContainText("연결된 날짜 열 · 등록일");
-  await expect(page.getByRole("region", { name: "단계 설정", exact: true })).toContainText("입력이 바뀌었어요. 이 단계를 다시 확인해 주세요.");
+  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([metric, date]);
+  expect(checked.at(-1)?.steps[0].bindings).toEqual({ weight: metric, when: date, filter: ["$scope.preferred_dimensions.0"] });
+  await text.fill(body + "\n\n@출고중량 @등록일");
+  await expect(page.getByRole("option", { name: /등록일.*날짜 기준/ })).toBeVisible();
+  await text.press("Enter");
+  await expect(dates).toContainText("연결된 날짜 열 · 등록일");
+  await expect(panel).toContainText("입력이 바뀌었어요. 이 단계를 다시 확인해 주세요.");
   await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
   await expect.poll(() => checked.at(-1)?.steps[0].bindings.when).toBe(secondDate);
-  expect(checked.at(-1)?.steps[0]).toMatchObject({ purpose: body, field_refs: [], bindings: { ...step.bindings, when: secondDate }, params: step.params });
+  expect(checked.at(-1)?.steps[0]).toMatchObject({
+    field_refs: [metric, secondDate], bindings: { weight: metric, when: secondDate, filter: ["$scope.preferred_dimensions.0"] }, params: step.params,
+  });
+  await text.fill("가" + await text.inputValue());
+  await expect(text).toHaveValue(body + "\n\n@출고중량 @등록일 ");
 });
 
 test("query dates follow effective period settings and show explicit Python date fields once", async ({ page }) => {
@@ -420,7 +435,8 @@ test("query dates follow effective period settings and show explicit Python date
   await page.route("**/api/recipes/date-settings/edit", route => route.fulfill({ json: draft }));
   await page.goto("recipes/date-settings/edit");
   await page.getByRole("button", { name: /^1단계 · 제품 순위/ }).click();
-  const dates = page.getByRole("region", { name: "조회 기준 및 날짜", exact: true });
+  const dates = page.getByRole("region", { name: "단계 설정", exact: true }).locator("details").filter({ hasText: "조회 기준 및 날짜" });
+  await dates.getByText("조회 기준 및 날짜", { exact: true }).click();
   const criterion = (label: string) => dates.getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) });
   await expect(criterion("도구 기본 기간")).toContainText("2026-12-01 – 2026-12-07");
   await expect(criterion("정해진 기간")).toContainText("2026-12-08 – 2026-12-14");
@@ -429,6 +445,7 @@ test("query dates follow effective period settings and show explicit Python date
   await expect(criterion("미연결 기간")).toContainText("조회 기간 확인 필요");
   await expect(dates.getByText("조회 기간 · 실행 시 선택", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: /^2단계 · 품목 전체 비교/ }).click();
+  await dates.getByText("조회 기준 및 날짜", { exact: true }).click();
   await expect(dates.getByText("연결된 날짜 열 · 작업일, 월 기준일", { exact: true })).toHaveCount(1);
   await expect(criterion("이 단계에 연결된 날짜")).toContainText("작업일, 월 기준일");
   await expect(criterion("이번 조회 기간")).not.toContainText("작업일");

@@ -539,9 +539,9 @@ class PlanStep(_OptionalInputContract):
     @model_validator(mode="after")
     def _instruction(self):
         from ..recipes.wiring import MENTION, authored_instruction
-        text = MENTION.sub("", authored_instruction(self.purpose))
-        if len(text) > 600:
-            raise ValueError("Step instructions may contain up to 600 text characters")
+        text = MENTION.sub("", authored_instruction(self.purpose)).strip()
+        if len(text) > 3_000:
+            raise ValueError("Step instructions may contain up to 3,000 text characters")
         if self.field_refs is not None and len(self.field_refs) != len(set(self.field_refs)):
             raise ValueError("Step field references must be distinct")
         return self

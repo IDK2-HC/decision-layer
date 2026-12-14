@@ -8,6 +8,8 @@ import s from "./semantic-picker.module.css";
 const LIMIT = 40;
 export type SemanticChoice = Pick<SemanticObject, "ref" | "title" | "description" | "metric_kind"> & {
   kind: SemanticObject["kind"] | "model";
+  input?: { id: string; label: string };
+  distinguishByRef?: boolean;
 };
 
 export function kindLabel(object: SemanticChoice, t: Translate): string {
@@ -29,7 +31,7 @@ export function searchObjects<T extends SemanticChoice>(objects: T[], query: str
   if (!terms.length) return objects.slice(0, LIMIT);
   const scored = objects.flatMap(object => {
     const title = object.title.toLowerCase();
-    const haystack = `${title} ${object.ref.toLowerCase()} ${(object.description || "").toLowerCase()}`;
+    const haystack = `${title} ${object.ref.toLowerCase()} ${(object.description || "").toLowerCase()} ${object.input?.label.toLowerCase() ?? ""}`;
     if (!terms.every(term => haystack.includes(term))) return [];
     const score = terms.reduce((sum, term) => sum + (title.startsWith(term) ? 3 : title.includes(term) ? 2 : 1), 0);
     return [{ object, score }];
@@ -43,7 +45,8 @@ export function SemanticOption({ object, hideRef }: { object: SemanticChoice; hi
   return <>
     <span className={s.kind} data-kind={object.kind}>{kindLabel(object, t)}</span>
     <span className={s.title}>{object.title}</span>
-    {!hideRef && <span className={s.ref}>{object.metric_kind ? `${metricKind(object.metric_kind, t)} · ` : ""}{member}</span>}
+    {object.input && <span className={s.ref}>{object.input.label}</span>}
+    {(!hideRef || object.distinguishByRef) && <span className={s.ref}>{object.metric_kind ? `${metricKind(object.metric_kind, t)} · ` : ""}{member}</span>}
   </>;
 }
 
@@ -58,7 +61,7 @@ export function SemanticList<T extends SemanticChoice>({ objects, query, onPick,
   useEffect(() => { list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" }); }, [active]);
   return <div className={s.popover} onMouseDown={event => event.preventDefault()}>
     {items.length ? <ul ref={list} id={id} role="listbox" className={s.list}>
-      {items.map((object, index) => <li key={object.ref} role="option" aria-selected={index === active} data-index={index}
+      {items.map((object, index) => <li key={object.input ? `${object.ref}:${object.input.id}` : object.ref} role="option" aria-selected={index === active} data-index={index}
         className={s.option} onMouseEnter={() => setActive(index)} onClick={() => onPick(object)}>
         <SemanticOption object={object} hideRef={hideRef} />
       </li>)}
