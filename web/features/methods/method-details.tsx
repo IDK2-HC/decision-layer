@@ -219,10 +219,11 @@ export function MethodDetails({ name, version, embedded = false, initialTab }: {
     setView(tab ? tabAliases[tab] ?? 'default' : 'default');
   }, [name, embedded, initialTab]);
 
-  const skill = (tool?.implementation ?? source?.implementation) === 'skill';
-  const title = tool && !tool.asset && manifest && methodTitle(manifest, t) !== tool.name ? methodTitle(manifest, t) : tool?.title ?? source?.label ?? name;
+  const skill = (manifest?.implementation ?? source?.implementation ?? tool?.implementation) === 'skill';
+  const title = pinned ? (manifest && methodTitle(manifest, t)) || source?.label || name
+    : tool && !tool.asset && manifest && methodTitle(manifest, t) !== tool.name ? methodTitle(manifest, t) : tool?.title ?? source?.label ?? name;
   const guide = guideFor(source);
-  const canRevise = !embedded && source?.permissions?.write;
+  const canRevise = !embedded && !version && source?.permissions?.write;
   const titleElement = embedded ? <h2 className={s.embeddedTitle}>{title}</h2> : <h1>{title}</h1>;
   const tabs = [
     ...(!skill && (manifest || source) ? [{ value: 'python', label: 'method.py' }] : []),
@@ -243,7 +244,7 @@ export function MethodDetails({ name, version, embedded = false, initialTab }: {
           <span className={s.badge}>{t(skill ? 'Analysis guide' : 'Python calculation')}</span>
           {tool && <span className={s.badge}>{tool.space ? tool.scope_name : t('Common')}</span>}
           {tool || version ? <span className={s.muted}>v{version ?? tool?.version}</span> : <span className={s.draftBadge}>{t('Not published yet')}</span>}
-          {tool?.published_version && tool.published_version !== tool.version && <span className={s.muted}>{t('Published version {version}', { version: tool.published_version })}</span>}
+          {!version && tool?.published_version && tool.published_version !== tool.version && <span className={s.muted}>{t('Published version {version}', { version: tool.published_version })}</span>}
           {guide && (mentions(guide).length > 0 || guide.includes('cube://')) && <CubeStudioLink />}
         </div>
       </div>

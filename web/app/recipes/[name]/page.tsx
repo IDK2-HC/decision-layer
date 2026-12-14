@@ -61,7 +61,7 @@ function RecipeDetails({ name }: { name: string }) {
   const [editBase, setEditBase] = useState<Recipe>();
   const [openingEditor, setOpeningEditor] = useState(false);
   const [editError, setEditError] = useState("");
-  const [methodPanel, setMethodPanel] = useState<string | null>(null);
+  const [methodPanel, setMethodPanel] = useState<{ name: string; version?: string | null } | null>(null);
   const inspector = useRef<HTMLElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const metric = recipe ? titleFor(recipe.semantic_scope.primary_metric, objects, t) : "";
@@ -179,7 +179,8 @@ function RecipeDetails({ name }: { name: string }) {
       </div>
       <div className={styles.recipeSide}>
       <aside ref={inspector} className={styles.recipeInspector} aria-label={t("Selected analysis details")}>
-        {selected === OUTCOME && recipe.answer ? <AnswerPanel recipe={recipe} methods={methods ?? []} onOpen={setMethodPanel} />
+        {selected === OUTCOME && recipe.answer ? <AnswerPanel recipe={recipe} methods={methods ?? []}
+          onOpen={name => setMethodPanel({ name, version: recipe.answer?.version })} />
         : selected === OUTCOME && recipe.synthesis ? <>
           <h2>{recipe.synthesis.title}</h2>
           <dl>{Object.entries(recipe.synthesis.contributions).map(([id, reason]) => {
@@ -190,7 +191,7 @@ function RecipeDetails({ name }: { name: string }) {
         </> : step ? <>
           <div className={styles.recipeStepHeading}>
             <h2 aria-live="polite">{manifest ? methodTitle(manifest, t) : methodName(step.method, t)}</h2>
-            <button type="button" onClick={() => setMethodPanel(step.method)}><PanelRightOpen size={14} />{t("View analysis tool")}</button>
+            <button type="button" onClick={() => setMethodPanel({ name: step.method, version: step.method_version })}><PanelRightOpen size={14} />{t("View analysis tool")}</button>
           </div>
           {(methodType || version) && <p className={styles.recipeMethodMeta}>{[methodType, version && `v${version}`].filter(Boolean).join(" · ")}</p>}
           <StepReadCard step={step} manifest={manifest} recipe={recipe} methods={methods ?? []} objects={objects}
@@ -228,9 +229,10 @@ function RecipeDetails({ name }: { name: string }) {
       </div>
     </div>
     <InspectorDialog title={t("Analysis tool")} size="sheet" open={methodPanel !== null} onClose={() => setMethodPanel(null)}>
-      {methodPanel && <MethodDetails key={methodPanel} name={methodPanel} embedded
-        version={selected === OUTCOME ? recipe.answer?.version : step?.method_version} />}
-      {methodPanel && <Link className={styles.recipeToolPage} href={`/methods/${encodeURIComponent(methodPanel)}`}>{t("Open as a full page")} <ArrowRight size={13} /></Link>}
+      {methodPanel && <MethodDetails key={methodPanel.name} name={methodPanel.name} version={methodPanel.version} embedded />}
+      {methodPanel && <Link className={styles.recipeToolPage} href={`/methods/${encodeURIComponent(methodPanel.name)}${methodPanel.version ? `?version=${encodeURIComponent(methodPanel.version)}` : ""}`}>
+        {t("Open as a full page")} <ArrowRight size={13} />
+      </Link>}
     </InspectorDialog></>}
     {view === "history" && <RecipeHistory name={recipe.name} />}
     {view === "instructions" && <section className={styles.recipeOverview} aria-label={t("Analysis instructions")}><p className={styles.recipeInstructions}>{recipe.instructions}</p></section>}

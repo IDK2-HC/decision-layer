@@ -55,7 +55,8 @@ function readDateRows(step: PlanStep, manifest: MethodManifest | undefined, reci
     const dates = refs.map(ref => byRef.get(ref)!);
     const key = refs.length ? refs.sort().join(" ") : item.id;
     if (dates.length) refs.forEach(ref => displayedDates.add(ref));
-    const source = refs.length === 1 ? cubeModel(byRef.get(refs[0])!, t).title : item.label;
+    const source = refs.length === 1 ? cubeModel(byRef.get(refs[0])!, t).title
+      : item.id === "step-dates" && refs.length > 1 ? "" : item.label;
     const row = rows.get(key) ?? { label: source, periods: new Set<string>(), dates };
     if (item.period && item.period !== row.label) row.periods.add(item.period);
     if (item.needsDate || item.candidates.length) row.unknown = item.candidates.length
@@ -119,7 +120,7 @@ export function StepReadCard({ step, manifest, recipe, methods, objects, catalog
         </header>
         <ul className={`${s.criteria} ${s.readCriteria}`}>
           {[...rows].map(([key, row]) => <li key={key}>
-            <strong>{row.label}</strong>
+            {row.label && <strong>{row.label}</strong>}
             {(row.periods.size > 0 || row.dates.length > 0) && <dl className={s.readDate}>
               {row.periods.size > 0 && <><dt>{t("Query period")}</dt><dd>{[...row.periods].join(" · ")}</dd></>}
               {row.dates.length > 0 && <><dt>{t("Date basis")}</dt><dd>{row.dates.map(date =>

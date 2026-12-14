@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Plus, Sparkles } from "lucide-react";
 import type { MethodManifest, PlanStep, Recipe } from "@/lib/api";
+import { useApi } from "@/lib/hooks";
 import { type Translate, useT } from "@/lib/i18n";
 import s from "./recipe-periods.module.css";
 
@@ -33,7 +34,12 @@ export function AnswerPanel({ recipe, methods, onOpen, onChange }: {
 }) {
   const t = useT();
   const skills = methods.filter(method => method.implementation === "skill" && !method.agent_executable && (!method.space || method.space === recipe.space));
-  const chosen = methods.find(method => method.name === recipe.answer?.method);
+  const latest = methods.find(method => method.name === recipe.answer?.method);
+  const pinned = !onChange && recipe.answer?.version && recipe.answer.version !== latest?.version;
+  const { data: exact } = useApi<MethodManifest>(pinned && recipe.answer
+    ? `/methods/${encodeURIComponent(recipe.answer.method)}?version=${encodeURIComponent(recipe.answer.version!)}` : null);
+  const chosen = pinned ? exact : latest;
+  const version = recipe.answer?.version ?? chosen?.version;
   return <div className={s.panel}>
     <h2><Sparkles size={16} aria-hidden="true" />{t("Answer")}</h2>
     <p>{t("The AI writes the Run's answer by following this Skill. Every point links to the step it comes from, and numbers come only from step results.")}</p>
@@ -41,7 +47,8 @@ export function AnswerPanel({ recipe, methods, onOpen, onChange }: {
       <select value={recipe.answer?.method ?? ""} onChange={event => onChange({ ...recipe, answer: event.target.value ? { method: event.target.value } : null })}>
         <option value="">{t("No answer guide")}</option>
         {skills.map(skill => <option key={skill.name} value={skill.name}>{skill.label || skill.name}</option>)}
-      </select></label> : chosen && <p><strong>{chosen.label || chosen.name}</strong> · v{chosen.version}<br />{chosen.description}</p>}
+    </select></label> : recipe.answer && <p><strong>{chosen?.label || t("Answer guide (Skill)")}</strong>
+      {version && ` · v${version}`}{chosen?.description && <><br />{chosen.description}</>}</p>}
     {recipe.answer && onOpen && <button type="button" className="dl-btn dl-btn-secondary dl-btn-block" onClick={() => onOpen(recipe.answer!.method)}>{t("View the guide")}</button>}
     {onChange && recipe.answer && <button type="button" className="dl-btn dl-btn-ghost dl-btn-block" onClick={() => onChange({ ...recipe, answer: null })}>{t("Remove the answer guide")}</button>}
     {onChange && <p className={s.note}>{t("An answer guide is a Skill written in plain language without running queries.")} <Link href="/methods/new?kind=skill"><Plus size={12} aria-hidden="true" />{t("New Skill")}</Link></p>}
