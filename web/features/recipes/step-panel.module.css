@@ -1,6 +1,7 @@
 .root { display: grid; gap: 16px; min-width: 0; max-width: 100% }
 .root * { min-width: 0 }
 .description { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55 }
+.instructionText { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap }
 .block { display: grid; gap: 8px; min-width: 0; padding-top: 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere }
 .root > div.block { padding-top: 0; border-top: 0 }
 .block h3 { margin: 0; font-size: 13px; font-weight: 650 }
@@ -12,7 +13,6 @@
 .uses p, .criteria p { margin: 3px 0 0; font-size: 12px; line-height: 1.5 }
 .criteria li { padding: 5px 0; font-size: 13px }
 .criteria li + li { border-top: 1px solid var(--line) }
-.dateDetails > summary { width: fit-content; color: var(--muted); font-size: 12px; cursor: pointer }
 .sourceControl { display: grid; gap: 5px; min-width: 0; font-size: 12px }
 .add { width: 100%; max-width: 100%; min-height: 36px; font-size: 13px }
 .agent { border-color: #c7d2fe; background: #f5f7ff }
@@ -23,15 +23,9 @@
 .note { display: grid; gap: 4px; margin: 4px 0 8px }
 .noteState { display: inline-flex; align-items: center; gap: 6px; width: max-content; margin: 0; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; font-weight: 600 }
 
-.fieldGroup h4 { margin: 0 0 3px; font-size: 12px; color: var(--muted); font-weight: 600 }
-.fieldGroup ul { margin: 0; padding: 0; list-style: none }
-.fieldGroup li { padding: 3px 0; font-size: 13px }
-.fieldGroup li a { margin: 0; color: var(--link); overflow-wrap: anywhere }
 .fieldsHeading { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap }
 .fieldsHeading a { margin: 0; font-size: 12px }
-.fieldGroup .chips { display: flex; flex-wrap: wrap; gap: 6px }
-.chips li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%;
-  padding: 3px 7px; border: 1px solid var(--line); border-radius: 9px; overflow-wrap: anywhere }
-.mentionMark { color: var(--muted); font-weight: 650 }
+.fieldLinks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-size: 13px }
+.fieldLinks a { margin: 0; color: var(--link); overflow-wrap: anywhere }
 .dateChange { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
 .dateChange button { border: none; background: none; color: inherit; text-decoration: underline; cursor: pointer; }

@@ -1,6 +1,6 @@
 import type { MethodManifest, PlanStep, RoleSpec, SemanticObject } from "@/lib/api";
 import type { Translate } from "@/lib/i18n";
-import { instructionForEditing, mentionLabel, mentions, objectForMention, resultSources, shortRef, withResultSources } from "./wiring";
+import { instructionForEditing, mentionLabel, mentions, objectForMention, readableInstruction, resultSources, shortRef, withResultSources } from "./wiring";
 
 export const STEP_INSTRUCTION_LIMIT = 3_000;
 
@@ -26,23 +26,56 @@ function bindingLabel(field: SemanticObject, role: string, manifest: MethodManif
   return `${mentionLabel(field, fields)} (${roleLabel(manifest, role, t)})`;
 }
 
+/** Disambiguate equal catalog titles without placing internal names in the editor. */
+export function stepMentionFields(fields: SemanticObject[], t: Translate) {
+  const titles = new Map<string, number>();
+  for (const field of fields) {
+    const title = field.title.trim();
+    titles.set(title, (titles.get(title) ?? 0) + 1);
+  }
+  const named = fields.map(field => {
+    const title = field.title.trim();
+    if (!title || title.includes("://") || title === shortRef(field.ref)) return { ...field, title: t("Catalog field") };
+    if (titles.get(title) === 1) return { ...field, title };
+    const models: unknown = field.metadata?.catalog_models;
+    if (!Array.isArray(models)) return { ...field, title };
+    const modelName = field.ref.split("/").at(-2);
+    const names = models.filter(model => typeof model?.title === "string" && model.title.trim()
+      && model.title !== model.name && !model.title.includes("://"));
+    const modelTitle = (names.find(model => model.name === modelName) ?? names[0])?.title.trim();
+    return { ...field, title: modelTitle ? `${title} (${modelTitle})` : title };
+  });
+  return named.map(field => {
+    const duplicates = named.filter(item => item.title === field.title);
+    if (duplicates.length === 1) return field;
+    const index = duplicates.map(item => item.ref).sort().indexOf(field.ref);
+    return { ...field, title: t("{field} ({number})", { field: field.title, number: index + 1 }) };
+  });
+}
+
 /** A draft keeps the identities of view-only tags while its textarea is being edited. */
-export function stepInstructionForEditing(step: PlanStep, fields: SemanticObject[], manifest: MethodManifest, t: Translate): StepInstruction {
+export function stepInstructionForEditing(step: PlanStep, fields: SemanticObject[], manifest: MethodManifest, t: Translate,
+  displayedFields: SemanticObject[] = [], readOnly = false): StepInstruction {
   const authored = new Set(mentions(step.purpose).flatMap(name => objectForMention(name, fields)?.ref ?? []));
+  const exposed = new Set(displayedFields.map(field => field.ref));
   const tags = fields.flatMap((field): FieldTag[] => {
     const roles = Object.entries(step.bindings).filter(([, value]) => values(value).includes(field.ref)).map(([role]) => role);
     const storedIndex = step.field_refs?.indexOf(field.ref) ?? -1;
     const fieldRefIndex = storedIndex >= 0 ? storedIndex : undefined;
     const index = (role: string | undefined) => role && Array.isArray(step.bindings[role])
       ? values(step.bindings[role]).indexOf(field.ref) : undefined;
-    if (!roles.length && fieldRefIndex === undefined) return [];
+    if (!roles.length && fieldRefIndex === undefined && !exposed.has(field.ref)) return [];
     if (roles.length > 1) {
-      return roles.map(role => ({ field, role, arrayIndex: index(role), label: bindingLabel(field, role, manifest, fields, t), projected: true, fieldRefIndex }));
+      if (roles.every(role => manifest.roles[role]?.kind === "time_dimension")) {
+        return roles.map(role => ({ field, role, arrayIndex: index(role), label: bindingLabel(field, role, manifest, fields, t), projected: true, fieldRefIndex }));
+      }
+      return [{ field, label: field.title, projected: !authored.has(field.ref), fieldRefIndex }];
     }
     return [{ field, role: roles[0], arrayIndex: index(roles[0]), label: mentionLabel(field, fields), projected: !authored.has(field.ref), fieldRefIndex }];
   });
   const extra = tags.filter(tag => tag.projected).map(tag => `@${tag.label}`);
-  return { text: [instructionForEditing(step.purpose, fields), extra.join(" ")].filter(Boolean).join("\n\n"), tags };
+  const text = readOnly ? readableInstruction(step.purpose, fields, t("Unavailable field")) : instructionForEditing(step.purpose, fields);
+  return { text: [text, extra.join(" ")].filter(Boolean).join("\n\n"), tags };
 }
 
 function matchesRole(field: SemanticObject, role: RoleSpec, fields: SemanticObject[]) {

@@ -4,15 +4,16 @@ import { useState, type ReactNode } from "react";
 import { Lock, Sparkles } from "lucide-react";
 import { CubeLink, CubeStudioLink } from "@/components/cube-link";
 import { MentionTextarea } from "@/components/mention-textarea";
+import mentionStyles from "@/components/semantic-picker.module.css";
 import type { MethodManifest, PlanStep, Recipe, ResultHandoffPreview, SemanticObject } from "@/lib/api";
 import { type Translate, useT } from "@/lib/i18n";
 import { methodName } from "@/lib/method-name";
 import { stepFields } from "./recipe-facts";
 import { changedDate, countStepInstruction, instructionParts, replacingDateRole, restoreDate, STEP_INSTRUCTION_LIMIT, stepFieldChoices,
-  stepInstructionForEditing, updateStepInstruction, type DateChange } from "./step-field-mentions";
+  stepInstructionForEditing, stepMentionFields, updateStepInstruction, type DateChange } from "./step-field-mentions";
 import { queryCriteria, type QueryCriterion } from "./step-query-criteria";
 import { changeResultSource } from "./step-order";
-import { mentionLabel, mentions, objectForMention, readableInstruction, resultSources, stepUses, wiringOf } from "./wiring";
+import { mentionLabel, mentions, objectForMention, resultSources, stepUses, wiringOf } from "./wiring";
 import s from "./step-panel.module.css";
 
 type StepSources = {
@@ -85,13 +86,12 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
   onPendingMention?: (pending: boolean) => void;
 }) {
   const t = useT();
-  const fields = objects.filter(object => object.public !== false);
+  const fields = stepMentionFields(objects.filter(object => object.public !== false), t);
   const [editedInstruction, setEditedInstruction] = useState<ReturnType<typeof updateStepInstruction>>();
   const [dateChange, setDateChange] = useState<DateChange>();
   const working = editedInstruction && editedInstruction.step.purpose === step.purpose
     && JSON.stringify(editedInstruction.step.bindings) === JSON.stringify(step.bindings)
     && JSON.stringify(editedInstruction.step.field_refs) === JSON.stringify(step.field_refs) ? editedInstruction : undefined;
-  const instruction = working?.state ?? stepInstructionForEditing(step, fields, manifest, t);
   const editableInstruction = !!onRecipeChange && catalogReady && (!!working
     || mentions(step.purpose).every(name => objectForMention(name, fields)));
   const { linked } = inputSources(step, recipe, checkedHandoffs);
@@ -101,6 +101,7 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
   const displayedStep = evidenceStep ?? step;
   const fieldEvidence = stepFields(displayedStep, manifest, recipe, objects, catalogReady);
   const criteria = queryCriteria(displayedStep, manifest, recipe, fieldEvidence, periods, t);
+  const instruction = working?.state ?? stepInstructionForEditing(step, fields, manifest, t, fieldEvidence.fields, !editableInstruction);
 
   function updateStep(updated: PlanStep) {
     onRecipeChange?.({ ...recipe, steps: recipe.steps.map((item, index) => index === stepIndex ? updated : item) });
@@ -129,7 +130,7 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
     {!onRecipeChange && <p className={s.hint}>{t("You can view this step. To change it, ask for team edit access.")}</p>}
     <div className={s.block} data-recipe-field={`steps[${stepIndex}].purpose`}>
       <h3>{t("What this step does")}</h3>
-      {editableInstruction ? <MentionTextarea label={t("What this step does")} rows={4} maxLength={STEP_INSTRUCTION_LIMIT}
+      {editableInstruction ? <MentionTextarea label={t("What this step does")} rows={3} maxLength={STEP_INSTRUCTION_LIMIT}
         objects={stepFieldChoices(step, manifest, fields, t)}
         value={instruction.text}
         placeholder={t("e.g. Choose products worth discussing, then break down the change by @customer.")}
@@ -143,17 +144,14 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
         }}
         onPendingMention={onPendingMention}
         countText={(text, field) => countStepInstruction(text, fields, instruction, field)} />
-        : <p className={s.description}>{readableInstruction(step.purpose, fields)}</p>}
+        : <p className={s.instructionText}>{instructionParts(instruction.text, fields, instruction.tags).map((part, index) =>
+          part.kind === "mention" ? <mark key={index} className={mentionStyles.tag}>{part.text}</mark> : part.text)}</p>}
       {editableInstruction && <p className={s.hint}>{t("Use @ for fields. Describe the period and how to use any earlier results.")}</p>}
       {editableInstruction && dateChange && step.bindings[dateChange.role] === dateChange.current && <div className={s.dateChange}>
         <span role="status">{dateChange.label} · {fields.find(field => field.ref === dateChange.previous)?.title} → {fields.find(field => field.ref === dateChange.current)?.title ?? t("Needs binding")}</span>
         <button type="button" aria-label={t("Undo change to {role}", { role: dateChange.label })}
           onClick={() => editInstruction(restoreDate(step, instruction, dateChange, fields, manifest, t), true)}>{t("Undo")}</button>
       </div>}
-      {onRecipeChange && fieldEvidence.unavailable > 0 && <p className={s.notice} role="alert">
-        {t("{count} field references are unavailable.", { count: fieldEvidence.unavailable })}
-      </p>}
-      {onRecipeChange && criteria.length > 0 && <QueryDates criteria={criteria} compact />}
     </div>
     <EarlierResults step={step} manifest={manifest} recipe={recipe} methods={methods} checkedHandoffs={checkedHandoffs} staleHandoffs={staleHandoffs}
       editor={onRecipeChange && (added.length > 0 || linked.length > 0) ? <label className={s.sourceControl}>
@@ -173,7 +171,8 @@ export function StepPanel({ step, stepIndex, manifest, recipe, methods, objects,
           </optgroup>}
         </select>
       </label> : undefined} />
-    {!onRecipeChange && <StepMetricNote step={displayedStep} manifest={manifest} recipe={recipe} objects={objects} catalogReady={catalogReady} periods={periods} />}
+    <StepDataLinks evidence={fieldEvidence} />
+    <QueryDates criteria={criteria} />
     {needsReview && <p className={s.hint} role="status">{t("Inputs changed. Check this step again.")}</p>}
   </section>;
 }
@@ -192,22 +191,7 @@ export function StepWiringNote({ step, manifest, recipe, methods }: StepSources)
   </>;
 }
 
-function FieldGroup({ label, fields, unbound, authored }: {
-  label: string; fields: SemanticObject[]; unbound?: Set<string>; authored?: boolean;
-}) {
-  const t = useT();
-  if (!fields.length) return null;
-  return <div className={s.fieldGroup}>
-    <h4>{label}</h4>
-    <ul className={s.chips} aria-label={label}>{fields.map(field => <li key={field.ref}>
-      {authored && <span className={s.mentionMark} aria-hidden="true">@</span>}
-      <CubeLink semanticRef={field.ref}>{field.title}</CubeLink>
-      {unbound?.has(field.ref) && <small className={s.hint}> · {t("Needs binding")}</small>}
-    </li>)}</ul>
-  </div>;
-}
-
-function QueryDates({ criteria, compact }: { criteria: QueryCriterion[]; compact?: boolean }) {
+function QueryDates({ criteria }: { criteria: QueryCriterion[] }) {
   const t = useT();
   const dates = criteria.length ? <ul className={s.criteria}>
       {criteria.map(({ id, label, period, boundDates, candidates, needsDate }) => <li key={id}>
@@ -218,35 +202,37 @@ function QueryDates({ criteria, compact }: { criteria: QueryCriterion[]; compact
           ? t("Date basis needs checking · {dates}", { dates: candidates.join(", ") }) : t("Date basis needs checking")}</p>}
       </li>)}
     </ul> : <p className={s.hint}>{t("No query dates are declared")}</p>;
-  if (compact) return <details className={s.dateDetails}>
-    <summary>{t("Query criteria and dates")}</summary>
-    {dates}
-  </details>;
   return <section className={s.block} aria-label={t("Query criteria and dates")}>
     <h3>{t("Query criteria and dates")}</h3>
     {dates}
   </section>;
 }
 
-/** The selected step’s governed fields and query-time evidence. */
+function StepDataLinks({ evidence }: { evidence: ReturnType<typeof stepFields> }) {
+  const t = useT();
+  const { atRunTime, needsBinding, unavailable } = evidence;
+  const fields = stepMentionFields(evidence.fields, t);
+  return <section className={s.block} aria-label={t("Data for this step")}>
+    <header className={s.fieldsHeading}><h3>{t("Data for this step")}</h3>{fields.length > 0 && <CubeStudioLink />}</header>
+    {fields.length > 0 && <ul className={s.fieldLinks}>
+      {fields.map(field => <li key={field.ref}><CubeLink semanticRef={field.ref}>{field.title}</CubeLink></li>)}
+    </ul>}
+    {!fields.length && !atRunTime && !needsBinding && !unavailable && <p className={s.hint}>{t("No catalog fields recorded")}</p>}
+    {needsBinding && <p className={s.hint}>{t("Needs binding")}</p>}
+    {atRunTime && <p className={s.hint}>{t("Selected at run time")}</p>}
+    {unavailable > 0 && <p className={s.notice} role="alert">{t("{count} field references are unavailable.", { count: unavailable })}</p>}
+  </section>;
+}
+
+/** Saved Recipe detail uses the same field links and date evidence as the editor. */
 export function StepMetricNote({ step, manifest, recipe, objects, catalogReady, periods }: {
   step: PlanStep; manifest?: MethodManifest; recipe: Recipe; objects: SemanticObject[]; catalogReady: boolean;
   periods?: Record<string, string>;
 }) {
   const t = useT();
   const evidence = stepFields(step, manifest, recipe, objects, catalogReady);
-  const { atRunTime, needsBinding, unavailable, mentionedFields, unboundMentions, additionalFields } = evidence;
-  const criteria = queryCriteria(step, manifest, recipe, evidence, periods, t);
   return <>
-    <section className={s.block} aria-label={t("Data for this step")}>
-      <header className={s.fieldsHeading}><h3>{t("Data for this step")}</h3>{(mentionedFields.length > 0 || additionalFields.length > 0) && <CubeStudioLink />}</header>
-      <FieldGroup label={t("Named with @ in the instruction")} fields={mentionedFields} unbound={unboundMentions} authored />
-      <FieldGroup label={t("Also used by the analysis tool")} fields={additionalFields} />
-      {!mentionedFields.length && !additionalFields.length && !atRunTime && !needsBinding && unavailable === 0 && <p className={s.hint}>{t("No catalog fields recorded")}</p>}
-      {needsBinding && <p className={s.hint}>{t("Needs binding")}</p>}
-      {atRunTime && <p className={s.hint}>{t("Selected at run time")}</p>}
-      {unavailable > 0 && <p className={s.notice} role="alert">{t("{count} field references are unavailable.", { count: unavailable })}</p>}
-    </section>
-    <QueryDates criteria={criteria} />
+    <StepDataLinks evidence={evidence} />
+    <QueryDates criteria={queryCriteria(step, manifest, recipe, evidence, periods, t)} />
   </>;
 }

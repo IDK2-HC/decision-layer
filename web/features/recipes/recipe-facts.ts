@@ -38,7 +38,8 @@ export function stepFields(step: PlanStep, manifest: MethodManifest | undefined,
   if (manifest) needsBinding ||= openInputs(step, manifest, recipe).some(name => !!manifest.roles[name]);
 
   const options = new Set<string>();
-  refs({ ...step.params, ...recipe.method_parameters?.[step.method]?.fixed }, options);
+  const defaults = Object.fromEntries(Object.entries(manifest?.parameters ?? {}).map(([name, spec]) => [name, spec.default]));
+  refs({ ...defaults, ...step.params, ...recipe.method_parameters?.[step.method]?.fixed }, options);
   const mentioned = new Set(mentions(step.purpose));
   function dateEvidence(columns: string[], dateRole?: string | null): { boundDates: string[]; candidates: string[]; needsDate: boolean } {
     const candidatesForDate = new Set<string>();
@@ -82,17 +83,17 @@ export function stepFields(step: PlanStep, manifest: MethodManifest | undefined,
     const candidates = [...visible.values()].filter(field => shortRef(field.ref) === name);
     return candidates.length === 1 ? [candidates[0].ref] : [];
   })]);
-  const mentionedFields = [...exactMentions].map(ref => visible.get(ref)!);
-  const unboundMentions = new Set([...exactMentions].filter(ref => !bound.has(ref) && !options.has(ref)));
-  const additionalFields = [...visible.values()].filter(field => !exactMentions.has(field.ref) &&
-    (bound.has(field.ref) || options.has(field.ref)));
+  const fields = [...new Set([...exactMentions, ...bound, ...options])].flatMap(ref => {
+    const field = visible.get(ref);
+    return field ? [field] : [];
+  });
   const visibleNames = new Set([...exactMentions].map(shortRef));
   const missing = new Set([
     ...[...bound, ...options, ...(step.field_refs ?? [])].filter(ref => !visible.has(ref)).map(shortRef),
     ...[...mentioned].filter(name => !visibleNames.has(name)),
   ]);
   return { atRunTime, needsBinding, unavailable: catalogReady ? missing.size : 0,
-    mentionedFields, unboundMentions, additionalFields, inputs, stepDates };
+    fields, inputs, stepDates };
 }
 
 /** Estimate from registered Method inputs; an agent-executed Skill can try up to 12 queries. */
