@@ -77,10 +77,11 @@ function graph(recipe: Recipe, steps: PlanStep[], methods: MethodManifest[] | nu
   }
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
-  // The question sets the period (ADR-157), so only values asked when the Run starts get a node.
-  const runInput = Object.keys(recipe.inputs ?? {}).length > 0;
+  // The question sets the period (ADR-157), so only non-advanced values asked when the Run starts get a node.
+  const visibleInputs = Object.entries(recipe.inputs ?? {}).filter(([, spec]) => spec.ui_group !== "advanced" && spec.ui_group !== "hidden");
+  const runInput = visibleInputs.length > 0;
   if (runInput) nodes.push({ id: "input", kind: "input", icon: "calendar", title: t("Run input"),
-    meta: Object.entries(recipe.inputs ?? {}).map(([name, spec]) => spec.label || name).join(" · ") });
+    meta: visibleInputs.map(([name, spec]) => spec.label || name).join(" · ") });
   steps.forEach((step, index) => {
     const method = byName.get(step.method);
     const wiring = wiringOf(step, method, recipe);

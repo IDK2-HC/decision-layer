@@ -127,3 +127,30 @@ test("catalog suggestions open on @ and preserve Korean composition and the care
   await instruction.press("Escape");
   await expect(suggestions).toHaveCount(0);
 });
+
+test("Recipe graph omits advanced-only inputs and shows only non-advanced Run inputs", async ({ page }) => {
+  await page.route("**/api/methods/query.trend?version=1.0.0", route => route.fulfill({ json: { ...method, version: "1.0.0" } }));
+  let current: Recipe = {
+    ...initial,
+    inputs: {
+      tie_choice: { type: "string", required: false, description: "", ui_group: "advanced", label: "동률에서 사용자가 고른 공장그룹" },
+    },
+  };
+  await page.route("**/api/recipes/metric-review/edit", route => route.fulfill({ json: current }));
+  await page.goto("recipes/metric-review/edit");
+  await expect(page.locator('.react-flow__node[data-id="step:0"]')).toBeVisible();
+  await expect(page.locator('.react-flow__node[data-id="input"]')).toHaveCount(0);
+
+  current = {
+    ...initial,
+    inputs: {
+      tie_choice: { type: "string", required: false, description: "", ui_group: "advanced", label: "동률에서 사용자가 고른 공장그룹" },
+      threshold_pct: { type: "number", required: true, description: "", ui_group: "basic", label: "반품률 임계치" },
+    },
+  };
+  await page.reload();
+  const inputNode = page.locator('.react-flow__node[data-id="input"]');
+  await expect(inputNode).toBeVisible();
+  await expect(inputNode).toContainText("반품률 임계치");
+  await expect(inputNode).not.toContainText("동률에서 사용자가 고른 공장그룹");
+});
