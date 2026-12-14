@@ -82,9 +82,11 @@ def fixed_skill_dataset(run, record, request):
         raise InvalidBinding(_("Use the complete declared dataset without additional filters."))
 
 
-def full_skill_outputs(outputs, source):
+def full_skill_outputs(outputs, source, bindings):
     for name, output in outputs.items():
         keys = tuple(output.fields)
+        if any(key in bindings and output.fields[key] != bindings[key] for key in keys):
+            raise InvalidBinding(_("Use the field bound to each declared output key."))
         observed = {tuple(row.get(output.fields[key]) for key in keys) for row in source.result.primary.data}
         exported = {tuple(row[key] for key in keys) for row in output.rows}
         if exported != observed or len(output.rows) != len(observed):
@@ -338,7 +340,7 @@ def finish(engine, run, step_id, req, author=None):
         if declared or req.outputs:
             tables = declared_tables(declared, req.outputs, successful)
             if contract:
-                full_skill_outputs(req.outputs, successful[0])
+                full_skill_outputs(req.outputs, successful[0], record.step.bindings)
             candidate_query_evidence(record, successful, req.outputs, comparisons)
             result.artifacts = [*tables[1:], *result.artifacts, result.primary]
             result.primary = tables[0]
