@@ -4,7 +4,7 @@ import { instructionForEditing, mentionLabel, mentions, objectForMention, readab
 
 export const STEP_INSTRUCTION_LIMIT = 3_000;
 
-type FieldTag = { field: SemanticObject; label: string; role?: string; arrayIndex?: number; fieldRefIndex?: number; projected: boolean };
+type FieldTag = { field: SemanticObject; label: string; role?: string; arrayIndex?: number; fieldRefIndex?: number };
 export type FieldChoice = SemanticObject & { input?: { id: string; label: string; current?: string }; displayLabel?: string; distinguishByRef?: boolean };
 export type StepInstruction = { text: string; tags: FieldTag[] };
 type Part = { text: string; kind: "text" | "mention" | "unknown"; tag?: FieldTag };
@@ -61,7 +61,7 @@ export function stepInstructionForEditing(step: PlanStep, fields: SemanticObject
     const [role, binding] = roles.length === 1 ? roles[0] : [];
     const storedIndex = step.field_refs?.indexOf(field.ref) ?? -1;
     return {
-      field, role, label: mentionLabel(field, fields), projected: false,
+      field, role, label: mentionLabel(field, fields),
       arrayIndex: Array.isArray(binding) ? values(binding).indexOf(field.ref) : undefined,
       fieldRefIndex: storedIndex >= 0 ? storedIndex : undefined,
     };
@@ -109,7 +109,7 @@ export function instructionParts(text: string, fields: SemanticObject[], tags: F
   for (const field of fields) {
     for (const label of [mentionLabel(field, fields), shortRef(field.ref)]) {
       if (!label || (label === shortRef(field.ref) && !objectForMention(label, fields))) continue;
-      choices.set(label, { field, label, projected: false });
+      choices.set(label, { field, label });
     }
   }
   for (const tag of tags) choices.set(tag.label, tag);
@@ -132,13 +132,13 @@ export function instructionParts(text: string, fields: SemanticObject[], tags: F
 function pickedTag(picked: FieldChoice | undefined, tags: FieldTag[]): FieldTag | undefined {
   if (!picked?.input || !picked.displayLabel) return;
   return tags.find(tag => tag.label === picked.displayLabel && tag.role === picked.input!.id) ??
-    { field: picked, label: picked.displayLabel, role: picked.input.id, projected: true };
+    { field: picked, label: picked.displayLabel, role: picked.input.id };
 }
 
 function authoredBinding(step: PlanStep, state: StepInstruction, role: string | undefined) {
   const ref = role ? step.bindings[role] : undefined;
   if (typeof ref !== "string" || Object.values(step.bindings).filter(value => values(value).includes(ref)).length !== 1) return;
-  return state.tags.find(tag => !tag.projected && tag.role === role && tag.field.ref === ref);
+  return state.tags.find(tag => tag.role === role && tag.field.ref === ref);
 }
 
 export function replacingScalarRole(state: StepInstruction, fields: SemanticObject[], manifest: MethodManifest,
@@ -174,7 +174,7 @@ export function updateStepInstruction(step: PlanStep, state: StepInstruction, te
   let parts = instructionParts(text, fields, tags);
   if (old && choice && (replacement || parts.some(part => part.tag === old))) {
     const inserted = choice;
-    const authored = { ...inserted, projected: false, fieldRefIndex: old.fieldRefIndex };
+    const authored = { ...inserted, fieldRefIndex: old.fieldRefIndex };
     choice = authored;
     let offset = 0;
     parts = parts.flatMap(part => {
@@ -186,30 +186,9 @@ export function updateStepInstruction(step: PlanStep, state: StepInstruction, te
     tags = [...tags.filter(tag => tag !== inserted), choice];
   }
   if (choice && !manifest.roles[choice.role!]?.multiple) {
-    parts = parts.filter(part => !(part.tag?.projected && part.tag.role === choice.role && part.tag !== choice));
+    parts = parts.filter(part => !(part.tag?.role === choice.role && part.tag !== choice));
   }
-  let selected = present(parts, tags);
-  if (inputType === "insertFromPaste") {
-    // Pasting the title by itself does not choose a role for a shared field.
-    const aliases = new Map<string, FieldTag>();
-    for (const part of parts) {
-      const tag = part.tag;
-      if (!tag || tags.includes(tag)) continue;
-      const existing = tags.filter(item => item.field.ref === tag.field.ref);
-      if (existing.length && existing.every(item => item.projected)) {
-        aliases.set(tag.label, { ...tag, projected: true });
-      }
-    }
-    if (aliases.size) {
-      tags = [...tags, ...aliases.values()];
-      parts = instructionParts(parts.map(part => part.text).join(""), fields, tags);
-    }
-    const missing = [...previous].filter(tag => tag.projected && !selected.has(tag));
-    if (missing.length) {
-      parts = instructionParts(`${parts.map(part => part.text).join("").trimEnd()}\n\n${missing.map(tag => `@${tag.label}`).join(" ")}`, fields, tags);
-    }
-    selected = present(parts, tags);
-  }
+  const selected = present(parts, tags);
   const bindings = { ...step.bindings };
   for (const tag of previous) {
     if (!tag.role || selected.has(tag) || inputType === "insertFromPaste") continue;
@@ -238,7 +217,7 @@ export function updateStepInstruction(step: PlanStep, state: StepInstruction, te
   for (const tag of restored) {
     if (fieldRefs && !fieldRefs.includes(tag.field.ref)) fieldRefs.splice(tag.fieldRefIndex!, 0, tag.field.ref);
   }
-  const wording = parts.map(part => part.tag?.projected ? "" : part.tag ? `@${shortRef(part.tag.field.ref)}` : part.text).join("").trimEnd();
+  const wording = parts.map(part => part.tag ? `@${shortRef(part.tag.field.ref)}` : part.text).join("").trimEnd();
   const sources = resultSources(step.purpose);
   const purpose = (sources === null ? wording : withResultSources(wording, sources)) || null;
   const updated = { ...step, bindings, ...(fieldRefs ? { field_refs: fieldRefs } : {}), purpose,
@@ -273,7 +252,7 @@ export function restoreDate(step: PlanStep, state: StepInstruction, change: Date
   if (!field) return { step, state };
   if (!change.tag) {
     const text = instructionParts(state.text, fields, state.tags)
-      .filter(part => !(part.tag?.projected && part.tag.role === change.role)).map(part => part.text).join("").trimEnd();
+      .filter(part => !(part.tag?.role === change.role)).map(part => part.text).join("").trimEnd();
     const restored = updateStepInstruction(step, state, text, fields, manifest);
     return { ...restored, step: { ...restored.step, bindings: { ...restored.step.bindings, [change.role]: change.previous } } };
   }
@@ -281,7 +260,7 @@ export function restoreDate(step: PlanStep, state: StepInstruction, change: Date
   const choice: FieldChoice = { ...field, displayLabel: label, input: { id: change.role, label: change.label } };
   let text = `${state.text.trimEnd()} @${label}`.trimStart();
   if (change.authored) {
-    const current = state.tags.find(tag => !tag.projected && tag.role === change.role && tag.field.ref === change.current);
+    const current = state.tags.find(tag => tag.role === change.role && tag.field.ref === change.current);
     text = current
       ? instructionParts(state.text, fields, state.tags).map(part => part.tag === current ? `@${label}` : part.text).join("")
       : restoreAuthoredDate(state.text, change.authored, `@${label}`);

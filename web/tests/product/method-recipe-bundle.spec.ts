@@ -356,7 +356,7 @@ test("step fields use catalog titles in blue mentions and plain links", async ({
   let checked: Recipe | undefined;
   await page.route("**/api/methods", route => route.fulfill({ json: [method] }));
   await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects } }));
-  await page.route("**/api/recipes/inline-field-titles/edit", route => route.fulfill({ json: draft }));
+  await page.route("**/api/recipes/inline-field-titles/edit", route => route.fulfill({ json: checked ?? draft }));
   await page.route("**/api/recipes:compile", route => {
     checked = route.request().postDataJSON().recipe;
     return route.fulfill({ json: { status: "valid", diagnostics: [], plan: { handoffs: [] } } });
@@ -393,8 +393,11 @@ test("step fields use catalog titles in blue mentions and plain links", async ({
   await replacement.click();
   await expect(panel.locator("mark").filter({ hasText: "@제품코드 (승인 단가) (입력 2)" })).toHaveCount(1);
   await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
-  await expect.poll(() => checked?.steps[0].purpose).toBe("@sales.product_code별 출고를 비교합니다.");
+  await expect.poll(() => checked?.steps[0].purpose).toBe("@sales.product_code별 출고를 비교합니다. @pricing.product_code");
   expect(checked?.steps[0]).toMatchObject({ field_refs: [product], bindings: { ...step.bindings, current: other }, params: {} });
+  await page.reload();
+  await page.getByRole("button", { name: /^1단계 · 제품 순위/ }).click();
+  await expect(body).toHaveValue("@제품코드 (주간 판매)별 출고를 비교합니다. @제품코드 (승인 단가)");
 });
 
 test("inline mentions save a 3,000-character instruction and preserve unrelated bindings", async ({page}) => {
@@ -404,7 +407,8 @@ test("inline mentions save a 3,000-character instruction and preserve unrelated 
   const secondDate = "cube://local/sales/recorded_at";
   const field = "cube://local/sales/category";
   const method = { ...handoffMethods[0], roles: { weight: { kind: "measure", label: "출고량" },
-    when: { kind: "time_dimension", label: "날짜 기준" } },
+    when: { kind: "time_dimension", label: "날짜 기준" },
+    category: { kind: "dimension", label: "추가 분류", input_contract: { allowed_refs: [field] } } },
     data_inputs: { snapshot: { date_role: "when", label: "현재 조회", period_parameter: "day" } } };
   const group = "cube://local/sales/product_group";
   const step = { ...handoffRecipe.steps[0], purpose: "검토합니다.", field_refs: [group],
@@ -452,7 +456,7 @@ test("inline mentions save a 3,000-character instruction and preserve unrelated 
   await page.keyboard.insertText("분류");
   await expect(page.getByRole("option", { name: /분류/ })).toBeVisible();
   await text.press("Enter");
-  await expect(text).toHaveValue(current + " @분류 ");
+  await expect(text).toHaveValue(current + " @분류 (추가 분류) ");
   await expect(panel.getByRole("region", { name: "이 단계에서 사용하는 데이터(Cube 지표·차원)" })).toBeVisible();
   await expect(panel.getByRole("combobox", { name: "연결할 입력" })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: /지시에서 .* 삭제/ })).toHaveCount(0);
@@ -460,7 +464,7 @@ test("inline mentions save a 3,000-character instruction and preserve unrelated 
   await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([group]);
   expect(checked.at(-1)?.steps[0]).toMatchObject({
     purpose: expect.stringMatching(/^가{3000}\s+@sales\.category$/),
-    bindings: step.bindings, params: step.params,
+    bindings: { ...step.bindings, category: field }, params: step.params,
   });
 
   await text.fill(body + " ");
@@ -581,7 +585,7 @@ for (const shared of [false, true]) {
     await expect(page.getByRole("option", { name: /등록일.*비교 날짜.*현재 출고일/ })).toBeVisible();
     await text.press("Enter");
     await expect(text).toHaveValue(shared ? /^비교 기준 @출고일 뒤 문장/ : /^비교 기준 @등록일 \(비교 날짜\) 뒤 문장/);
-    const exchanged = { ...step, purpose: shared ? purpose : purpose.replace("shipped_at", "recorded_at"),
+    const exchanged = { ...step, purpose: shared ? purpose.replace("\n", " @sales.recorded_at\n") : purpose.replace("shipped_at", "recorded_at"),
       bindings: { when: recorded, ...other }, field_refs: shared ? step.field_refs : [recorded, metric] };
     await saveCheck(exchanged);
     await undo.click();
