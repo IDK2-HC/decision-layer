@@ -53,8 +53,9 @@ def natural_recipe(recipe: Recipe, registry) -> bool:
             manifest = registry.get(step.method, step.method_version).manifest
         except InvalidBinding:
             continue
-        if any(spec.input_contract for values in (manifest.roles, manifest.data_inputs, manifest.parameters)
-               for spec in values.values()):
+        if (manifest.pair_input or any(table.date_role for table in manifest.data_inputs.values())
+            or any(spec.input_contract for values in (manifest.roles, manifest.data_inputs, manifest.parameters)
+                   for spec in values.values())):
             return True
     return False
 
@@ -396,11 +397,20 @@ async def compile_recipe(recipe: Recipe, registry, provider, credentials, *, cat
             else:
                 blocked.append(diagnostic("MEMBER_UNAVAILABLE", step, _("@{field} is unavailable to you.", field=token),
                                           _("Use the @ menu to choose an available Cube field."), excerpt=f"@{token}"))
+        for ref in step.field_refs or []:
+            if ref in by_ref:
+                selected[ref] = by_ref[ref]
+            else:
+                blocked.append(diagnostic("MEMBER_UNAVAILABLE", step, _("A selected field is unavailable."),
+                                          _("Choose a visible Cube field.")))
         if "@" in text and not mentions(text):
             unresolved.append(diagnostic("MEMBER_NEEDS_EXACT_REFERENCE", step, _("Choose the exact Cube field for the @ mention."),
                                          _("Select the field from autocomplete so the instruction stores its exact name.")))
         already_used = {value for raw in bindings.values() for value in (raw if isinstance(raw, list) else [raw])
                         if isinstance(value, str)}
+        explicit_roles = {spec.date_role for spec in manifest.data_inputs.values() if spec.date_role}
+        if manifest.pair_input:
+            explicit_roles.add(manifest.pair_input.date_lookup_role)
         for name, role in manifest.roles.items():
             if bindings.get(name):
                 input_values = bindings[name] if isinstance(bindings[name], list) else [bindings[name]]
@@ -410,6 +420,11 @@ async def compile_recipe(recipe: Recipe, registry, provider, credentials, *, cat
                     blocked.append(diagnostic("MEMBER_ROLE_MISMATCH", step,
                                               _("The field connected to {role} does not meet its required kind.", role=_(role.label) or name),
                                               _("Use @ to choose an available field with the required grain and kind.")))
+                continue
+            if name in explicit_roles:
+                unresolved.append(diagnostic("BINDING_REQUIRED", step,
+                                             _("Choose the field for {role}.", role=_(role.label) or name),
+                                             _("Connect this input to a visible Cube field.")))
                 continue
             if not role.required and not selected:
                 continue

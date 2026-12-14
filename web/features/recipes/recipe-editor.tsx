@@ -65,7 +65,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
   const methods = useMemo(() => (allMethods ?? initialMethods)?.filter(method => method.implementation !== "skill" || method.agent_executable), [allMethods, initialMethods]);
   const { data: source } = useApi<SourceConfig>("/sources/current");
   const { data: spaces } = useApi<Space[]>(source?.deployment_mode === "shared" ? "/spaces" : null);
-  const { data: permissions } = useApi<{ spaces: { space_id: string; space_name: string; manage: boolean }[] }>(source?.deployment_mode === "shared" ? "/me/permissions" : null);
+  const { data: permissions } = useApi<{ caller?: { role?: string }; spaces: { space_id: string; space_name: string; manage: boolean }[] }>(source?.deployment_mode === "shared" ? "/me/permissions" : null);
   const [recipe, setRecipe] = useState<Recipe>(() => initial || blank());
   const [saved, setSaved] = useState<Recipe | undefined>(base ?? initial);
   const [methodPanel, setMethodPanel] = useState<string | null>(null);
@@ -107,6 +107,9 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
   const addable = (method: MethodManifest) => method.implementation !== "skill" || !!method.agent_executable;
   const toolCount = (space: string | null) => (allMethods || methods || []).filter(m => !m.retired_by && addable(m) && (m.space ?? null) === space).length;
   const teams = spaces ? spaces.filter(space => permissions?.spaces.some(item => item.space_id === space.id && item.manage)) : null;
+  // A saved editor is opened only after GET /edit checks publisher access.
+  const canEdit = !!initial || source?.deployment_mode === "local" || source?.deployment_mode === "demo"
+    || permissions?.caller?.role === "admin" || !!permissions?.spaces.some(item => item.manage && item.space_id === recipe.space);
   const orgWideTools = toolCount(null);
   const teamRequired = !!teams && !recipe.space && orgWideTools === 0;
   const teamless = !!teams && !teams.length && orgWideTools === 0;
@@ -263,7 +266,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
     }
   }
   async function save() {
-    if (!dirty || busy || !recipe.name) return;
+    if (!canEdit || !dirty || busy || !recipe.name) return;
     const pending = recipe;
     setBusy(true); setError(""); setFieldError(null);
     try {
@@ -294,7 +297,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
         {dirty && saved && <button type="button" className={s.secondary} title={t("Revert to the saved version")} onClick={() => { setRecipe(saved); setSelected(-1); setFieldError(null); clearReview(); }}><Undo2 size={16} />{t("Revert")}</button>}
         {!saved && !embedded && <button type="button" className={s.secondary} onClick={() => setDrafting(true)}>{t("Ask AI for a Recipe proposal")}</button>}
         {embedded && <button type="button" className={s.secondary} disabled={busy} onClick={exitEditor}>{t("Close editor")}</button>}
-        <button type="button" disabled={!dirty || busy || compiling || invalidOutcome || !steps.length} onClick={() => void save()}>
+        <button type="button" disabled={!canEdit || !dirty || busy || compiling || invalidOutcome || !steps.length} onClick={() => void save()}>
           <Save size={16} />{t(busy ? "Saving…" : "Save Recipe")}
         </button>
       </div>
@@ -305,7 +308,7 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
     {invalidOutcome && <p role="status">{t("Enter a result title and connect at least one Method.")}</p>}
     {fieldError && <p className={s.error} role="alert">{t("Check before saving:")} {fieldError.message}</p>}
     <div className={`${s.workspace} ${!steps.length ? s.emptyWorkspace : ""}`}>
-      <RecipeGraph recipe={recipe} checkedHandoffs={checkedHandoffs} steps={steps} methods={allMethods ?? methods} titleFor={title} selected={selected} onSelect={chooseStep} onChange={change} onAdd={openMethods} addBlocked={addBlocked} />
+      <RecipeGraph recipe={recipe} checkedHandoffs={checkedHandoffs} steps={steps} methods={allMethods ?? methods} titleFor={title} selected={selected} onSelect={chooseStep} onChange={canEdit ? change : undefined} onAdd={canEdit ? openMethods : undefined} addBlocked={addBlocked} />
       <aside ref={inspector} className={s.inspector} aria-label={t("Step settings")}>
         {adding ? <><h2>{t("Choose a Method")}</h2><label className={s.search}><Search size={16} /><input aria-label={t("Search Methods")} value={search} placeholder={t("trend, by group, matched")} onChange={e => setSearch(e.target.value)} /></label><div className={s.choices}>{choices.map(method => {
           const { takes, gives } = contract(method, t);
@@ -345,11 +348,11 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
               <span>{activeManifest && t(activeManifest.implementation === "skill" ? "Analysis instructions" : "Python function")}{activeManifest && ` · v${active.method_version || latestManifest?.version || activeManifest.version}`}{activeManifest && ` · ${t(active.method_version ? "fixed version" : "follows the latest tool")}`}</span>
               <button type="button" className={s.metaLink} onClick={() => setMethodPanel(active.method)}>{t("View analysis tool")}</button>
             </div></div>
-          </div><div className={s.stepTools}>
+          </div>{canEdit && <div className={s.stepTools}>
             <button type="button" className={s.icon} aria-label={t("Move step up")} disabled={selected <= 0} onClick={() => moveStep(-1)}><ArrowUp size={16} /></button>
               <button type="button" className={s.icon} aria-label={t("Move step down")} disabled={selected >= steps.length - 1} onClick={() => moveStep(1)}><ArrowDown size={16} /></button>
             <button className={s.icon} title={t("Delete step")} aria-label={t("Delete step")} onClick={() => { if (updateSteps(withoutStep(steps, selected, recipe.selections))) setSelected(-1); }}><Trash2 size={16} /></button>
-          </div></div>
+          </div>}</div>
           {needsPinnedManifest && pinnedError && <p className={s.error} role="alert">{pinnedError.message} <button type="button" className={s.secondary} onClick={reloadPinnedManifest}>{t("Retry")}</button></p>}
           {active.method_version && latestManifest && active.method_version !== latestManifest.version && <button type="button" className={s.secondary} disabled={busy} onClick={() => {
             const updated = { ...recipe, steps: recipe.steps.map((step,index) => index === selected ? { ...step, method_version: null } : step) };
@@ -368,7 +371,9 @@ function NaturalRecipeEditor({ initial, base, initialMethods, initialStep = -1, 
             recipe={recipe} checkedHandoffs={checkedHandoffs}
             evidenceStep={planResult?.recipe?.steps[selected]} periods={planResult?.plan?.steps?.[selected]?.periods}
             staleHandoffs={staleHandoffs}
-            methods={allMethods ?? methods ?? []} objects={objects} catalogReady={catalogReady} onRecipeChange={change} /> : !settingsError && <p role="status">{t("Loading analysis settings…")}</p>}
+            methods={allMethods ?? methods ?? []} objects={objects} catalogReady={catalogReady}
+            needsReview={edited && !planResult?.recipe?.compiled_plan && JSON.stringify(active) !== JSON.stringify(saved?.steps[selected])}
+            onRecipeChange={canEdit ? change : undefined} /> : !settingsError && <p role="status">{t("Loading analysis settings…")}</p>}
 
         </div>}
       </aside>

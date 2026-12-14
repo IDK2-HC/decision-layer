@@ -4,10 +4,30 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from ...core.models import Filter
+from ...core.models import Filter, TimeScope
+from ...core.periods import checked_range
 from ...i18n import _
 from ..context import Refused
-from ..input_contracts import check_grain
+from ..input_contracts import bound_date, check_grain
+
+
+def check_whole_period(spec, period):
+    if not spec.whole_period or not period:
+        return
+    first, last = (date.fromisoformat(str(day)) for day in period)
+    if spec.whole_period == "week":
+        if first.weekday() != 0 or last.weekday() != 6:
+            raise Refused(_("This tool compares Monday to Sunday. Choose a full week for the analysis."))
+    elif first.day != 1 or (last + timedelta(days=1)).day != 1:
+        raise Refused(_("This tool compares calendar months. Choose the first through the last day of the month."))
+
+
+def bound_time_scope(ctx, spec, bindings, period):
+    return TimeScope(
+        dimension=bound_date(spec.date_role, bindings, ctx.catalog),
+        date_range=checked_range(period) if period is not None else ctx.scope.date_range,
+        granularity=spec.time_granularity,
+    )
 
 
 async def query_inputs(ctx, inputs, roles, bindings, params, *, catalog_dates=False):
@@ -21,23 +41,7 @@ async def query_inputs(ctx, inputs, roles, bindings, params, *, catalog_dates=Fa
 
     for name, spec in inputs.items():
         period = params.get(spec.period_parameter) if spec.period_parameter else None
-        if spec.whole_period and period:
-            first, last = (date.fromisoformat(str(day)) for day in period)
-            whole = (
-                (first.weekday() == 0 and last.weekday() == 6)
-                if spec.whole_period == "week"
-                else (first.day == 1 and (last + timedelta(days=1)).day == 1)
-            )
-            if not whole:
-                raise Refused(
-                    _(
-                        "This tool compares Monday to Sunday. Choose a full week for the analysis."
-                    )
-                    if spec.whole_period == "week"
-                    else _(
-                        "This tool compares calendar months. Choose the first through the last day of the month."
-                    )
-                )
+        check_whole_period(spec, period)
         entity_alias = spec.entity if spec.entity in spec.columns else "unit"
         data = await ctx.aggregate(
             measures={n: bound(n) for n in spec.measures},
@@ -60,6 +64,7 @@ async def query_inputs(ctx, inputs, roles, bindings, params, *, catalog_dates=Fa
             time_granularity=spec.time_granularity,
             label=f"python:{name}",
             **({"catalog_time": True} if catalog_dates else {}),
+            **({"_bound_time": bound_time_scope(ctx, spec, bindings, period)} if spec.date_role else {}),
         )
         rows[name] = data.records()
         retrieval_complete = bool(data.dataset.provenance) and all(

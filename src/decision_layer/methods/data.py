@@ -78,7 +78,7 @@ def _fields(values, roles):
 
 async def request_data(ctx, *, entity=None, entity_alias="unit", measures=None, dimensions=None, columns=None, filters=None,
                        period=None, period_role="current", by_time=None, time_granularity=None,
-                       order=None, limit=None, label=None, catalog_time=False):
+                       order=None, limit=None, label=None, catalog_time=False, _bound_time=None):
     if not entity and not ctx.provider.capabilities().aggregate_queries:
         raise Refused(_("The provider lacks a required Method capability"))
     if period_role not in ("current", "comparison"):
@@ -91,6 +91,9 @@ async def request_data(ctx, *, entity=None, entity_alias="unit", measures=None, 
         raise Refused(_("Panel time must match the selected scope time dimension"))
     if by_time and not time_granularity:
         raise Refused(_("Panel extraction needs an explicit time granularity"))
+    if _bound_time is not None and (by_time or _bound_time.date_range != dates or
+            _bound_time.granularity != time_granularity or ctx.obj(_bound_time.dimension).kind != "time_dimension"):
+        raise Refused(_("The query did not preserve its bound date field and period."))
     roles = {}
     if entity:
         if not ctx.provider.capabilities().entity_grain_queries:
@@ -122,9 +125,10 @@ async def request_data(ctx, *, entity=None, entity_alias="unit", measures=None, 
         if ctx.obj(ref).kind not in ("dimension", "time_dimension"):
             raise Refused(_("Dimension roles must select governed dimensions"))
     metric = selected_measures[0] if selected_measures else None
-    time_ref = by_time or (ctx.time_dimension_for(metric, use_scope=not catalog_time)
+    time_ref = (_bound_time.dimension if _bound_time else by_time) or (ctx.time_dimension_for(metric, use_scope=not catalog_time)
                           if metric and (dates or time_granularity) else ctx.scope.time_dimension)
-    time = TimeScope(dimension=time_ref, date_range=dates, granularity=time_granularity) if time_ref and (dates or time_granularity) else None
+    time = _bound_time or (TimeScope(dimension=time_ref, date_range=dates, granularity=time_granularity)
+                           if time_ref and (dates or time_granularity) else None)
     if dates and time is None:
         raise Refused(_("The selected period needs a governed time dimension"))
     if time_granularity:
@@ -146,6 +150,8 @@ async def request_data(ctx, *, entity=None, entity_alias="unit", measures=None, 
         time=time, filters=[*ctx.scope.filters, *extras], order=order or [],
         limit_rows=limit if limit is not None else bound + 1)
     dataset = await ctx.dataset(spec, with_sql=ctx.provider.capabilities().compiled_sql, label=label)
+    if _bound_time and dataset.spec.time != _bound_time:
+        raise Refused(_("The provider did not preserve the bound date field and period."))
     if len(dataset.rows) > bound:
         raise Refused(_("The result exceeds the complete-extraction bound"))
     data = MethodData(dataset, roles)

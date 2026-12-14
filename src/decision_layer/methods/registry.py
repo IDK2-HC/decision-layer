@@ -118,11 +118,14 @@ class MethodRegistry:
         refs = self._check_bindings(method, ctx, bindings)
         from .input_contracts import check_query_inputs
         check_query_inputs(method.manifest, bindings, ctx.catalog)
+        pair = method.manifest.pair_input
         for key, spec in method.manifest.parameters.items():
-            if spec.input_contract:
-                if not verified_result_refs or key not in verified_result_refs:
+            paired = pair is not None and key == pair.parameter
+            if spec.input_contract or paired:
+                result_refs = (verified_result_refs or {}).get(key)
+                if result_refs is None or (paired and not result_refs):
                     raise InvalidBinding(_("The result input has no verified producer in this invocation."), field=f"params.{key}")
-                refs.extend(ref for ref in verified_result_refs[key] if ref not in refs)
+                refs.extend(ref for ref in result_refs if ref not in refs)
             value = params.get(key)
             parameter_references = parameter_refs(spec.type, value) if spec.type in ("condition", "filters", "drill_path") else (value or []) if spec.type == "ref_list" else []
             if spec.semantic_kind and spec.type == "string" and value:

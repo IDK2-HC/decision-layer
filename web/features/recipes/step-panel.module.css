@@ -28,3 +28,8 @@
 .fieldGroup li a { margin: 0; color: var(--link); overflow-wrap: anywhere }
 .fieldsHeading { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap }
 .fieldsHeading a { margin: 0; font-size: 12px }
+.fieldGroup .chips { display: flex; flex-wrap: wrap; gap: 6px }
+.chips li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%;
+  padding: 3px 7px; border: 1px solid var(--line); border-radius: 9px; overflow-wrap: anywhere }
+.chips button { min-width: 26px; min-height: 26px; color: var(--muted); background: transparent; border: 0; cursor: pointer }
+.mentionMark { color: var(--muted); font-weight: 650 }

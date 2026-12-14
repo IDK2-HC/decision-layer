@@ -7,7 +7,9 @@ from .wiring import fixed_parameters
 
 
 def result_contracts(manifest):
-    return ((name, spec) for name, spec in manifest.parameters.items() if spec.input_contract)
+    pair = manifest.pair_input
+    return ((name, spec) for name, spec in manifest.parameters.items()
+            if spec.input_contract or (pair and name == pair.parameter))
 
 
 def checked_port(producer, spec, *, field):
@@ -18,6 +20,18 @@ def checked_port(producer, spec, *, field):
     ):
         raise InvalidBinding(_("The earlier Method has no compatible declared table port."), field=field)
     return port, output
+
+
+def paired_columns(producer, port, output, keys, *, field):
+    # A Python result layout publishes actual row keys. ResultOutput.keys can
+    # describe those roles to a reader using different, display-only labels.
+    layout = getattr(getattr(producer, "registration", None), "layout", None)
+    aliases = (layout.keys if layout and port.path == "primary.data"
+               else {alias: role for role, alias in output.keys.items()})
+    resolved = {key: aliases[key] for key in keys if key in aliases and aliases[key] in output.keys}
+    if len(set(resolved.values())) != len(keys):
+        raise InvalidBinding(_("The recorded table does not identify a verified pair key."), field=field)
+    return resolved
 
 
 def check_result_sources(recipe, registry, catalog, handoffs):
@@ -47,10 +61,18 @@ def check_result_sources(recipe, registry, catalog, handoffs):
             source = priors.get(source_id)
             if source is None:
                 raise InvalidBinding(_("Use a table port from an earlier step."), field=field)
-            producer = registry.get(source.method, source.method_version).manifest
+            method = registry.get(source.method, source.method_version)
+            producer = method.manifest
             port, output = checked_port(producer, spec, field=field)
             if expr is not None and expr != f"$steps.{source_id}.{port.path}":
                 raise InvalidBinding(_("Use the declared earlier table port."), field=field)
+            if expr is not None:
+                explicit.append(_hint(source_id, target_id, port.label, name, None, "port"))
+            pair = manifest.pair_input
+            if pair and name == pair.parameter:
+                paired_columns(method, port, output, pair.keys, field=field)
+            if contract is None:
+                continue
             roles = {alias: role for role, alias in output.keys.items()}
             if len(roles) != len(output.keys) or set(roles) != set(contract.columns):
                 raise InvalidBinding(_("The recorded result does not identify all contracted columns."), field=field)
@@ -75,8 +97,6 @@ def check_result_sources(recipe, registry, catalog, handoffs):
             granularity = next(iter(granularities)) if len(granularities) == 1 and "time_dimension" in key_kinds else None
             check_grain(contract, "entity" if "entity" in key_kinds else "aggregate", keys,
                         field=field, time_granularity=granularity)
-            if expr is not None:
-                explicit.append(_hint(source_id, target_id, port.label, name, None, "port"))
     return explicit
 
 
@@ -95,8 +115,8 @@ def check_recorded_result_inputs(run, step, method, registry, catalog, resolutio
                 or not invocation or source.invocation_id != invocation.id or source.result.status != "success"
                 or len(links) != 1 or aliases.get(links[0].from_step_id, links[0].from_step_id) != source.step.id):
             raise InvalidBinding(_("A contracted table requires a successful producer in this invocation."), field=field)
-        producer = registry.get(source.step.method, source.step.method_version).manifest
-        port, output = checked_port(producer, spec, field=field)
+        producer = registry.get(source.step.method, source.step.method_version)
+        port, output = checked_port(producer.manifest, spec, field=field)
         if evidence.get("output") != port.path:
             raise InvalidBinding(_("The recorded table was read from the wrong result port."), field=field)
         artifact = source.result.primary
@@ -105,9 +125,23 @@ def check_recorded_result_inputs(run, step, method, registry, catalog, resolutio
             artifact = source.result.artifacts[index] if index < len(source.result.artifacts) else None
         if not artifact or artifact.type != "table" or artifact.data != step.params.get(name):
             raise InvalidBinding(_("The input does not match the table recorded by the producer."), field=field)
-        expected = {column: source.step.bindings.get(role) for role, column in output.keys.items()}
-        if any(expected.get(column.name) != column.ref for column in artifact.columns):
-            raise InvalidBinding(_("The recorded table was read from the wrong result port."), field=field)
-        check_result_table(spec.input_contract, artifact, artifact.data, catalog, field=field)
-        refs[name] = [column.ref for column in artifact.columns]
+        pair = method.manifest.pair_input
+        if pair and name == pair.parameter:
+            roles = paired_columns(producer, port, output, pair.keys, field=field)
+            verified = []
+            for key, role in roles.items():
+                columns = [column for column in artifact.columns if column.name == key]
+                ref = source.step.bindings.get(role)
+                obj = catalog.get(ref) if isinstance(ref, str) else None
+                if (len(columns) != 1 or not obj or not obj.public or obj.kind != "dimension"
+                        or columns[0].role != "dimension" or columns[0].ref != ref):
+                    raise InvalidBinding(_("The recorded table does not identify a verified pair key."), field=field)
+                verified.append(ref)
+            refs[name] = verified
+        if spec.input_contract:
+            expected = {column: source.step.bindings.get(role) for role, column in output.keys.items()}
+            if any(expected.get(column.name) != column.ref for column in artifact.columns):
+                raise InvalidBinding(_("The recorded table was read from the wrong result port."), field=field)
+            check_result_table(spec.input_contract, artifact, artifact.data, catalog, field=field)
+            refs[name] = [column.ref for column in artifact.columns]
     return refs

@@ -49,14 +49,15 @@ export function shortRef(ref: string) {
 }
 
 export function objectForMention(name: string, objects: SemanticObject[]) {
-  return objects.find(object => shortRef(object.ref) === name);
+  const matches = objects.filter(object => object.public !== false && shortRef(object.ref) === name);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 /** The instruction as people read it: `@cube.member` shown by the field's title. */
-export function readableInstruction(text: string | null | undefined, objects: SemanticObject[]) {
+export function readableInstruction(text: string | null | undefined, objects: SemanticObject[], unavailable = "") {
   return instructionText(text).replace(MENTION, (whole, name: string) => {
     const object = objectForMention(name, objects);
-    return object ? `@${object.title}` : whole;
+    return object ? `@${object.title}` : unavailable || "";
   });
 }
 
@@ -98,6 +99,15 @@ export function instructionToStore(text: string, objects: SemanticObject[]) {
     if (hit) { out += hit[1]; rest = rest.slice(hit[0].length); }
   }
   return out + rest;
+}
+
+export function countInstructionText(text: string, fields: SemanticObject[]) {
+  const stored = instructionToStore(text.replace(/@[^\s@]*$/, ""), fields);
+  return [...instructionText(stored).replace(MENTION, "")].length;
+}
+
+export function withoutFieldMention(purpose: string | null | undefined, ref: string) {
+  return (purpose ?? "").replace(MENTION, (whole, name: string) => name === shortRef(ref) ? "" : whole);
 }
 
 export type Segment = { text: string; kind: "text" | "mention" | "unknown" };

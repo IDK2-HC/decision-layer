@@ -37,20 +37,20 @@ export function searchObjects<T extends SemanticChoice>(objects: T[], query: str
   return scored.sort((a, b) => b.score - a.score || a.object.title.localeCompare(b.object.title)).slice(0, LIMIT).map(item => item.object);
 }
 
-export function SemanticOption({ object }: { object: SemanticChoice }) {
+export function SemanticOption({ object, hideRef }: { object: SemanticChoice; hideRef?: boolean }) {
   const t = useT();
   const member = object.kind === "model" ? object.ref.split("/").at(-1) : object.ref.split("/").slice(-2).join(".");
   return <>
     <span className={s.kind} data-kind={object.kind}>{kindLabel(object, t)}</span>
     <span className={s.title}>{object.title}</span>
-    <span className={s.ref}>{object.metric_kind ? `${metricKind(object.metric_kind, t)} · ` : ""}{member}</span>
+    {!hideRef && <span className={s.ref}>{object.metric_kind ? `${metricKind(object.metric_kind, t)} · ` : ""}{member}</span>}
   </>;
 }
 
 /** Search-as-you-type list of semantic fields. `@` is optional and ignored. */
-export function SemanticList<T extends SemanticChoice>({ objects, query, onPick, onClose, active, setActive, id, tabToPick }: {
+export function SemanticList<T extends SemanticChoice>({ objects, query, onPick, onClose, active, setActive, id, tabToPick, hideRef }: {
   objects: T[]; query: string; onPick: (object: T) => void; onClose?: () => void;
-  active: number; setActive: (index: number) => void; id: string; tabToPick?: boolean;
+  active: number; setActive: (index: number) => void; id: string; tabToPick?: boolean; hideRef?: boolean;
 }) {
   const t = useT();
   const items = useMemo(() => searchObjects(objects, query), [objects, query]);
@@ -60,7 +60,7 @@ export function SemanticList<T extends SemanticChoice>({ objects, query, onPick,
     {items.length ? <ul ref={list} id={id} role="listbox" className={s.list}>
       {items.map((object, index) => <li key={object.ref} role="option" aria-selected={index === active} data-index={index}
         className={s.option} onMouseEnter={() => setActive(index)} onClick={() => onPick(object)}>
-        <SemanticOption object={object} />
+        <SemanticOption object={object} hideRef={hideRef} />
       </li>)}
     </ul> : <p className={s.empty}>{t("No matching field. Check the semantic catalog.")}</p>}
     {onClose && <p className={s.footer}>{t(tabToPick ? "↑↓ to move · Enter or Tab to choose · Esc to close" : "↑↓ to move · Enter to choose · Esc to close")}</p>}

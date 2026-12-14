@@ -9,6 +9,7 @@ type Dates = StepFields["stepDates"];
 export type QueryCriterion = Dates & { id: string; label: string; period: string | null };
 
 const dateValue = /^\d{4}-\d{2}-\d{2}$/;
+const noDateEvidence: Dates = { boundDates: [], candidates: [], needsDate: false };
 
 function describe(value: unknown, recipe: Recipe, weekly: boolean, t: Translate): string | null {
   if (Array.isArray(value) && value.length === 2 && value.every(day => typeof day === "string" && dateValue.test(day))) {
@@ -20,8 +21,9 @@ function describe(value: unknown, recipe: Recipe, weekly: boolean, t: Translate)
     }
     if (value.source === "period" && "expression" in value) value = value.expression;
     else if (value.source === "input" && "name" in value && typeof value.name === "string") {
-      value = recipe.periods?.[value.name];
-      if (value == null) return t("Period chosen when running");
+      const name = value.name;
+      value = recipe.periods?.[name];
+      if (value == null) return recipe.inputs?.[name] ? t("Period chosen when running") : null;
     }
   }
   if (typeof value !== "string") return null;
@@ -42,19 +44,27 @@ function describe(value: unknown, recipe: Recipe, weekly: boolean, t: Translate)
 export function queryCriteria(step: PlanStep, manifest: MethodManifest | undefined, recipe: Recipe, evidence: StepFields,
   checkedPeriods: Record<string, string> | undefined, t: Translate): QueryCriterion[] {
   const scope = recipe.default_scope;
-  const weekly = recipe.evaluation_week?.unit === "week"
-    || scope?.period?.preset === "this_week" || scope?.period?.preset === "last_complete_week"
-    || evidence.inputs.some(({ spec }) => spec.whole_period === "week" || spec.time_granularity === "week");
-  const defaults = recipe.method_parameters?.[step.method]?.fixed;
-  const valueFor = (name: string) => checkedPeriods?.[name] ?? defaults?.[name] ?? step.params[name];
+  const scopeWeek = recipe.evaluation_week?.unit === "week"
+    || scope?.period?.preset === "this_week" || scope?.period?.preset === "last_complete_week";
+  const weekly = scopeWeek || evidence.inputs.some(({ spec }) => spec.whole_period === "week" || spec.time_granularity === "week");
+  const fixed = recipe.method_parameters?.[step.method]?.fixed;
+  // Match registry defaults and Recipe fixed parameters. A checked plan also resolves authored period expressions.
+  const overrides = { ...step.params, ...fixed, ...checkedPeriods };
+  const valueFor = (name: string) => Object.hasOwn(overrides, name) ? overrides[name] : manifest?.parameters[name]?.default;
+  const scopeDates = scope?.date_range ?? scope?.period?.date_range;
+  const scopePeriod = describe(scopeDates, recipe, weekly, t) ?? (scopeWeek ? t("Evaluation week") : null);
+  const unresolved = t("Period needs checking");
+  const linkedStepDates = evidence.inputs.length === 0 && evidence.stepDates.boundDates.length > 0;
+  const sharedDateEvidence = linkedStepDates ? noDateEvidence : evidence.stepDates;
   const used = new Set<string>();
-  const criteria: QueryCriterion[] = evidence.inputs.map(({ name, spec, boundDates, candidates }) => {
+  const criteria: QueryCriterion[] = evidence.inputs.map(({ name, spec, boundDates, candidates, needsDate }) => {
     const param = spec.period_parameter;
     if (param) used.add(param);
     const value = param ? valueFor(param) : undefined;
-    const period = describe(value, recipe, weekly, t) ?? (param
-      ? t(value == null ? "Period chosen when running" : "Period needs checking") : null);
-    return { id: name, label: spec.label || (param && manifest?.parameters[param]?.label) || t("Query input"), period, boundDates, candidates };
+    const parameter = param ? manifest?.parameters[param] : undefined;
+    const period = value != null ? describe(value, recipe, weekly, t) ?? unresolved
+      : parameter?.required || parameter?.default != null ? unresolved : scopePeriod;
+    return { id: name, label: spec.label || parameter?.label || t("Query input"), period, boundDates, candidates, needsDate };
   });
   const keys = new Set([...Object.keys(checkedPeriods ?? {}), ...Object.keys(manifest?.parameters ?? {})]);
   for (const name of keys) {
@@ -65,16 +75,16 @@ export function queryCriteria(step: PlanStep, manifest: MethodManifest | undefin
     const period = describe(value, recipe, weekly, t);
     if (value == null && param?.required !== true && !period) continue;
     const label = param?.label || t("Analysis period");
-    criteria.push({ id: `period:${name}`, label, period: period ?? t(value == null ? "Period chosen when running" : "Period needs checking"),
-      ...(evidence.inputs.length ? { boundDates: [], candidates: [] } : evidence.stepDates) });
+    criteria.push({ id: `period:${name}`, label, period: period ?? unresolved,
+      ...(!criteria.length ? sharedDateEvidence : noDateEvidence) });
   }
   if (!criteria.length && (scope?.date_range || scope?.period?.date_range || scope?.period?.preset || recipe.evaluation_week || manifest?.requires_period)) {
     const label = t("Analysis period");
-    const value = scope?.date_range ?? scope?.period?.date_range;
-    const period = describe(value, recipe, weekly, t) ?? t(weekly ? "Evaluation week" : "Period chosen when running");
-    criteria.push({ id: "scope", label, period, ...evidence.stepDates });
-  } else if (!criteria.length && (evidence.stepDates.boundDates.length || evidence.stepDates.candidates.length)) {
-    criteria.push({ id: "date-basis", label: t("Query input"), period: null, ...evidence.stepDates });
+    const period = scopePeriod ?? t("Period chosen when running");
+    criteria.push({ id: "scope", label, period, ...sharedDateEvidence });
+  } else if (!criteria.length && (sharedDateEvidence.candidates.length || sharedDateEvidence.needsDate)) {
+    criteria.push({ id: "date-basis", label: t("Query input"), period: null, ...sharedDateEvidence });
   }
+  if (linkedStepDates) criteria.push({ id: "step-dates", label: t("Date fields connected to this step"), period: null, ...evidence.stepDates });
   return criteria;
 }

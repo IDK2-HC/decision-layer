@@ -94,6 +94,7 @@ export interface DataInputContract {
   minimum_rows: number;
   require_complete?: boolean;
   period_parameter?: string | null;
+  date_role?: string | null;
   period_role: "current" | "comparison";
   time_granularity?: string | null;
   filters_parameter?: string | null;
@@ -108,6 +109,7 @@ export interface MethodManifest {
   source_free?: boolean; result_ports?: Record<string,{type:string;path:string;label:string}>;
   space?: string | null;
   data_inputs?: Record<string, DataInputContract>;
+  pair_input?: { date_lookup_role: string } | null;
   implementation?: "python" | "skill";
   agent_executable?: boolean;
   provides?: string[];
@@ -152,7 +154,7 @@ export interface Result {
   selections?: Record<string, { complete: boolean; rank_by: string; direction: string; candidates: { path: { member: string; value: unknown }[]; score: number }[] }>;
 }
 
-export interface PlanStep { id?: string | null; method: string; method_version?: string | null; purpose?: string | null; purpose_context?: "procedure" | "source_run" | null; uses?: string[]; goal_ids?: string[]; exploration?: boolean; bindings: Record<string, unknown>; params: Record<string, unknown> }
+export interface PlanStep { id?: string | null; method: string; method_version?: string | null; purpose?: string | null; purpose_context?: "procedure" | "source_run" | null; field_refs?: string[] | null; uses?: string[]; goal_ids?: string[]; exploration?: boolean; bindings: Record<string, unknown>; params: Record<string, unknown> }
 
 export interface ResultLink {
   from_method: string; output: string; to_method: string; parameter: string; count: number; label?: string | null;

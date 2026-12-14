@@ -9,7 +9,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..core.models import DataInput, MethodGuide, MethodManifest, ResultOutput, ResultPort, RoleSpec, ParamSpec
+from ..core.models import BoundPairInput, DataInput, MethodGuide, MethodManifest, ResultOutput, ResultPort, RoleSpec, ParamSpec
 from .base import Method
 
 
@@ -34,6 +34,7 @@ class SkillHeader(MethodHeader):
 class PythonSkillHeader(MethodHeader):
     result_inputs: dict[str, ParamSpec] = Field(default_factory=dict, max_length=12)
     data_inputs: dict[str, DataInput] | None = Field(default=None, max_length=12)
+    pair_input: BoundPairInput | None = None
     kind: Literal["query", "stats", "causal"] = "query"
     outputs: list[Literal["table", "estimate"]] = Field(default_factory=lambda: ["table", "estimate"], min_length=1)
     provides: list[str] = Field(default_factory=list)
@@ -41,8 +42,10 @@ class PythonSkillHeader(MethodHeader):
 
     @model_validator(mode="after")
     def declared_result_inputs(self):
-        if any(not name.isidentifier() or not spec.input_contract for name, spec in self.result_inputs.items()):
-            raise ValueError("Result inputs need named arguments with a versioned input contract")
+        for name, spec in self.result_inputs.items():
+            paired = self.pair_input and name == self.pair_input.parameter and spec.required and spec.type == "table" and spec.result_port
+            if not name.isidentifier() or not (spec.input_contract or paired):
+                raise ValueError("Result inputs need a named contract or the declared paired table port")
         return self
 
 
@@ -78,11 +81,12 @@ def python_skill_guide(text: str, name: str, version: str, *, manifest=None) -> 
     if spec.name != name or spec.version != version:
         raise ValueError("Bundled SKILL.md name and version must match the Python Method")
     if manifest is not None:
-        for field in spec.model_fields_set & {"data_inputs", "kind", "outputs", "provides", "requires_packages"}:
+        for field in spec.model_fields_set & {"data_inputs", "pair_input", "kind", "outputs", "provides", "requires_packages"}:
             if getattr(spec, field) != getattr(manifest, field):
                 raise ValueError(f"Compiled {field} must match the Python Method's SKILL.md declaration.")
         if "result_inputs" in spec.model_fields_set and spec.result_inputs != {
-            name: value for name, value in manifest.parameters.items() if value.input_contract
+            name: value for name, value in manifest.parameters.items()
+            if value.input_contract or (manifest.pair_input and name == manifest.pair_input.parameter)
         }:
             raise ValueError("Compiled result inputs must match the Python Method's SKILL.md declaration.")
     return _skill_guide(text, spec, body)

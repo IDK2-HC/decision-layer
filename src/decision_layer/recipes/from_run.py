@@ -111,6 +111,7 @@ def candidate_from_run(run: Run, indices: list[int], registry=registry) -> Recip
         steps.append(PlanStep(id=record.step.id or f"step_{index + 1}", method=record.step.method,
                               method_version=record.method.rpartition("@")[2] or None,
                               purpose=original.purpose if original.purpose_context == "procedure" or authored_purpose else None,
+                              field_refs=original.field_refs,
                               purpose_context=original.purpose_context or ("procedure" if run.recipe_snapshot and not run.recipe_snapshot.origin_runs else "source_run"),
                               bindings=original.bindings, params=params, uses=uses))
     if run.plan.scope.get("date_range") or run.plan.scope.get("filters"):

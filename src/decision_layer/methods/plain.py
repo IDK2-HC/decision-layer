@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_core import to_jsonable_python
 
 from ..core.models import (
-    Artifact, ArtifactColumn, DataInput, DatasetSpec, Filter, MethodManifest, MethodSource,
+    Artifact, ArtifactColumn, BoundPairInput, DataInput, DatasetSpec, Filter, MethodManifest, MethodSource,
     ParamSpec, RoleSpec, SelectionCandidate, SelectionCondition, SelectionOutput,
     SourceFile, TimeScope, ValidationResult,
 )
@@ -61,7 +61,7 @@ class PlainRegistration(BaseModel):
     manifest: MethodManifest
     source_sha256: str
     catalog_dates: bool = False
-    pairs: PairInput | None = None
+    pairs: PairInput | BoundPairInput | None = None
     layout: ResultLayout | None = None
     options: list[str] = Field(default_factory=list)
     input_origin: Literal["plain_defaults", "author_input_mapping", "compiled_registration"] = "compiled_registration"
@@ -95,6 +95,8 @@ def _input_roles(inputs, options, *, prior=None):
                     and spec != previous)):
             raise ValueError(f"Input {name!r} must declare named columns including its entity key, if any.")
         current = dict(spec.columns)
+        if spec.date_role:
+            current[spec.date_role] = RoleSpec(kind="time_dimension", data_type="time", label="Date basis")
         if previous is not None:
             current.update({role: prior.roles[role] for role in (*spec.measures, *spec.dimensions, spec.entity)
                             if role and role not in current})
@@ -145,6 +147,11 @@ def create_registration(source, *, name, version, label, description, parameters
         roles, query_parameters = _input_roles(data_inputs, options)
         origin = "author_input_mapping"
 
+    pair = header.pair_input if header else None
+    if pair:
+        if pair.date_lookup_role in roles:
+            raise ValueError("The pair date lookup role must be separate from returned columns and the date basis.")
+        roles[pair.date_lookup_role] = RoleSpec(kind="dimension", data_type="string", label="Date lookup")
     capabilities = list(dict.fromkeys(
         "entity_grain_queries" if spec.entity else "aggregate_queries" for spec in data_inputs.values()
     ))
@@ -160,9 +167,9 @@ def create_registration(source, *, name, version, label, description, parameters
         outputs=header.outputs if header else ["table", "estimate"],
         provides=header.provides if header else [],
         requires_packages=packages,
-        requires_period=True, requires_capabilities=capabilities, data_inputs=data_inputs,
+        requires_period=True, requires_capabilities=capabilities, data_inputs=data_inputs, pair_input=pair,
     )
-    return PlainRegistration(manifest=manifest, source_sha256=digest(source), options=list(options),
+    return PlainRegistration(manifest=manifest, source_sha256=digest(source), options=list(options), pairs=pair,
                              catalog_dates=len(tables) > 1, input_origin=origin)
 
 
@@ -170,6 +177,13 @@ def revise_registration(base, source, version, signature, data_inputs=None, *, h
     current = base.manifest
     if header is not None:
         current = current.model_copy(update={"label": header.label or current.label, "description": header.description})
+    if header is not None and header.pair_input is not None:
+        updated = create_registration(source, name=current.name, version=version, label=current.label,
+                                      description=current.description, parameters=signature,
+                                      data_inputs=data_inputs if data_inputs is not None else current.data_inputs, header=header)
+        if base.layout and set(base.layout.keys.values()) - updated.manifest.roles.keys():
+            raise ValueError("Keep the roles used by the published result columns.")
+        return updated.model_copy(update={"layout": base.layout})
     if base.input_origin != "compiled_registration" and not base.layout and not base.pairs:
         declared = data_inputs
         if declared is None and base.input_origin == "author_input_mapping":
@@ -277,6 +291,9 @@ class PlainPythonMethod(Method):
             raise ValueError("Published Python source does not match its checked revision.")
         if registration.manifest.implementation != "python":
             raise ValueError("A Python source bundle needs a Python registration.")
+        bound_pair = registration.pairs if isinstance(registration.pairs, BoundPairInput) else None
+        if registration.manifest.pair_input != bound_pair:
+            raise ValueError("Compiled pair inputs must agree with the published Method manifest.")
         self.manifest = registration.manifest.model_copy(deep=True)
         self.registration = registration
         self.input_origin = registration.input_origin
@@ -295,7 +312,10 @@ class PlainPythonMethod(Method):
     async def run(self, ctx, bindings, params):
         await ensure_isolation_ready()
         inputs = self.manifest.data_inputs
-        if self.registration.pairs:
+        if isinstance(self.registration.pairs, BoundPairInput):
+            from .function.pairs import query_bound_pairs
+            rows, resolved, pairs = await query_bound_pairs(ctx, self.manifest, bindings, params)
+        elif self.registration.pairs:
             rows, resolved, pairs = await _query_pairs(ctx, self.registration.pairs, inputs, bindings, params)
         else:
             rows, resolved = await query_inputs(
@@ -335,7 +355,11 @@ class PlainPythonMethod(Method):
             result = (_result(value, layout, bindings, resolved, rows) if layout
                       else adapt_result(value, mode))
         result.warnings.extend(packet.get("warnings") or [])
-        if self.registration.pairs:
+        if isinstance(self.registration.pairs, BoundPairInput):
+            omitted = resolved[self.registration.pairs.table]["omitted_pairs"]
+            if omitted:
+                result.warnings.append(_("Excluded {count} rows without a verified second key.", count=omitted))
+        elif isinstance(self.registration.pairs, PairInput):
             parameter = self.registration.pairs.parameter
             key = self.registration.pairs.keys[1]
             omitted = sum(row.get(key) is None for row in params[parameter])

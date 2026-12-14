@@ -15,7 +15,7 @@ from types import ModuleType
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 import yaml
 
-from .methods.base import Method
+from .methods.loading import register_previous_versions
 from .methods.registry import InvalidBinding, MethodRegistry
 from .methods.skills import SkillMethod
 
@@ -235,16 +235,7 @@ class Project:
             raise ProjectError("method_groups must reference discovered Methods and non-empty group names")
         for method in methods + skills:
             try:
-                seen_versions = {method.manifest.version}
-                for previous in getattr(method, "previous_versions", ()):
-                    if (not isinstance(previous, Method)
-                        or previous.manifest.name != method.manifest.name
-                        or previous.manifest.version in seen_versions
-                        or previous.manifest.implementation != method.manifest.implementation):
-                        raise ProjectError(f"Invalid previous version of {method.manifest.name}")
-                    seen_versions.add(previous.manifest.version)
-                    previous.definition_group = method.definition_group
-                    staged.register(previous, activate=False)
+                register_previous_versions(staged, method)
                 staged.register(method)
             except Exception as exc:
                 raise ProjectError(f"{sources[method.manifest.name]}: {exc}") from exc

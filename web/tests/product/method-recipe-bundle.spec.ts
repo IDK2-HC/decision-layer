@@ -43,7 +43,7 @@ test("Recipe graph shows only read-only projected handoffs with their matched in
     ],
   }}));
   await page.goto("recipes/price-meeting");
-  const fields = page.getByRole("region", { name:"Cube에서 조회하는 데이터", exact:true });
+  const fields = page.getByRole("region", { name:"이 단계에서 사용하는 데이터(Cube 지표·차원)", exact:true });
   await expect(fields.getByRole("link",{name:"제품코드",exact:true})).toHaveCount(1);
   await expect(fields).not.toContainText("설정된 입력");
   await expect(fields.getByRole("link",{name:"Cube 모델 열기 ↗",exact:true})).toHaveAttribute("href",studio);
@@ -314,13 +314,14 @@ test("step inputs distinguish governed fields, verified table ports, and a stale
   await expect(links).not.toContainText("stale legacy output");
   const dates = page.getByRole("region", { name: "조회 기준 및 날짜", exact: true });
   await expect(dates).toContainText("평가 주 출고");
-  await expect(dates).toContainText("날짜 기준 후보 · 출고일 · 확인 필요");
-  await expect(dates).toContainText("연결된 날짜 열 · 시스템 등록일");
-  await expect(dates).not.toContainText("날짜 기준 · 시스템 등록일");
+  await expect(dates).toContainText("시스템 등록일");
+  await expect(dates).toContainText("출고일");
+  await expect(dates).toContainText("확인 필요");
+  await expect(dates).not.toContainText("연결된 날짜 열");
   await expect(dates).not.toContainText(/\breview\b|\bperiod\b|\bcurrent\b/);
-  const fields = page.getByRole("region", { name: "Cube에서 조회하는 데이터", exact: true });
+  const fields = page.getByRole("region", { name: "이 단계에서 사용하는 데이터(Cube 지표·차원)", exact: true });
   await expect(fields.getByRole("list", { name: "지시에서 @로 지정" }).getByRole("link", { name: "출고중량" })).toHaveCount(1);
-  await expect(fields.getByRole("listitem").filter({ hasText: "고객 분류" })).toContainText("연결 필요");
+  await expect(fields.getByRole("listitem").filter({ hasText: "고객 분류" })).toContainText("연결 확인 필요");
   await expect(fields.getByRole("list", { name: "분석 도구가 추가로 사용" }).getByRole("link", { name: "출고 채널" })).toHaveCount(1);
   await expect(fields.getByRole("link", { name: "출고일", exact: true })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "단계 설정", exact: true }).locator("details")).toHaveCount(0);
@@ -329,7 +330,126 @@ test("step inputs distinguish governed fields, verified table ports, and a stale
   await expect(earlier.getByRole("status")).toContainText("이전 확인 결과 · 재확인 필요");
   await expect(earlier.getByText("이전 결과를 사용하지 않음", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "상품별 출고표", exact: true })).toHaveCount(0);
-  await expect(fields).toContainText("연결 필요");
+  await expect(fields).toContainText("연결 확인 필요");
+});
+
+test("step field chips leave a 600-character instruction and existing date bindings independent", async ({page}) => {
+  await page.setViewportSize({ width: 320, height: 840 });
+  const metric = "cube://local/sales/net";
+  const date = "cube://local/sales/shipped_at";
+  const secondDate = "cube://local/sales/recorded_at";
+  const field = "cube://local/sales/category";
+  const method = { ...handoffMethods[0], roles: { weight: { kind: "measure", label: "출고량" },
+    when: { kind: "time_dimension", label: "날짜 기준" } },
+    data_inputs: { snapshot: { date_role: "when", label: "현재 조회", period_parameter: "day" } } };
+  const step = { ...handoffRecipe.steps[0], purpose: "검토합니다.", bindings: { weight: metric, when: date },
+    params: { day: { source: "period", expression: "today" }, option: 7 } };
+  const draft: Recipe = { ...handoffRecipe, name: "independent-step-fields", authoring: "natural", steps: [step] };
+  const checked: Recipe[] = [];
+  await page.route("**/api/methods", route => route.fulfill({ json: [method] }));
+  await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects: [
+    { ref: metric, kind: "measure", title: "출고중량", public: true },
+    { ref: date, kind: "time_dimension", title: "출고일", public: true },
+    { ref: secondDate, kind: "time_dimension", title: "등록일", public: true },
+    { ref: field, kind: "dimension", title: "분류", public: true },
+  ] } }));
+  await page.route("**/api/recipes/independent-step-fields/edit", route => route.fulfill({ json: draft }));
+  await page.route("**/api/recipes:compile", route => {
+    checked.push(route.request().postDataJSON().recipe as Recipe);
+    return route.fulfill({ json: { status: "valid", diagnostics: [], plan: { handoffs: [] } } });
+  });
+  await page.goto("recipes/independent-step-fields/edit");
+  await page.getByRole("button", { name: /^1단계 · 제품 순위/ }).click();
+  const text = page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true });
+  const body = "가".repeat(600);
+  await text.fill(body + "@분류");
+  await expect(page.getByRole("option", { name: /분류/ })).toBeVisible();
+  await text.press("Enter");
+  await expect(text).toHaveValue(body);
+  const fields = page.getByRole("region", { name: "이 단계에서 사용하는 데이터(Cube 지표·차원)", exact: true });
+  await expect(fields.getByRole("list", { name: "지시에서 @로 지정" }).getByRole("link", { name: "분류" })).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "조회 기준 및 날짜", exact: true })).toContainText("연결된 날짜 열 · 출고일");
+  await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
+  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([field]);
+  expect(checked.at(-1)?.steps[0]).toMatchObject({ purpose: body, bindings: step.bindings, params: step.params });
+  const remove = fields.getByRole("button", { name: "지시에서 분류 삭제" });
+  await remove.focus();
+  await remove.press("Enter");
+  await expect(fields.getByRole("link", { name: "분류" })).toHaveCount(0);
+  await expect(text).toHaveValue(body);
+  await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
+  await expect.poll(() => checked.at(-1)?.steps[0].field_refs).toEqual([]);
+  expect(checked.at(-1)?.steps[0]).toMatchObject({ purpose: body, bindings: step.bindings, params: step.params });
+  await fields.getByRole("combobox", { name: "연결할 입력" }).selectOption("when");
+  await fields.getByRole("combobox", { name: "Cube 필드 연결" }).selectOption(secondDate);
+  await expect(page.getByRole("region", { name: "조회 기준 및 날짜", exact: true })).toContainText("연결된 날짜 열 · 등록일");
+  await expect(page.getByRole("region", { name: "단계 설정", exact: true })).toContainText("입력이 바뀌었어요. 이 단계를 다시 확인해 주세요.");
+  await page.getByRole("button", { name: "실행 계획 확인", exact: true }).click();
+  await expect.poll(() => checked.at(-1)?.steps[0].bindings.when).toBe(secondDate);
+  expect(checked.at(-1)?.steps[0]).toMatchObject({ purpose: body, field_refs: [], bindings: { ...step.bindings, when: secondDate }, params: step.params });
+});
+
+test("query dates follow effective period settings and show explicit Python date fields once", async ({ page }) => {
+  const workDay = "cube://local/work/work_day";
+  const monthStart = "cube://local/work/month_start";
+  const period = (label: string, value?: string[], required = false) => ({ type: "date_range", label, default: value, required });
+  const first = { ...handoffMethods[0], parameters: {
+    tool: period("도구 기본 기간", ["2026-12-01", "2026-12-07"]),
+    fixed: period("정해진 기간", ["2026-12-01", "2026-12-07"]),
+    step: period("단계 지정 기간", ["2026-12-01", "2026-12-07"]),
+    chosen: period("직접 선택 기간", undefined, true),
+    required: period("미연결 기간", undefined, true),
+  }, data_inputs: { observations: { period_parameter: "tool", label: "도구 기본 기간" } } };
+  const second = { ...handoffMethods[1], parameters: {
+    current: period("이번 조회 기간", ["2026-12-01", "2026-12-07"]),
+    baseline: period("기준 조회 기간", ["2026-11-01", "2026-11-07"]),
+  }, roles: { work_day: { kind: "time_dimension" }, month_start: { kind: "time_dimension" } } };
+  const draft = { ...handoffRecipe, name: "date-settings", authoring: "natural", method_parameters: {
+    [first.name]: { fixed: { fixed: ["2026-12-08", "2026-12-14"] } },
+  }, inputs: { chosen: period("직접 선택 기간") }, steps: [
+    { ...handoffRecipe.steps[0], method: first.name, bindings: {}, params: {
+      step: ["2026-12-15", "2026-12-21"], chosen: { source: "input", name: "chosen" },
+    } },
+    { ...handoffRecipe.steps[1], method: second.name, bindings: { work_day: workDay, month_start: monthStart }, params: {} },
+  ] };
+  await page.route("**/api/methods", route => route.fulfill({ json: [first, second] }));
+  await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects: [
+    { ref: workDay, kind: "time_dimension", title: "작업일", public: true },
+    { ref: monthStart, kind: "time_dimension", title: "월 기준일", public: true },
+  ] } }));
+  await page.route("**/api/recipes/date-settings/edit", route => route.fulfill({ json: draft }));
+  await page.goto("recipes/date-settings/edit");
+  await page.getByRole("button", { name: /^1단계 · 제품 순위/ }).click();
+  const dates = page.getByRole("region", { name: "조회 기준 및 날짜", exact: true });
+  const criterion = (label: string) => dates.getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) });
+  await expect(criterion("도구 기본 기간")).toContainText("2026-12-01 – 2026-12-07");
+  await expect(criterion("정해진 기간")).toContainText("2026-12-08 – 2026-12-14");
+  await expect(criterion("단계 지정 기간")).toContainText("2026-12-15 – 2026-12-21");
+  await expect(criterion("직접 선택 기간")).toContainText("조회 기간 · 실행 시 선택");
+  await expect(criterion("미연결 기간")).toContainText("조회 기간 확인 필요");
+  await expect(dates.getByText("조회 기간 · 실행 시 선택", { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: /^2단계 · 품목 전체 비교/ }).click();
+  await expect(dates.getByText("연결된 날짜 열 · 작업일, 월 기준일", { exact: true })).toHaveCount(1);
+  await expect(criterion("이 단계에 연결된 날짜")).toContainText("작업일, 월 기준일");
+  await expect(criterion("이번 조회 기간")).not.toContainText("작업일");
+  await expect(criterion("기준 조회 기간")).not.toContainText("월 기준일");
+  await expect(dates).not.toContainText("날짜 기준 확인 필요");
+});
+
+test("a protected step still renders its chips when edit permission is refused", async ({ page }) => {
+  const draft = { ...handoffRecipe, name: "protected-fields", authoring: "natural",
+    steps: [{ ...handoffRecipe.steps[0], purpose: "품목을 확인합니다.", field_refs: [candidateMember] }] };
+  await page.route("**/api/methods", route => route.fulfill({ json: handoffMethods }));
+  await page.route("**/api/semantic/catalog", route => route.fulfill({ json: { objects: [
+    { ref: candidateMember, kind: "dimension", title: "품목", public: true },
+  ] } }));
+  await page.route("**/api/recipes/protected-fields", route => route.fulfill({ json: draft }));
+  await page.route("**/api/recipes/protected-fields/edit", route => route.fulfill({ status: 403, json: { error: "RECIPE_PERMISSION_REQUIRED" } }));
+  await page.goto("recipes/protected-fields");
+  await page.getByRole("button", { name: "Recipe 편집", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "이 단계는 볼 수 있어요. 수정하려면 팀의 편집 권한이 필요해요." })).toBeVisible();
+  await expect(page.getByRole("list", { name: "지시에서 @로 지정" }).getByRole("link", { name: "품목" })).toHaveCount(1);
+  await expect(page.getByRole("textbox", { name: "이 단계에서 할 일", exact: true })).toHaveCount(0);
 });
 
 test("canonical empty handoffs and the keyboard add control remain usable at 320px", async ({ page }, testInfo) => {

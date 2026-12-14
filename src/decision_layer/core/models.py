@@ -205,8 +205,9 @@ class _OptionalInputContract(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         data = handler(self)
-        if data.get("input_contract") is None:
-            data.pop("input_contract", None)
+        for name in ("input_contract", "date_role", "pair_input", "field_refs"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
 
@@ -244,6 +245,7 @@ class DataInput(_OptionalInputContract):
     require_complete: bool = False
     filters_parameter: str | None = None
     period_parameter: str | None = None
+    date_role: str | None = None   # scalar time binding used for the query's TimeScope
     period_role: Literal["current", "comparison"] = "current"
     time_granularity: Literal["day", "week", "month", "quarter", "year"] | None = None
     # The table's period must be whole Monday–Sunday weeks or whole calendar months (ADR-157).
@@ -257,6 +259,10 @@ class DataInput(_OptionalInputContract):
             raise ValueError("Declare distinct data column names")
         if len(set(self.column_args)) != len(self.column_args) or set(self.column_args) - set(names):
             raise ValueError("column_args must name distinct declared data columns")
+        if self.date_role is not None and (
+            not self.date_role.isidentifier() or self.date_role in {*names, self.entity, "time"}
+        ):
+            raise ValueError("The date role must be a separate, named semantic binding")
         if any(not n.isidentifier() for n in [*names, *([self.entity] if self.entity else []),
                                               *([self.period_parameter] if self.period_parameter else [])]):
             raise ValueError("Input and binding names must be Python identifiers")
@@ -275,6 +281,27 @@ class DataInput(_OptionalInputContract):
                set(role.accepted_kinds or []) - {"dimension", "measure"}
                for name, role in self.columns.items()):
             raise ValueError("Data columns must be governed measures or dimensions")
+        return self
+
+
+class BoundPairInput(BaseModel):
+    """Retrieve exact rows for recorded pairs using only named semantic roles."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    table: str
+    parameter: str
+    keys: tuple[str, str]
+    line_role: str
+    measure_role: str
+    date_lookup_role: str
+    date_lookup_format: Literal["yyyymmdd", "iso_date"] = "yyyymmdd"
+    omit_missing_second: bool = False
+    row_limit: int = Field(default=2000, ge=1, le=5000)
+
+    @model_validator(mode="after")
+    def distinct_roles(self):
+        roles = (*self.keys, self.line_role, self.measure_role, self.date_lookup_role)
+        if len(set(roles)) != len(roles) or any(not value.isidentifier() for value in (*roles, self.table, self.parameter)):
+            raise ValueError("Pair input needs distinct named field roles and named arguments")
         return self
 
 
@@ -354,12 +381,13 @@ class ResultOutput(BaseModel):
     columns: dict[str, list[str] | None] = Field(default_factory=dict)
 
 
-class MethodManifest(BaseModel):
+class MethodManifest(_OptionalInputContract):
     source_free: bool = False
     result_ports: dict[str, ResultPort] = Field(default_factory=dict)
     source_method: VersionedRefStr | None = None
     space: str | None = None
     data_inputs: dict[str, DataInput] = Field(default_factory=dict)
+    pair_input: BoundPairInput | None = None
     name: str                                      # "analysis.drilldown"
     version: str
     kind: Literal["query", "stats", "causal"]
@@ -393,6 +421,34 @@ class MethodManifest(BaseModel):
                 groups.setdefault(role.exclusive_group, []).append(role)
         if any(len(roles) < 2 or any(role.multiple or role.required for role in roles) for roles in groups.values()):
             raise ValueError("exclusive_group requires at least two optional scalar roles")
+        for table, spec in self.data_inputs.items():
+            if spec.date_role:
+                role = self.roles.get(spec.date_role)
+                if not role or role.kind != "time_dimension" or not role.required or role.multiple or role.accepted_kinds:
+                    raise ValueError(f"{table}: the date role needs one required time dimension")
+        if pair := self.pair_input:
+            table = self.data_inputs.get(pair.table)
+            parameter = self.parameters.get(pair.parameter)
+            if (len(self.data_inputs) != 1 or not table or not table.date_role or not table.period_parameter
+                    or table.entity or table.time_granularity or table.period_role != "current"
+                    or pair.date_lookup_role in table.columns or pair.date_lookup_role == table.date_role):
+                raise ValueError("Pair input needs one row table with an explicit date role and current period")
+            if (not parameter or parameter.type != "table" or not parameter.required or not parameter.result_port
+                    or parameter.source_policy and "step" not in parameter.source_policy.allowed):
+                raise ValueError("Pair input needs a required earlier result table port")
+            if parameter.input_contract and not set(pair.keys) <= parameter.input_contract.columns.keys():
+                raise ValueError("Declare both pair keys in the earlier result table")
+            if any(not role.required or role.multiple for role in table.columns.values()):
+                raise ValueError("Paired row columns must have required scalar fields")
+            expected = {name: "dimension" for name in (*pair.keys, pair.line_role)}
+            expected[pair.measure_role] = "measure"
+            for name, kind in expected.items():
+                role = table.columns.get(name)
+                if not role or role.kind != kind or not role.required or role.multiple or role.accepted_kinds:
+                    raise ValueError("Pair input needs required scalar key, row and measure roles")
+            lookup = self.roles.get(pair.date_lookup_role)
+            if not lookup or lookup.kind != "dimension" or lookup.data_type != "string" or not lookup.required or lookup.multiple:
+                raise ValueError("Pair date lookup needs one required string dimension")
         for name, role in self.roles.items():
             if role.accepted_kinds is not None and (not role.accepted_kinds or role.kind not in role.accepted_kinds):
                 raise ValueError("Accepted semantic kinds must include the role's primary kind")
@@ -465,19 +521,30 @@ class Limits(BaseModel):
     max_queries: int = 30
 
 
-class PlanStep(BaseModel):
+class PlanStep(_OptionalInputContract):
     id: str | None = None                          # lets later steps reference this one: $steps.<id>.…
     method: str                                    # "analysis.drilldown"
     method_version: str | None = None              # optional replay pin from a recorded Run
     # Intended question for this step, not evidence. In a Recipe it is also the instruction the AI
     # follows when it connects missing inputs; `@cube.member` names a field it must use (ADR-154).
-    purpose: str | None = Field(default=None, max_length=600)
+    purpose: str | None = Field(default=None, max_length=16_000)
+    field_refs: list[SemanticRefStr] | None = Field(default=None, max_length=80)
     purpose_context: Literal["procedure", "source_run"] | None = None
     uses: list[str] = Field(default_factory=list)  # Recipe steps: earlier steps whose results this one reads
     goal_ids: list[str] = Field(default_factory=list)
     exploration: bool = False
     bindings: dict[str, Any] = Field(default_factory=dict)  # refs, or $expressions in Recipes (checked at run)
     params: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _instruction(self):
+        from ..recipes.wiring import MENTION, authored_instruction
+        text = MENTION.sub("", authored_instruction(self.purpose))
+        if len(text) > 600:
+            raise ValueError("Step instructions may contain up to 600 text characters")
+        if self.field_refs is not None and len(self.field_refs) != len(set(self.field_refs)):
+            raise ValueError("Step field references must be distinct")
+        return self
 
 
 class MethodParameterPolicy(BaseModel):

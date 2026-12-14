@@ -9,7 +9,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, PanelRightOpen, Pencil } from "lucide-react";
 
-import { api, type MethodManifest, type Recipe, type SemanticObject } from "@/lib/api";
+import { ApiError, api, type MethodManifest, type Recipe, type SemanticObject } from "@/lib/api";
 import { RecipeRecentRuns, RecipeRunActions } from "@/features/recipes/recipe-run-card";
 import { AnswerPanel } from "@/features/recipes/recipe-periods";
 import { RecipeHistory } from "@/features/recipes/recipe-history";
@@ -92,7 +92,9 @@ function RecipeDetails({ name }: { name: string }) {
       setEditBase(latest);
       setEditRecipe(requestedVersion && recipe && recipe.version !== latest.version ? recipe : latest);
     } catch (cause) {
-      setEditError(cause instanceof Error ? cause.message : t("Could not open the Recipe editor."));
+      setEditError(cause instanceof ApiError && cause.status === 403
+        ? t("You can view this step. To change it, ask for team edit access.")
+        : cause instanceof Error ? cause.message : t("Could not open the Recipe editor."));
     } finally {
       setOpeningEditor(false);
     }

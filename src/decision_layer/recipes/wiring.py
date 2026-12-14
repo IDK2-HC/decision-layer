@@ -52,8 +52,12 @@ def short(ref: Any) -> str | None:
     return ".".join(parts[-2:]) if len(parts) >= 3 else None
 
 
+def step_mentions(step: PlanStep) -> list[str]:
+    return list(dict.fromkeys([*mentions(step.purpose), *(short(ref) for ref in step.field_refs or [])]))
+
+
 def recipe_mentions(recipe) -> set[str]:
-    return {key for step in recipe.steps for key in mentions(step.purpose)} if recipe else set()
+    return {key for step in recipe.steps for key in step_mentions(step)} if recipe else set()
 
 
 def references(value: Any, found: set[str], selections: dict[str, StepSelectionSource] | None = None,
@@ -387,7 +391,7 @@ def wiring_request(run, step: PlanStep, index: int, registry, inferred: dict[str
         "method_label": manifest.label or step.method,
         "method_description": manifest.description,
         "instruction": step.purpose,
-        "mentioned_fields": mentions(step.purpose),
+        "mentioned_fields": step_mentions(step),
         "fixed": {"bindings": step.bindings, "params": {**step.params, **fixed}},
         "open_inputs": {name: _input_spec(name, manifest) for name in open_inputs(step, manifest, fixed)},
         "tables": {table: {"columns": [*spec.measures, *spec.dimensions, *spec.columns],
@@ -481,11 +485,13 @@ def wire(run, request: dict[str, Any], saved: PlanStep, submitted: PlanStep, man
         _strings({**bindings, **params}, used)
         named = {short(value) for value in used}
         missing = [field for field in mentions(saved.purpose) if field not in named]
+        missing.extend(short(ref) for ref in saved.field_refs or [] if ref not in used)
         if missing:
             raise InvalidBinding(_("The instruction names {fields}. Use them in this step's inputs.",
                                    fields=", ".join(missing)), fields=missing)
     wired = PlanStep(id=saved.id, method=saved.method, method_version=manifest.version,
                      purpose=saved.purpose or submitted.purpose, purpose_context="procedure",
+                     field_refs=saved.field_refs,
                      uses=saved.uses, goal_ids=submitted.goal_ids, bindings=bindings, params=params)
     still_open = open_inputs(wired, manifest)
     if still_open:

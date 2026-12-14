@@ -108,6 +108,12 @@ producer, result port and current invocation before calling the consumer.
 Existing Method definitions omit unset contracts when serialized, preserving
 their manifest signatures and existing Recipe and Run snapshot fingerprints.
 
+Python input tables can bind their own scalar date field using `date_role`.
+That field controls the query time scope independently of a time bucket.
+Paired row retrieval can opt into named model, lookup and row roles and
+check that a verified earlier result is used in the same Recipe invocation.
+Existing date resolution and legacy registered pair inputs retain their paths.
+
 ## Read-only authoring checks
 
 A bundle check compiles proposed Methods and a pipeline in a request-local registry. It reads the caller-visible catalog and checks base versions. It creates no persistent draft, registration, execution or data query. Python preparation uses static source declarations before any approved registration check can import it.

@@ -34,8 +34,10 @@ these instructions into each SKILL.md. These instructions grant no permissions.
    Current dates must match the Run. Comparison dates must match the step's
    explicit comparison parameter; set period_role="comparison" for that query.
 2. Read status, validation, warnings and returned rows. The first response includes
-   up to 25 rows; use get_skill_query with next_offset to read more. A bounded
-   result does not establish that every group or observation was returned.
+   up to 25 rows. Use `get_skill_query` with the same Run, step and query
+   identifiers and the returned next_offset until the recorded pages end.
+   Verify recorded retrieval completeness before claiming a complete comparison.
+   Complete retrieval covers the recorded query only.
 3. Failed or interrupted queries remain recorded. Correct a request under a new
    query ID. Reusing an ID cannot change its request. Stop unsupported claims;
    never bypass refusal with generated Python, SQL or unregistered calculations.
@@ -52,6 +54,10 @@ these instructions into each SKILL.md. These instructions grant no permissions.
   population, including exclusions and range filters.
 - Do not start another step while a Skill is active. Completion resumes a waiting
   Recipe. After interruption, read get_run before continuing.
+- For a follow-up about an existing result, read that same Run with `get_run`.
+  Use its recorded step, query pages, versions, periods and filters. If rows
+  were truncated or the answer needs another scope, state the gap and ask before
+  executing a new query or a new Run.
 - Summarize only supported results and cite recorded evidence. Query success does
   not prove adherence to the analysis procedure, complete source data, suitable
   comparisons or causality. Follow the Result's interpretation and limitations.
