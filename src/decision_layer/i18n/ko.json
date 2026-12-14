@@ -675,5 +675,12 @@
   "Needs confirmation · The proposed steps are incomplete.": "확인 필요 · 제안한 분석 단계가 아직 정해지지 않았어요",
   "Which steps should the analysis include?": "어떤 단계로 분석할까요?",
   "Requested procedure source": "요청한 분석 절차 원문",
-  "The requested file is unavailable in this review copy.": "검토 사본에 요청하신 파일이 없어요."
+  "The requested file is unavailable in this review copy.": "검토 사본에 요청하신 파일이 없어요.",
+  "Complete retrieval of the declared dataset could not be verified.": "정해진 조회의 전체 자료를 확인하지 못했어요.",
+  "Completion requires the single complete declared dataset.": "정해진 조회를 한 번 완료하고 전체 자료를 확인해 주세요.",
+  "Include every observed key exactly once in {name}.": "{name}에 조회에서 확인한 항목을 빠짐없이 한 번씩 넣어 주세요.",
+  "The earlier Method does not declare the pair key columns.": "앞 단계의 결과에 두 항목을 연결할 열이 지정되지 않았어요.",
+  "This Skill already attempted its declared dataset.": "이 단계의 정해진 조회를 이미 시도했어요.",
+  "Use the complete declared dataset without additional filters.": "조건을 추가하지 않고 정해진 전체 범위로 조회해 주세요.",
+  "Use the field bound to each declared output key.": "결과의 각 항목은 그 항목에 연결된 필드를 사용해 주세요."
 }
