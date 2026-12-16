@@ -12,6 +12,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 EXPECTED_TOOLS = {
     "archive_method",
     "archive_recipe",
+    "check_authoring",
     "complete_run",
     "find_recipes",
     "finish_skill_step",
@@ -67,7 +68,7 @@ async def installed_session(api_url=None, token_file=None):
 
 async def verify_mcp():
     async with installed_session():
-        print("PASS: installed stdio initialization and all 20 standard tools.")
+        print(f"PASS: installed stdio initialization and all {len(EXPECTED_TOOLS)} standard tools.")
 
 
 if __name__ == "__main__":

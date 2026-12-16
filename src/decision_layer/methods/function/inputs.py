@@ -17,15 +17,25 @@ def check_whole_period(spec, period):
     first, last = (date.fromisoformat(str(day)) for day in period)
     if spec.whole_period == "week":
         if first.weekday() != 0 or last.weekday() != 6:
-            raise Refused(_("This tool compares Monday to Sunday. Choose a full week for the analysis."))
+            raise Refused(
+                _(
+                    "This tool compares Monday to Sunday. Choose a full week for the analysis."
+                )
+            )
     elif first.day != 1 or (last + timedelta(days=1)).day != 1:
-        raise Refused(_("This tool compares calendar months. Choose the first through the last day of the month."))
+        raise Refused(
+            _(
+                "This tool compares calendar months. Choose the first through the last day of the month."
+            )
+        )
 
 
 def bound_time_scope(ctx, spec, bindings, period):
     return TimeScope(
         dimension=bound_date(spec.date_role, bindings, ctx.catalog),
-        date_range=checked_range(period) if period is not None else ctx.scope.date_range,
+        date_range=checked_range(period)
+        if period is not None
+        else ctx.scope.date_range,
         granularity=spec.time_granularity,
     )
 
@@ -64,7 +74,11 @@ async def query_inputs(ctx, inputs, roles, bindings, params, *, catalog_dates=Fa
             time_granularity=spec.time_granularity,
             label=f"python:{name}",
             **({"catalog_time": True} if catalog_dates else {}),
-            **({"_bound_time": bound_time_scope(ctx, spec, bindings, period)} if spec.date_role else {}),
+            **(
+                {"_bound_time": bound_time_scope(ctx, spec, bindings, period)}
+                if spec.date_role
+                else {}
+            ),
         )
         rows[name] = data.records()
         retrieval_complete = bool(data.dataset.provenance) and all(
@@ -113,8 +127,15 @@ async def query_inputs(ctx, inputs, roles, bindings, params, *, catalog_dates=Fa
             + (["time"] if spec.time_granularity else []),
         }
         if spec.input_contract:
-            check_grain(spec.input_contract, resolved[name]["grain"], resolved[name]["grain_keys"],
-                        field=name, time_granularity=data.dataset.spec.time.granularity if data.dataset.spec.time else None)
+            check_grain(
+                spec.input_contract,
+                resolved[name]["grain"],
+                resolved[name]["grain_keys"],
+                field=name,
+                time_granularity=data.dataset.spec.time.granularity
+                if data.dataset.spec.time
+                else None,
+            )
         resolved[name]["column_args"] = {
             argument: (
                 [alias for alias, _ in data.roles.get(argument, [])]
