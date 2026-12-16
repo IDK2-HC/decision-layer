@@ -96,6 +96,7 @@ def instructions() -> str:
         _(SECTIONS["authoring_cube_gate"]),
         *([_(SECTIONS["recipe_authoring_approval"]), _(SECTIONS["recipe_authoring_qa"])] if RECIPES else []),
         _(SECTIONS["conclude"]),
+        _(SECTIONS["run_presentation"]),
         _(SECTIONS["attribution"]),
         rules,
         _(SECTIONS["method_selection"]),

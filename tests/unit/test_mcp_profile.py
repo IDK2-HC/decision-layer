@@ -30,6 +30,58 @@ def load(monkeypatch, **env):
     return importlib.reload(server)
 
 
+@pytest.mark.parametrize(
+    ("locale", "link", "details", "step_label"),
+    [
+        ("en", "Open Decision Layer Run", "Verification details", "Step 2"),
+        ("ko", "Decision Layer Run 열기", "검증 내역", "2단계"),
+    ],
+)
+def test_completed_run_has_localized_display_labels_and_evidence(
+    monkeypatch, locale, link, details, step_label
+):
+    from decision_layer.i18n import reset_locale, set_locale
+
+    monkeypatch.setenv("DL_WEB_URL", "https://demo.example/ui")
+    token = set_locale(locale)
+    try:
+        from decision_layer.mcp.presentation import _compact_run
+
+        def step(step_id, purpose):
+            return {
+                "step": {"id": step_id, "method": "internal.compare_sales", "purpose": purpose,
+                         "bindings": {}, "params": {}},
+                "result": {"status": "success", "provenance": {"queries": []}},
+            }
+
+        run = {
+            "id": "run_demo",
+            "status": "completed",
+            "caller": {},
+            "plan": {"recipe": "recipe://sales-review@1.0.0"},
+            "recipe_snapshot": {"title": "주간 매출 검토", "mode": "pipeline", "semantic_scope": {}},
+            "steps": [
+                step("step_1", "고객군별 매출 비교 @sales.net_amount"),
+                step("step_2", "internal.compare_sales"),
+            ],
+            "verified_checks": [{"code": "PERIOD_COMPLETE"}],
+            "unverified_or_missing": [{"code": "MISSING_DATA"}],
+        }
+        compact = _compact_run(run)
+        assert compact["recipe_title"] == "주간 매출 검토"
+        assert [entry["step_label"] for entry in compact["steps"]] == ["고객군별 매출 비교", step_label]
+        assert compact["steps"][0]["method"] == "internal.compare_sales"
+        assert compact["unverified_or_missing"] == run["unverified_or_missing"]
+        assert compact["presentation"]["run_link"] == f"[{link}](https://demo.example/ui/runs/run_demo)"
+        evidence = compact["presentation"]["verification_details"]
+        assert evidence.startswith(f"<details>\n<summary>{details}</summary>")
+        assert evidence.endswith("</details>")
+        assert "MISSING_DATA" not in evidence
+        assert "presentation" not in _compact_run({**run, "status": "open"})
+    finally:
+        reset_locale(token)
+
+
 def test_default_tools_are_the_core_workflow(monkeypatch):
     s = load(monkeypatch)
 
@@ -63,7 +115,8 @@ def test_mcp_authoring_workflow_and_tool_descriptions(monkeypatch, locale):
             tools = {tool.name: tool.description for tool in asyncio.run(s.mcp.list_tools())}
             assert s.LOCALE == locale
             assert instructions == s.INSTRUCTIONS
-            sections = ("proceed", "authoring_choice", "authoring_cube_gate", "recipe_authoring_approval", "recipe_authoring_qa")
+            sections = ("proceed", "authoring_choice", "authoring_cube_gate", "recipe_authoring_approval",
+                        "recipe_authoring_qa", "run_presentation")
             descriptions = ("save_method", "save_recipe", "preview_recipe")
             translated = catalog("ko")
             for name in sections:

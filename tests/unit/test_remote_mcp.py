@@ -218,6 +218,7 @@ async def test_draft_trial_passes_declared_table_and_matches_saved_pipeline(
             assert result["draft_trial"] and result["status"] == "completed", result.get("error")
             trial = await _trial_tool(client, "get_run", run_id=result["run_id"])
             assert len(trial["steps"]) == 2 and trial["verified_checks"] and not trial["unverified_or_missing"]
+            assert "presentation" not in trial
             producer_step, consumer_step = trial["steps"]
             rows = producer_step["result"]["primary"]["data"]
             assert rows

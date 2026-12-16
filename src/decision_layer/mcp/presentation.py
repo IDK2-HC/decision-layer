@@ -1,6 +1,7 @@
 """Bounded MCP views of stored evidence; never mutate or re-query the original."""
 
 from __future__ import annotations
+import re
 from copy import deepcopy
 from typing import Any
 
@@ -8,7 +9,36 @@ from ..core.models import Run
 from ..env import env
 from ..i18n import _
 from ..recipes.trial import trial_passed
+from ..recipes.wiring import authored_instruction
 from ..runs.inventory_gate import INVENTORY_VALIDATOR
+
+
+_DISPLAY_REFERENCE = re.compile(
+    r"\[\[[^\]\n]+\]\]|\b(?:cube|recipe|method|run)://[^\s<>]+"
+    r"|(?<![\w.])@?[A-Za-z_][\w-]*\.[A-Za-z_][\w.-]*(?:@[\w.-]+)?"
+    r"|\b(?:run|step)_[\w-]+\b",
+    re.ASCII,
+)
+_INTERNAL_LABEL = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[_-][A-Za-z0-9]+)+(?:@[\w.-]+)?")
+
+
+def _display_label(text: str | None) -> str:
+    label = " ".join(_DISPLAY_REFERENCE.sub("", text or "").split()).strip(" `*_-–—:.,")
+    if not label or _INTERNAL_LABEL.fullmatch(label):
+        return ""
+    return label if len(label) <= 100 else label[:99].rstrip() + "…"
+
+
+def _run_presentation(out: dict) -> dict[str, str]:
+    verified = _("Verified checks: {count}", count=len(out["verified_checks"]))
+    attention = _("Checks requiring attention: {count}", count=len(out["unverified_or_missing"]))
+    return {
+        "run_link": f'[{_("Open Decision Layer Run")}]({out["run_url"]})',
+        "verification_details": (
+            f'<details>\n<summary>{_("Verification details")}</summary>\n\n'
+            f"- {verified}\n- {attention}\n\n</details>"
+        ),
+    }
 
 
 def _running(run_id: str, running: Any) -> dict:
@@ -178,6 +208,8 @@ def _compact_run(run: dict) -> dict:
         "preview": run.get("preview", False),
         "draft_trial": run.get("draft_trial", False),
         "recipe": run["plan"].get("recipe"),
+        "recipe_title": _display_label(recipe.get("title")) or _display_label(run.get("title"))
+        or _("Analysis procedure"),
         "run_url": env("DL_WEB_URL", "http://localhost:3000").rstrip("/")
         + "/runs/"
         + run["id"],
@@ -209,6 +241,9 @@ def _compact_run(run: dict) -> dict:
         "steps": [
             {
                 "id": s["step"].get("id"),
+                "step_label": _display_label(authored_instruction(s["step"].get("purpose")))
+                or _display_label((s["result"].get("primary") or {}).get("title"))
+                or _("Step {number}", number=index),
                 "purpose": s["step"].get("purpose"),
                 "purpose_context": s["step"].get("purpose_context")
                 or ("source_run" if recipe.get("origin_runs") else "procedure"),
@@ -226,9 +261,11 @@ def _compact_run(run: dict) -> dict:
                 if s.get("skill")
                 else _compact_result(s["result"]),
             }
-            for s in run["steps"]
+            for index, s in enumerate(run["steps"], 1)
         ],
     }
+    if out["status"] == "completed" and not out["draft_trial"]:
+        out["presentation"] = _run_presentation(out)
     for step in out["steps"]:
         if step.get("skill"):
             step.pop("requested_step", None)

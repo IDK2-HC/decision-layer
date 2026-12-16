@@ -1,4 +1,10 @@
 {
+  "Analysis procedure": "분석 절차",
+  "Open Decision Layer Run": "Decision Layer Run 열기",
+  "Verification details": "검증 내역",
+  "Verified checks: {count}": "검증 통과 {count}건",
+  "Checks requiring attention: {count}": "확인이 필요한 항목 {count}건",
+  "For a completed analysis, start the visible answer with presentation.run_link. Use recipe_title and step_label for headings, and use business names in the user's language. Keep Recipe and Method identifiers, step IDs, Cube references, and validator codes in tool calls and evidence. Put the recorded results and material limitations in the body. End with the collapsible presentation.verification_details and include useful reasons from unverified_or_missing without referring to internal codes. Use the existing draft trial format and its final save question for a draft trial.": "완료된 분석 답변의 맨 위에 presentation.run_link를 표시하세요. 제목에는 recipe_title과 step_label을 사용하고 사용자 언어의 업무 명칭을 쓰세요. Recipe와 Method 식별자, 단계 ID, Cube 참조 및 검증 코드는 도구 호출과 근거 기록에서 사용하세요. 본문에는 기록된 결과와 중요한 한계를 담으세요. 맨 아래에 접을 수 있는 presentation.verification_details를 표시하고 unverified_or_missing의 필요한 사유를 업무 용어로 설명하세요. 초안 시험은 기존 형식을 따라 마지막에 저장 여부를 물으세요.",
   "A retrieved row is outside its pair or period, or repeats an earlier row key.": "조회 행이 요청한 조합이나 기간에 속하지 않거나 같은 행이 반복됩니다.",
   "A selected field is unavailable.": "선택한 데이터에 접근할 수 없습니다.",
   "Choose a governed date field for this input.": "이 입력에 사용할 공개 날짜 기준을 선택하세요.",

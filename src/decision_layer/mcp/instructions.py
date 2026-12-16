@@ -36,6 +36,14 @@ SECTIONS = {
     'routing': 'Before choosing a Recipe, use find_recipes with the original question and known goals. Inspect the matching Recipe with get_recipe. If none fits, use registered Methods, including analysis.metric_lookup for plain lookups. Record every requested part as a goal, including unsupported parts. Complete one outcome per goal and link supported outcomes to evidence.',
     'periods': "Periods: omission is unresolved, not all data. Use an explicit date range from the request or conversation, a relative period rule, or period={mode: 'all'} when appropriate and permitted. If Run.needs_input is present, resolve it with set_run_scope before calling another Method. You may propose a period; ask the user when their intent is unclear. Never invent a date range silently or treat source labels as user approval. Server policy cannot be overridden.",
     'conclude': 'Complete each analysis with complete_run and a structured conclusion. A Run remains open until an answer and findings linked to recorded steps are saved. Do not leave the final answer only in the chat.',
+    'run_presentation': (
+        "For a completed analysis, start the visible answer with presentation.run_link. "
+        "Use recipe_title and step_label for headings, and use business names in the user's language. "
+        "Keep Recipe and Method identifiers, step IDs, Cube references, and validator codes in tool calls and evidence. "
+        "Put the recorded results and material limitations in the body. End with the collapsible "
+        "presentation.verification_details and include useful reasons from unverified_or_missing without referring to internal codes. "
+        "Use the existing draft trial format and its final save question for a draft trial."
+    ),
     'attribution': 'If your host explicitly supplies the model provider, model ID or revision, pass the known values in author on start, step and completion calls. Omit unknown values; never infer a model from the client product or claim a version from memory. Client/model attribution is informational, not an authenticated identity.',
     'intro': 'Decision Layer runs registered analysis Methods on top of the connected semantic layer.',
     'proceed': (
