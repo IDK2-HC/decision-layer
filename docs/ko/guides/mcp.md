@@ -1,6 +1,6 @@
 # AI 도구 연결
 
-Decision Layer는 MCP 도구 20개를 제공합니다.
+Decision Layer는 MCP 도구 21개를 제공합니다.
 
 **공유 서버**는 HTTPS `/mcp` 주소에 OAuth로 연결합니다.
 

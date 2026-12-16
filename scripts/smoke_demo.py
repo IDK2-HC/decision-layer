@@ -14,7 +14,7 @@ import time
 
 import httpx
 
-from smoke_mcp import installed_session, payload
+from smoke_mcp import EXPECTED_TOOLS, installed_session, payload
 
 TUTORIAL = "complete-journey-campaign-review"
 MODEL = "cube://journey/campaign_household_outcomes/"
@@ -388,7 +388,10 @@ async def verify_demo(base, root, reference):
         async with installed_session(
             base, root / ".decision-layer/mcp-token"
         ) as client:
-            print("PASS: installed MCP exposes exactly 20 standard tools.", flush=True)
+            print(
+                f"PASS: installed MCP exposes exactly {len(EXPECTED_TOOLS)} standard tools.",
+                flush=True,
+            )
             completed = await verify_tutorial(client, api, reference)
             tutorial_snapshot = fetch_run(api, completed["run_id"])
             print(

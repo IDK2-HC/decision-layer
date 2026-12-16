@@ -53,7 +53,7 @@ Windows에서는 [Docker Desktop의 WSL 2 엔진](https://docs.docker.com/deskto
 
 ## AI Agent 연결하기
 
-Claude Code, Codex 등 MCP 클라이언트로 분석을 요청할 수 있습니다. Decision Layer는 MCP 도구 20개를 제공합니다. 모델 연결과 사용 권한은 AI 클라이언트에서 설정합니다.
+Claude Code, Codex 등 MCP 클라이언트로 분석을 요청할 수 있습니다. Decision Layer는 MCP 도구 21개를 제공합니다. 모델 연결과 사용 권한은 AI 클라이언트에서 설정합니다.
 
 데모를 켜 둔 채 새 터미널에서 **설치에 사용한 가상환경**을 활성화하세요. 아래 두 변수에 데모가 출력한 값을 사용합니다. `DL_LOCAL_MCP_TOKEN_FILE`에는 토큰 파일의 경로를 넣습니다.
 

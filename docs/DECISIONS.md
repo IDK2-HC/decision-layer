@@ -78,7 +78,7 @@ query scope, grain and isolation.
 
 The old public Python registration SDK is retired. Internal query and storage
 models and recorded Method versions are preserved. The MCP interface exposes
-the 20 standard tools. Shared Web services and stored evidence remain available.
+the 21 standard tools. Shared Web services and stored evidence remain available.
 
 ## ADR-176 — Required inventory coverage checks are scoped to a target
 

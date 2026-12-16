@@ -1,6 +1,6 @@
 # Connect AI tools
 
-Decision Layer exposes 20 MCP tools.
+Decision Layer exposes 21 MCP tools.
 
 For a **shared deployment**, connect to its HTTPS `/mcp` URL with OAuth:
 

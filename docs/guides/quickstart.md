@@ -14,6 +14,8 @@ pip install decision-layer
 decision-layer demo
 ```
 
+For Korean server and MCP messages, start with `DL_LOCALE=ko decision-layer demo`.
+
 The demo downloads the Complete Journey source data, loads it into PostgreSQL, and starts Cube and the isolated Python worker. The terminal prints the local Web URL and MCP connection details. The initial startup prepares the tutorial and leaves the Run list empty.
 
 ## Run the campaign tutorial

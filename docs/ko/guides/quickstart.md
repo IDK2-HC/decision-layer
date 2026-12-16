@@ -14,6 +14,8 @@ pip install decision-layer
 decision-layer demo
 ```
 
+서버와 MCP 메시지를 한국어로 표시하려면 `DL_LOCALE=ko decision-layer demo`로 시작하세요.
+
 Complete Journey를 내려받아 PostgreSQL에 적재하고 Cube와 Python 격리 워커를 기동합니다. 터미널에 로컬 Web 주소와 MCP 연결 방법이 표시됩니다. 처음 시작하면 튜토리얼 Recipe가 준비되고 분석 기록은 비어 있습니다.
 
 ## 캠페인 튜토리얼 실행하기
