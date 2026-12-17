@@ -40,6 +40,8 @@ python -m pip install decision-layer
 decision-layer demo
 ```
 
+데모 시작 안내와 MCP 메시지는 기본으로 한국어를 사용합니다. 영어로 전환하려면 `DL_LOCALE=en decision-layer demo`로 시작하고 MCP 클라이언트 설정에도 `DL_LOCALE=en`을 넣으세요.
+
 Windows에서는 [Docker Desktop의 WSL 2 엔진](https://docs.docker.com/desktop/features/wsl/)을 사용하세요. Linux 배포판의 WSL 통합을 켜고, 해당 배포판 터미널에서 Linux용 Python과 Docker Unix 소켓으로 위 명령을 실행합니다.
 
 데모는 Complete Journey를 PostgreSQL에 적재하고 Cube, Web 콘솔과 격리된 Python 워커를 시작합니다. 4단계 튜토리얼도 자동으로 등록합니다. 첫 기동에는 이미지와 데이터 다운로드 시간이 필요합니다.
@@ -160,7 +162,7 @@ def analyze(data):
 
 ## 현재 지원 범위
 
-**알파 버전입니다.** 현재 연결하는 시멘틱 공급자는 **Cube REST API**입니다. 패키지에는 Web, MCP 어댑터와 예제 자산이 포함됩니다. 로컬 Docker 데모에 Python 격리 워커가 기본으로 포함됩니다. 공유 서비스에서는 애플리케이션 인증, 사용자 식별과 실행 격리를 별도로 구성해야 합니다.
+현재 연결하는 시멘틱 공급자는 **Cube REST API**입니다. 패키지에는 Web, MCP 어댑터와 예제 자산이 포함됩니다. 로컬 Docker 데모에 Python 격리 워커가 기본으로 포함됩니다. 공유 서비스에서는 애플리케이션 인증, 사용자 식별과 실행 격리를 별도로 구성해야 합니다.
 
 각 Run에서 실제 쿼리, 결과와 분석의 제약을 확인할 수 있습니다. [실행 기록과 근거](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/guides/runs.md) · [아키텍처와 권한 경계](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ko/ARCHITECTURE.md)
 

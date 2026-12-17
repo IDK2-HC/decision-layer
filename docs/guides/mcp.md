@@ -116,7 +116,7 @@ If you change the demo port or project, copy the launcher’s updated values.
 |---|---|
 | `DL_API_URL` | Local Decision Layer origin for the stdio client |
 | `DL_LOCAL_MCP_TOKEN_FILE` | Private token file created by the demo launcher |
-| `DL_LOCALE` | Server message language. Use `ko` for Korean |
+| `DL_LOCALE` | Server and MCP message language. Default: `ko`. Use `en` for English |
 
 ## Troubleshoot
 

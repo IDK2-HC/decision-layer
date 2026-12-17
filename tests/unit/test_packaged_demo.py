@@ -82,9 +82,14 @@ def test_normal_directory_aliases_use_one_sample_root(tmp_path):
     assert runtime.compose_file(project.root).is_file()
 
 
-def test_demo_environment_excludes_real_source_credentials_and_project(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize(("locale", "expected"), [(None, "ko"), ("en", "en")])
+def test_demo_environment_preserves_locale_but_excludes_source_credentials(
+    monkeypatch, tmp_path, locale, expected
 ):
+    monkeypatch.delenv("DL_LOCALE", raising=False)
+    monkeypatch.delenv("ANALYTICA_LOCALE", raising=False)
+    if locale:
+        monkeypatch.setenv("DL_LOCALE", locale)
     for key in (
         "CUBE_API_SECRET",
         "CUBE_API_URL",
@@ -112,6 +117,7 @@ def test_demo_environment_excludes_real_source_credentials_and_project(
     assert environment["DL_DEMO_ROOT"] == str(tmp_path)
     assert environment["DL_DEMO_INSTANCE"] == "journey"
     assert environment["DL_DEMO_WEB_PORT"] == "8420"
+    assert environment["DL_DEMO_LOCALE"] == expected
     assert not any(
         value == "real-company-configuration" for value in environment.values()
     )

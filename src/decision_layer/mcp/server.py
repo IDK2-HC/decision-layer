@@ -45,11 +45,10 @@ from .presentation import (
 )
 
 from ..env import env
-from ..i18n import _, get_locale, negotiate, set_locale
+from ..i18n import _, configured_locale, get_locale, reset_locale, set_locale, using_locale
 
-# the MCP server speaks one language per process: DL_LOCALE (e.g. ko), default en
-LOCALE = negotiate(env("DL_LOCALE"))
-set_locale(LOCALE)
+LOCALE = configured_locale()
+_registration_locale = set_locale(LOCALE)
 
 from .instructions import DOCS, SECTIONS
 
@@ -68,6 +67,11 @@ def allowed(method: str) -> bool:
 
 
 def instructions() -> str:
+    with using_locale(LOCALE):
+        return _instructions()
+
+
+def _instructions() -> str:
     rules = (
         _(SECTIONS["rules"])
         + "\n"
@@ -759,13 +763,16 @@ def main() -> None:
     if env("DL_LOCAL_MCP_TOKEN_FILE"):
         run_stdio(INSTRUCTIONS)
     else:
-        mcp.run("stdio")  # Tool discovery before a local Agent connection is set up.
+        with using_locale(LOCALE):
+            mcp.run("stdio")  # Tool discovery before a local Agent connection is set up.
 
 
 if not RECIPES:
     for tool in ("get_recipe", "save_recipe", "preview_recipe", "archive_recipe"):
         mcp.remove_tool(tool)
 
+
+reset_locale(_registration_locale)
 
 if __name__ == "__main__":
     main()

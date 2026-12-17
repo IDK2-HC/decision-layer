@@ -44,10 +44,7 @@ def payload(result, *, allow_error=False):
 
 @asynccontextmanager
 async def installed_session(api_url=None, token_file=None):
-    environment = {
-        "DL_LOCALE": "en",
-        "DL_MCP_RECIPES": "on",
-    }
+    environment = {"DL_MCP_RECIPES": "on"}
     if api_url:
         environment.update(DL_API_URL=api_url, DL_WEB_URL=f"{api_url}/ui")
     if token_file:
@@ -60,7 +57,9 @@ async def installed_session(api_url=None, token_file=None):
         stdio_client(server) as (read, write),
         ClientSession(read, write) as client,
     ):
-        await client.initialize()
+        initialized = await client.initialize()
+        assert "맨 위에 presentation.run_link" in initialized.instructions
+        assert "맨 아래에 접을 수 있는 presentation.verification_details" in initialized.instructions
         names = {tool.name for tool in (await client.list_tools()).tools}
         assert names == EXPECTED_TOOLS, (names - EXPECTED_TOOLS, EXPECTED_TOOLS - names)
         yield client

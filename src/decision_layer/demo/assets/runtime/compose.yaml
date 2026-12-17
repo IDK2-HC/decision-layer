@@ -57,7 +57,7 @@ services:
       DL_ISOLATION_SOCKET: /run/dl-isolation/worker.sock
       DL_LOCAL_MCP_TOKEN_FILE: /project/.decision-layer/mcp-token
       DL_WEB_URL: "http://127.0.0.1:${DL_DEMO_WEB_PORT:-8000}/ui"
-      DL_LOCALE: "${DL_DEMO_LOCALE:-en}"
+      DL_LOCALE: "${DL_DEMO_LOCALE:-ko}"
       CUBE_API_URL: http://cube:4000/cubejs-api/v1
       CUBE_INSTANCE: "${DL_DEMO_INSTANCE:?}"
       CUBE_AUTH_METHOD: api_secret

@@ -85,20 +85,26 @@ def test_translate_and_negotiate():
     assert token
 
 
-def test_api_speaks_the_requested_language(cube_meta):
+def test_api_defaults_to_korean_and_speaks_the_requested_language(cube_meta, monkeypatch):
+    monkeypatch.delenv("DL_LOCALE", raising=False)
+    monkeypatch.delenv("ANALYTICA_LOCALE", raising=False)
     s = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="s", cube_service_groups=("ecommerce",),
                  database_url="memory", allow_service_credentials=True)
     c = AgentTestClient(create_app(s, FakeProvider(cube_meta)))
-    en = c.get("/runs/run_x").json()["error"]["message"]
-    ko = c.get("/runs/run_x", headers={"Accept-Language": "ko"}).json()["error"]["message"]
-    assert (en, ko) == ("Run not found: run_x", "실행 기록이 없습니다: run_x")
+    en = c.get("/runs/run_x", headers={"Accept-Language": "en"})
+    ko = c.get("/runs/run_x")
+    assert (en.headers["Content-Language"], ko.headers["Content-Language"]) == ("en", "ko")
+    assert en.json()["error"]["message"] == "Run not found: run_x"
+    assert ko.json()["error"]["message"] == "실행 기록이 없습니다: run_x"
     name = "stats.regression_adjustment"
-    assert HANGUL.search(c.get(f"/methods/{name}", headers={"Accept-Language": "ko"}).json()["description"])
-    assert not HANGUL.search(c.get(f"/methods/{name}").json()["description"])
+    assert HANGUL.search(c.get(f"/methods/{name}").json()["description"])
+    assert not HANGUL.search(c.get(f"/methods/{name}", headers={"Accept-Language": "en"}).json()["description"])
     # A refused execution still uses the request locale before a source query.
     r = c.post(f"/methods/{name}:run", headers={"Accept-Language": "ko"},
                json={"bindings": {}, "scope": {"date_range": list(Q3)}}).json()
     assert HANGUL.search(r["error"]["message"])
+    monkeypatch.setenv("DL_LOCALE", "en")
+    assert Settings().locale == "en"
 
 
 def test_run_runtime_messages_cannot_bypass_translation():

@@ -18,6 +18,8 @@ from tempfile import TemporaryDirectory
 
 from packaging.requirements import Requirement
 
+from ..i18n import configured_locale
+
 
 TOKEN_PATH = ".decision-layer/mcp-token"
 _STATE = ".decision-layer/runtime"
@@ -218,7 +220,7 @@ class ContainerRuntime:
             DL_DEMO_GID=str(gid),
             DL_DEMO_WEB_PORT=str(self.web_port),
             DL_DEMO_INSTANCE=instance,
-            DL_DEMO_LOCALE=os.environ.get("DL_LOCALE", "en"),
+            DL_DEMO_LOCALE=configured_locale(),
         )
 
     def pin_worker(self) -> None:
@@ -240,6 +242,7 @@ class ContainerRuntime:
             "env",
             f"DL_API_URL=http://127.0.0.1:{self.web_port}",
             f"DL_LOCAL_MCP_TOKEN_FILE={token}",
+            f"DL_LOCALE={configured_locale()}",
             str(Path(sys.executable).parent / "decision-layer-mcp"),
         ]
         return shlex.join(env)

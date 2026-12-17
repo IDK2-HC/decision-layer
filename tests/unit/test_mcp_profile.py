@@ -83,6 +83,10 @@ def test_completed_run_has_localized_display_labels_and_evidence(
 
 
 def test_default_tools_are_the_core_workflow(monkeypatch):
+    from decision_layer.i18n import catalog
+
+    monkeypatch.delenv("DL_LOCALE", raising=False)
+    monkeypatch.delenv("ANALYTICA_LOCALE", raising=False)
     s = load(monkeypatch)
 
     names = {t.name for t in asyncio.run(s.mcp.list_tools())}
@@ -94,9 +98,10 @@ def test_default_tools_are_the_core_workflow(monkeypatch):
     }
     assert not hasattr(s, "report_analysis_blocked")
     assert not hasattr(s, "review_run_conclusion")
-    assert "list_methods" in s.INSTRUCTIONS and "simple arithmetic" in s.INSTRUCTIONS    # relaxed by default (ADR-032)
-    assert "verbatim" in s.INSTRUCTIONS and "Do not shorten" in s.INSTRUCTIONS
-    assert "copyable request" in s.INSTRUCTIONS and "separate explicit approval" in s.INSTRUCTIONS
+    assert s.LOCALE == "ko"
+    assert "list_methods" in s.INSTRUCTIONS
+    for section in ("numbers_relaxed", "record_question", "authoring_cube_gate", "recipe_authoring_approval"):
+        assert catalog("ko")[s.SECTIONS[section]] in s.INSTRUCTIONS
     step = next(t for t in asyncio.run(s.mcp.list_tools()) if t.name == "run_step")
     assert {"run_id", "method", "purpose"} <= set(step.input_schema["required"])
     assert "bindings" not in step.input_schema["required"]
@@ -323,7 +328,7 @@ async def test_draft_preview_rejects_disallowed_profile_without_dispatch(monkeyp
 
 
 def test_strict_rule(monkeypatch):
-    s = load(monkeypatch, DL_MCP_RULES="strict")
+    s = load(monkeypatch, DL_MCP_RULES="strict", DL_LOCALE="en")
     assert "simple arithmetic" not in s.INSTRUCTIONS and "Never compute" in s.INSTRUCTIONS
     monkeypatch.delenv("DL_MCP_RULES")
     importlib.reload(s)
@@ -447,7 +452,7 @@ def test_conclusion_and_known_model_are_forwarded_without_guessing(monkeypatch):
 
 def test_restricted_profile(monkeypatch):
     s = load(monkeypatch, DL_MCP_METHODS="query.drilldown,query.trend", DL_MCP_RECIPES="off",
-             DL_MCP_RULES="relaxed")
+             DL_MCP_RULES="relaxed", DL_LOCALE="en")
     names = {t.name for t in asyncio.run(s.mcp.list_tools())}
     assert "start_run" not in names and "list_recipes" not in names and "run_method" not in names
     assert {"start_analysis", "run_step"} <= names

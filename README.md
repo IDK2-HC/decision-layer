@@ -40,6 +40,8 @@ python -m pip install decision-layer
 decision-layer demo
 ```
 
+Demo startup and MCP messages default to Korean. Use `DL_LOCALE=en decision-layer demo` for English and set `DL_LOCALE=en` in the MCP client configuration.
+
 On Windows, use [Docker Desktop with the WSL 2 engine](https://docs.docker.com/desktop/features/wsl/). Enable WSL integration for your Linux distribution, then run these commands in that distribution's terminal with its Python and Docker Unix socket.
 
 The demo loads Complete Journey into PostgreSQL, starts Cube, the Web console and an isolated Python worker, and registers the four-stage tutorial. The first startup downloads container images and sample data, so allow several minutes.
@@ -160,7 +162,7 @@ Ask the connected agent to show you the two files and submit the reviewed source
 
 ## Current scope
 
-**Alpha.** The current semantic provider is **Cube REST API**. The package includes Web, the MCP adapter and the sample assets. The local Docker demo includes an isolated Python worker. Shared deployments require their own application authentication, user identity and execution isolation settings.
+The current semantic provider is **Cube REST API**. The package includes Web, the MCP adapter and the sample assets. The local Docker demo includes an isolated Python worker. Shared deployments require their own application authentication, user identity and execution isolation settings.
 
 Inspect actual queries, results and limitations in each Run. [Run evidence](https://github.com/IDK2-HC/decision-layer/blob/main/docs/guides/runs.md) · [Architecture and access](https://github.com/IDK2-HC/decision-layer/blob/main/docs/ARCHITECTURE.md)
 

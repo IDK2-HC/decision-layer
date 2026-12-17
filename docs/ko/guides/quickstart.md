@@ -10,11 +10,11 @@ description: 내장 샘플을 시작하고 AI Agent에서 실행합니다.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install decision-layer
+python -m pip install decision-layer
 decision-layer demo
 ```
 
-서버와 MCP 메시지를 한국어로 표시하려면 `DL_LOCALE=ko decision-layer demo`로 시작하세요.
+데모 시작 안내와 서버·MCP 메시지는 기본으로 한국어를 사용합니다. 영어로 전환하려면 `DL_LOCALE=en decision-layer demo`로 시작하고 MCP 클라이언트 설정에도 `DL_LOCALE=en`을 넣으세요. 웹 화면의 언어는 화면에서 선택할 수 있습니다.
 
 Complete Journey를 내려받아 PostgreSQL에 적재하고 Cube와 Python 격리 워커를 기동합니다. 터미널에 로컬 Web 주소와 MCP 연결 방법이 표시됩니다. 처음 시작하면 튜토리얼 Recipe가 준비되고 분석 기록은 비어 있습니다.
 

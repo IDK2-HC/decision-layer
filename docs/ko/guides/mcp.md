@@ -108,7 +108,7 @@ AI가 Method와 데이터를 선택하고, Decision Layer가 조회와 계산을
 |---|---|
 | `DL_API_URL` | stdio 클라이언트가 연결할 로컬 Decision Layer 주소 |
 | `DL_LOCAL_MCP_TOKEN_FILE` | 데모 시작 시 생성한 접속 토큰 파일 |
-| `DL_LOCALE` | 서버 메시지 언어. 한국어는 `ko` |
+| `DL_LOCALE` | 서버·MCP 메시지 언어. 기본값 `ko`, 영어는 `en` |
 
 ## 연결되지 않을 때
 

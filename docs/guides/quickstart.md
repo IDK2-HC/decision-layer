@@ -10,11 +10,11 @@ You need **Python 3.11+** and a running **Docker Engine with Compose v2**. In an
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install decision-layer
+python -m pip install decision-layer
 decision-layer demo
 ```
 
-For Korean server and MCP messages, start with `DL_LOCALE=ko decision-layer demo`.
+The demo startup, server, and MCP messages default to Korean. To use English, start with `DL_LOCALE=en decision-layer demo` and set `DL_LOCALE=en` in the MCP client configuration. The Web console has its own language selector.
 
 The demo downloads the Complete Journey source data, loads it into PostgreSQL, and starts Cube and the isolated Python worker. The terminal prints the local Web URL and MCP connection details. The initial startup prepares the tutorial and leaves the Run list empty.
 

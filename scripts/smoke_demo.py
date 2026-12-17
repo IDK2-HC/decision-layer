@@ -393,6 +393,10 @@ async def verify_demo(base, root, reference):
                 flush=True,
             )
             completed = await verify_tutorial(client, api, reference)
+            presentation = completed["presentation"]
+            assert presentation["run_link"] == f"[Decision Layer Run 열기]({completed['run_url']})"
+            assert presentation["verification_details"].startswith("<details>\n<summary>검증 내역</summary>\n")
+            print("PASS: completed MCP Run presents its Korean link and verification details by default.", flush=True)
             tutorial_snapshot = fetch_run(api, completed["run_id"])
             print(
                 "PASS: campaign 8 tutorial, independent SQL cohort comparison, two handoffs, three recorded queries, n=2008, adjusted association +32.465795.",
@@ -469,6 +473,7 @@ def main():
                 cwd=root,
                 stdout=log,
                 stderr=subprocess.STDOUT,
+                env={key: value for key, value in os.environ.items() if key not in {"DL_LOCALE", "ANALYTICA_LOCALE"}},
                 start_new_session=True,
             )
         try:

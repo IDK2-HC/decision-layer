@@ -76,13 +76,15 @@ def main(argv=None):
     try:
         if args.command == "demo":
             from .demo.runtime import run_demo
+            from .i18n import configured_locale, using_locale
 
-            return run_demo(
-                args.action,
-                directory=args.directory,
-                port=args.port,
-                cube_port=args.cube_port,
-            )
+            with using_locale(configured_locale()):
+                return run_demo(
+                    args.action,
+                    directory=args.directory,
+                    port=args.port,
+                    cube_port=args.cube_port,
+                )
         if args.command == "init":
             project = init_project(args.directory, args.name, empty=not args.with_example_methods)
             print(f"Created {project.root / PROJECT_FILE}")

@@ -13,6 +13,7 @@ import subprocess
 
 import httpx
 
+from ..i18n import _
 from ..project import Project
 from ..project_scaffold import init_project
 from . import campaign_tutorial
@@ -331,7 +332,7 @@ def run_demo(action="start", *, directory=None, port=None, cube_port=None) -> in
             if (context / "compose.yaml").is_file():
                 containers = ContainerRuntime(root, engine, context, port)
         compose(root, cube_port, "stop", engine=engine, containers=containers)
-        print(f"Sample containers stopped. Data and Runs remain in {root}.")
+        print(_("Sample containers stopped. Data and Runs remain in {root}.", root=root))
         return 0
 
     if not files("decision_layer").joinpath("static/index.html").is_file():
@@ -356,7 +357,10 @@ def run_demo(action="start", *, directory=None, port=None, cube_port=None) -> in
         + "\n"
     )
     print(
-        f"Sample project: {root}\nMethods: {project.methods_dir}\nPreparing PostgreSQL and Cube. First startup downloads Docker images and sample data.",
+        _("Sample project: {root}", root=root),
+        _("Methods: {path}", path=project.methods_dir),
+        _("Preparing PostgreSQL and Cube. First startup downloads Docker images and sample data."),
+        sep="\n",
         flush=True,
     )
     try:
@@ -391,10 +395,13 @@ def run_demo(action="start", *, directory=None, port=None, cube_port=None) -> in
             containers=containers,
         )
         print(
-            f"\nWeb: http://127.0.0.1:{port}/ui/recipes\nRuns: http://127.0.0.1:{port}/ui/runs"
-            f"\nMCP for your agent: {containers.mcp_command(token)}"
-            "\nConnect your agent and ask it to run the campaign comparison tutorial."
-            "\nPress Ctrl+C to stop sample containers. Data and Runs are kept.",
+            "",
+            _("Web: {url}", url=f"http://127.0.0.1:{port}/ui/recipes"),
+            _("Runs: {url}", url=f"http://127.0.0.1:{port}/ui/runs"),
+            _("MCP for your agent: {command}", command=containers.mcp_command(token)),
+            _("Connect your agent and ask it to run the campaign comparison tutorial."),
+            _("Press Ctrl+C to stop sample containers. Data and Runs are kept."),
+            sep="\n",
             flush=True,
         )
         result = compose(

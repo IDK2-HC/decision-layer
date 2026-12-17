@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from .env import env
 from .core.periods import ExecutionPolicy
+from .i18n import configured_locale
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -72,7 +73,7 @@ class Settings:
     allow_service_credentials: bool = field(default_factory=lambda: env(
         "DL_ALLOW_SERVICE_CREDENTIALS", "").lower() in ("1", "true", "yes"))
     # default message language when a request sends no supported Accept-Language (en, ko)
-    locale: str = field(default_factory=lambda: env("DL_LOCALE", "en"))
+    locale: str = field(default_factory=configured_locale)
     # Local MCP is enabled only with a separate operator-owned credential file.
     local_mcp_token_file: str | None = field(default_factory=lambda: env("DL_LOCAL_MCP_TOKEN_FILE") or None)
     # how long a request waits for its analysis job before answering 202 (the client then polls the run)

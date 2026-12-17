@@ -1,4 +1,13 @@
 {
+  "Sample project: {root}": "데모 프로젝트: {root}",
+  "Methods: {path}": "분석 도구 경로: {path}",
+  "Preparing PostgreSQL and Cube. First startup downloads Docker images and sample data.": "PostgreSQL과 Cube를 준비합니다. 처음 실행할 때 Docker 이미지와 샘플 데이터를 내려받습니다.",
+  "Web: {url}": "웹: {url}",
+  "Runs: {url}": "분석 기록: {url}",
+  "MCP for your agent: {command}": "MCP 연결 명령: {command}",
+  "Connect your agent and ask it to run the campaign comparison tutorial.": "MCP 클라이언트를 연결한 뒤 캠페인 비교 튜토리얼을 실행해 달라고 요청하세요.",
+  "Press Ctrl+C to stop sample containers. Data and Runs are kept.": "Ctrl+C를 누르면 데모 컨테이너를 중지합니다. 데이터와 분석 기록은 보존됩니다.",
+  "Sample containers stopped. Data and Runs remain in {root}.": "데모 컨테이너를 중지했습니다. 데이터와 분석 기록은 {root}에 보존됩니다.",
   "Analysis procedure": "분석 절차",
   "Open Decision Layer Run": "Decision Layer Run 열기",
   "Verification details": "검증 내역",
