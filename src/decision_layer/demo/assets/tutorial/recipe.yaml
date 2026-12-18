@@ -1,7 +1,7 @@
 name: complete-journey-campaign-review
-version: 1.0.0
-title: Review a retail campaign
-description: Choose a campaign, compare its target-list groups and adjust their subsequent receipts for prior activity.
+version: 1.0.2
+title: Complete Journey 캠페인 성과 검토
+description: 비교 가능한 캠페인을 고른 뒤, 타깃·비타깃 가구의 캠페인 전후 매출을 비교하고 기존 구매력 차이를 OLS로 보정해 성과를 검토합니다.
 authoring: natural
 mode: pipeline
 default_scope:
@@ -13,38 +13,40 @@ limits:
 steps:
   - id: campaigns
     method: journey.rank_campaigns
-    method_version: 1.0.0
-    purpose: |-
-      Campaign uses @campaign_household_outcomes.campaign_id.
-      Target-list membership uses @campaign_household_outcomes.targeted.
-      Eligible households uses @campaign_household_outcomes.count.
-      Prior 30-day receipts uses @campaign_household_outcomes.pre_sales_mean.
-      Prior 30-day basket count uses @campaign_household_outcomes.pre_frequency_mean.
-      Rank campaigns by the size of the smaller eligible group and show prior-activity differences.
+    method_version: 1.0.2
+    purpose: 타깃·비타깃 양쪽에 각각 30가구 이상 있는 캠페인만 남깁니다. 비교할 표본이 충분한 캠페인부터 정렬하고, 캠페인 시작 전 두 그룹의 구매력 차이를 점검합니다.
+    bindings:
+      campaign_id: cube://journey/campaign_household_outcomes/campaign_id
+      targeted: cube://journey/campaign_household_outcomes/targeted
+      sample_count: cube://journey/campaign_household_outcomes/count
+      pre_sales_mean: cube://journey/campaign_household_outcomes/pre_sales_mean
+      pre_frequency_mean: cube://journey/campaign_household_outcomes/pre_frequency_mean
   - id: groups
     method: journey.check_campaign_groups
-    method_version: 1.0.0
+    method_version: 1.0.2
     purpose: |-
-      Campaign uses @campaign_household_outcomes.campaign_id. Select one candidate and record why.
-      Target-list membership uses @campaign_household_outcomes.targeted.
-      Eligible households uses @campaign_household_outcomes.count.
-      Prior 30-day receipts uses @campaign_household_outcomes.pre_sales_mean.
-      Prior 30-day basket count uses @campaign_household_outcomes.pre_frequency_mean.
-      Subsequent 30-day receipts uses @campaign_household_outcomes.post_sales_mean.
-      Pass on the verified campaign after comparing the target-list groups.
+      선택한 캠페인의 타깃·비타깃 가구 수와 시작 전후 30일간 가구당 평균 매출을 비교합니다. 시작 전 구매 빈도도 함께 확인해 단순 매출 차이만으로 성과를 판단하지 않도록 합니다.
       [[step:campaigns]]
+    bindings:
+      campaign_id: cube://journey/campaign_household_outcomes/campaign_id
+      targeted: cube://journey/campaign_household_outcomes/targeted
+      sample_count: cube://journey/campaign_household_outcomes/count
+      pre_sales_mean: cube://journey/campaign_household_outcomes/pre_sales_mean
+      pre_frequency_mean: cube://journey/campaign_household_outcomes/pre_frequency_mean
+      post_sales_mean: cube://journey/campaign_household_outcomes/post_sales_mean
   - id: adjustment
     method: journey.adjust_campaign_receipts
-    method_version: 1.0.0
+    method_version: 1.0.2
     purpose: |-
-      Campaign uses @campaign_household_outcomes.campaign_id verified by the group comparison.
-      Campaign household observation uses @campaign_household_outcomes.observation_id.
-      Target-list membership uses @campaign_household_outcomes.targeted.
-      Subsequent 30-day receipts uses @campaign_household_outcomes.post_sales_mean.
-      Prior 30-day receipts uses @campaign_household_outcomes.pre_sales_mean.
-      Prior 30-day basket count uses @campaign_household_outcomes.pre_frequency_mean.
-      Adjust the comparison for prior receipts and purchase frequency.
+      원래 구매가 활발했던 가구가 타깃에 더 많이 포함됐을 수 있습니다. 캠페인 전 30일 매출과 구매 빈도를 OLS로 보정해, 캠페인 시작 후 30일간 두 그룹의 가구당 평균 매출 차이를 추정합니다.
       [[step:groups]]
+    bindings:
+      campaign_id: cube://journey/campaign_household_outcomes/campaign_id
+      observation_id: cube://journey/campaign_household_outcomes/observation_id
+      targeted: cube://journey/campaign_household_outcomes/targeted
+      pre_sales_mean: cube://journey/campaign_household_outcomes/pre_sales_mean
+      pre_frequency_mean: cube://journey/campaign_household_outcomes/pre_frequency_mean
+      post_sales_mean: cube://journey/campaign_household_outcomes/post_sales_mean
 answer:
   method: journey.summarize_campaign_review
-  version: 1.0.0
+  version: 1.0.2

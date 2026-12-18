@@ -1,11 +1,11 @@
 ---
 name: journey.adjust_campaign_receipts
-version: 1.0.0
-label: Adjust the campaign receipts comparison
-description: Use OLS to compare subsequent 30-day receipts after adjusting for prior receipts and basket count.
+version: 1.0.2
+label: 구매 이력을 보정한 매출 비교 (OLS)
+description: 캠페인 전 30일 매출과 구매 빈도를 OLS로 보정해, 시작 후 30일간 두 그룹의 가구당 평균 매출 차이를 추정합니다.
 ---
-# Adjust the campaign receipts comparison
+# 구매 이력을 보정한 매출 비교 (OLS)
 
-Use the verified campaign from the preceding Skill. The input table has one row per eligible household for that campaign, with a unique observation identifier. It includes both target-list groups, prior 30-day receipts and basket count, and subsequent 30-day receipts.
+앞 단계에서 확인한 캠페인을 사용합니다. 입력은 해당 캠페인의 분석 대상 가구당 한 행이며, 관측치 ID가 각 행을 구분합니다. 타깃과 비타깃 가구가 모두 포함되며, 시작 전 30일 매출과 구매 건수, 시작일부터 30일간의 매출을 사용합니다.
 
-Report the coefficient on target-list membership and the number of eligible observations. The coefficient is an association conditional on recorded prior activity. No uncertainty interval is provided. Check potential overlap, concurrent campaigns and actual exposure before using the comparison to make a campaign decision.
+타깃 명단 포함 여부에 대한 회귀계수와 관측치 수를 보고합니다. 이 계수는 시작 전 구매 이력을 비슷하게 맞췄을 때의 가구당 평균 매출 차이를 뜻합니다. 관측된 연관성이므로 캠페인 자체의 효과로 해석하려면 추가 근거가 필요합니다. 불확실성 구간은 제공하지 않습니다. 캠페인 의사결정에 사용하기 전에 두 그룹의 구매 이력 분포가 충분히 겹치는지, 다른 캠페인이 동시에 진행됐는지, 명단에 오른 가구가 실제로 캠페인에 노출됐는지 확인합니다.

@@ -75,8 +75,8 @@ cubes:
   - name: receipts
     sql: sales_value::numeric
     type: sum
-    title: Retailer receipts
-    description: Amount received by retailer; not profit or necessarily customer cash paid
+    title: 소매 매출
+    description: 소매업체 수취액을 합산합니다. 이익과 실제 고객 결제액은 이 지표와 다를 수 있습니다.
   - name: units
     sql: quantity::numeric
     type: sum

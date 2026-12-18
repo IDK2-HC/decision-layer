@@ -17,6 +17,7 @@ import httpx
 from smoke_mcp import EXPECTED_TOOLS, installed_session, payload
 
 TUTORIAL = "complete-journey-campaign-review"
+TUTORIAL_VERSION = "1.0.2"
 MODEL = "cube://journey/campaign_household_outcomes/"
 CAMPAIGN = MODEL + "campaign_id"
 TARGET = MODEL + "targeted"
@@ -60,7 +61,8 @@ def fetch_run(api, run_id):
 
 async def verify_tutorial(client, api, source_reference):
     definition = await call(client, "get_recipe", {"name": TUTORIAL})
-    assert definition["version"] == "1.0.0"
+    assert definition["version"] == TUTORIAL_VERSION
+    assert definition["title"] == "Complete Journey 캠페인 성과 검토"
     assert [
         (edge["from_step_id"], edge["to_step_id"], edge["member"])
         for edge in definition["compiled_plan"]["handoffs"]
@@ -75,13 +77,13 @@ async def verify_tutorial(client, api, source_reference):
     ]
     options = await call(client, "find_recipes", {"question": question, "goals": goals})
     assert any(
-        item["recipe"] == f"recipe://{TUTORIAL}@1.0.0" for item in options["candidates"]
+        item["recipe"] == f"recipe://{TUTORIAL}@{TUTORIAL_VERSION}" for item in options["candidates"]
     ), options
     start = await call(
         client,
         "start_analysis",
         {
-            "recipe": f"{TUTORIAL}@1.0.0",
+            "recipe": f"{TUTORIAL}@{TUTORIAL_VERSION}",
             "question": question,
             "goals": goals,
             "recipe_selection": {
@@ -122,7 +124,7 @@ async def verify_tutorial(client, api, source_reference):
     assert partial["active_skill_step"] == pending["step_id"], partial
     step_id = partial["active_skill_step"]
     assert partial["next"]["outputs"]["confirmed_campaign"]["keys"] == {
-        "campaign_id": "Campaign"
+        "campaign_id": "캠페인 번호"
     }
     query = {
         "run_id": run_id,
@@ -184,7 +186,7 @@ async def verify_tutorial(client, api, source_reference):
         for guide in settled_run["method_guides"]
         if guide["name"] == "journey.summarize_campaign_review"
     )
-    assert answer["sha256"] and "randomized holdout" in answer["markdown"]
+    assert answer["sha256"] and "무작위로 제외한 대조군" in answer["markdown"]
     estimate = settled_run["steps"][-1]["result"]["primary"]["data"]
     assert settled_run["steps"][-1]["result"]["status"] == "success", settled_run
     assert estimate["campaign_id"] == "8" and estimate["n_observations"] == 2008
@@ -379,6 +381,17 @@ async def verify_demo(base, root, reference):
         response = api.get("/runs")
         assert response.json() == [], response.text
         print("PASS: first demo start created 0 Runs.", flush=True)
+        tools = api.get("/tools").json()
+        hidden = set(tools["hidden_by_default"])
+        assert hidden == {"analysis.drilldown", "stats.regression_adjustment", "stats.binary_matching"}
+        assert {tool["name"] for tool in tools["tools"]} - hidden == {
+            "analysis.metric_lookup", "journey.rank_campaigns", "journey.check_campaign_groups",
+            "journey.adjust_campaign_receipts", "journey.summarize_campaign_review",
+        }
+        prefix = "cube://journey/campaign_household_outcomes/"
+        catalog = {field["ref"]: field["title"] for field in api.get("/semantic/catalog").json()["objects"]}
+        assert catalog[prefix + "post_sales_mean"] == "시작일부터 30일간 가구당 평균 매출"
+        assert catalog["cube://journey/transaction/receipts"] == "소매 매출"
         for endpoint in ("/runs", "/recipes:preview", "/methods/stats.regression_adjustment:run"):
             denied = api.post(endpoint, json={}, headers={"X-Decision-Layer-Client": "mcp", "Origin": base})
             assert denied.status_code == 403, denied.text

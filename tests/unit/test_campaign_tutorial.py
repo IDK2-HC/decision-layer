@@ -1,5 +1,6 @@
 import pytest
 import yaml
+import json
 from httpx import Client, MockTransport, Response
 
 from decision_layer.cli import project_registry
@@ -286,3 +287,57 @@ def test_seed_only_saves_once_and_preserves_user_files(tmp_path):
         ("GET", f"/api/recipes/{campaign_tutorial.NAME}"),
         ("PUT", f"/api/recipes/{campaign_tutorial.NAME}"),
     ]
+
+
+@pytest.mark.parametrize("base_version", ["1.0.0", "1.0.1"])
+def test_localization_preserves_versions_and_user_edits(tmp_path, monkeypatch, base_version):
+    project = init_project(tmp_path, "tutorial")
+    campaign_tutorial.install(project)
+    for name in campaign_tutorial._TUTORIAL_METHODS:
+        folder = project.methods_dir / name
+        guide = folder / "SKILL.md"
+        guide.write_text(guide.read_text().replace("version: 1.0.2", f"version: {base_version}"))
+        compiled = folder / "compiled-method.json"
+        if compiled.is_file():
+            doc = json.loads(compiled.read_text())
+            doc["manifest"]["version"] = base_version
+            compiled.write_text(json.dumps(doc))
+    originals = {
+        name: campaign_tutorial._file_hashes(project.methods_dir / name)
+        for name in (*campaign_tutorial._STARTERS, *campaign_tutorial._TUTORIAL_METHODS)
+    }
+    checksums = {name: plain.digest(json.dumps(files, sort_keys=True)) for name, files in originals.items()}
+    monkeypatch.setattr(campaign_tutorial, "_STOCK_METHODS", checksums)
+    monkeypatch.setattr(campaign_tutorial, "_REHEARSAL_METHODS", checksums)
+    edited = project.methods_dir / "matching" / "SKILL.md"
+    edited.write_text(edited.read_text() + "\nKeep this local guidance.\n")
+    old_recipe = project.root / "recipes" / f"{campaign_tutorial.NAME}@{base_version}.yaml"
+    old_recipe.write_text("prior recipe bytes")
+    monkeypatch.setitem(campaign_tutorial._STOCK_RECIPES, base_version, plain.digest("prior recipe bytes"))
+
+    campaign_tutorial.localize_stock_methods(project)
+    campaign_tutorial.localize_stock_methods(project)
+    assert "Keep this local guidance." in edited.read_text()
+    assert old_recipe.read_text() == "prior recipe bytes"
+    registry = project_registry(project)
+    assert registry.get("journey.rank_campaigns").manifest.version == "1.0.2"
+    assert registry.get("journey.rank_campaigns", base_version).manifest.version == base_version
+    assert registry.get("stats.regression_adjustment").manifest.version == "2.2.1"
+    assert registry.get("stats.regression_adjustment", "2.2.0").manifest.version == "2.2.0"
+
+    published = []
+
+    def handle(request):
+        if request.method == "GET":
+            return Response(200, json={"version": base_version})
+        published.append(json.loads(request.content))
+        return Response(200, json={})
+
+    with Client(
+        transport=MockTransport(handle), base_url="http://127.0.0.1:8000/api"
+    ) as client:
+        campaign_tutorial.seed_recipe(client, project)
+        campaign_tutorial.seed_recipe(client, project)
+    assert len(published) == 1
+    assert published[0]["base_version"] == base_version
+    assert published[0]["recipe"]["version"] == "1.0.2"

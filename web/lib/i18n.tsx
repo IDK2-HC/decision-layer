@@ -977,6 +977,7 @@ const ko: Record<string, string> = {
   "Collapse sidebar": "사이드바 접기",
   "Expand sidebar": "사이드바 펼치기",
   "Methods": "분석 도구",
+  "Show all Methods": "모든 분석 도구 보기",
   "Runs": "분석 기록",
   "{count} saved analyses": "저장된 분석 절차 {count}개",
   "New analysis procedure": "새 분석 절차",

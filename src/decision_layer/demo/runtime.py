@@ -161,12 +161,9 @@ def prepare(root: Path) -> Project:
     dataset_file.write_text(
         json.dumps({"dataset": selected_dataset, "tutorial": tutorial}) + "\n"
     )
-    if (
-        tutorial
-        and selected_dataset == DATASET
-        and not campaign_tutorial.installed(project)
-    ):
+    if tutorial and selected_dataset == DATASET:
         campaign_tutorial.install(project)
+        campaign_tutorial.localize_stock_methods(project)
     for relative, source in _asset_pairs(project, selected_dataset):
         destination = root / relative
         # These paths are managed sample files, never arbitrary user symlink targets.

@@ -1,13 +1,13 @@
 ---
 name: journey.summarize_campaign_review
-version: 1.0.0
-label: Summarize the campaign review
-description: Summarize the measured and adjusted differences and propose the next validation step.
+version: 1.0.2
+label: 성과 검토 결과와 다음 확인 사항
+description: 관측한 차이와 OLS 보정 결과를 근거와 함께 요약하고 다음에 검증할 항목을 제안합니다.
 ---
-# Summarize the campaign review
+# 성과 검토 결과와 다음 확인 사항
 
-Name the selected campaign and the reason recorded for choosing it. Cite the recorded grouped Cube query for the comparison populations, prior activity and raw subsequent receipts. Cite the Python Run step for the adjusted association and sample size.
+선택한 캠페인과 Run에 기록한 선택 이유를 먼저 설명합니다. 두 그룹의 가구 수와 시작 전 구매 이력, 보정 전 매출 차이는 저장된 Cube 집계 결과를 근거로 제시합니다. 보정한 차이와 관측치 수는 Python 실행 단계를 근거로 제시합니다.
 
-Discuss the remaining limitations. The dataset has an aligned, artificial calendar. List membership is not confirmed exposure, prior activity only covers measured differences, and other campaigns may overlap. If a required calculation refused, state the available evidence and why the rest could not be reported.
+데이터의 날짜는 분석용으로 맞춘 예시 달력입니다. 타깃 명단에 올랐다는 사실만으로 실제 노출을 확인할 수 없습니다. 시작 전 구매 이력으로 관측된 차이만 보정할 수 있고, 다른 캠페인이 겹쳤을 수도 있습니다. 계산이 중단됐으면 확인된 근거와 결과를 보고할 수 없는 이유를 설명합니다.
 
-Give one next check, such as reviewing actual exposure or planning a randomized holdout. Keep the reported numbers and activities tied to their recorded Run steps.
+예를 들어 실제 노출 기록을 확인하거나, 다음 캠페인에서 무작위로 제외한 대조군을 두고 검증할 수 있습니다. 이 중 하나처럼 구체적인 후속 확인을 제안하고, 보고하는 수치와 분석 내용은 각각 기록된 Run 단계에 연결합니다.

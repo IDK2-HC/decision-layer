@@ -1,0 +1,10 @@
+campaign_id: 캠페인 번호
+targeted: 타깃 명단 포함 여부
+sample_count: 분석 대상 가구 수
+pre_sales_mean: 시작 전 30일 매출
+pre_frequency_mean: 시작 전 30일 구매 건수
+post_sales_mean: 시작일부터 30일간 매출
+observation_id: 캠페인별 가구 관측치 ID
+confirmed_campaign: 확인한 캠페인
+campaign_candidates: 캠페인 후보
+prior_group_differences: 캠페인 시작 전 두 그룹의 차이

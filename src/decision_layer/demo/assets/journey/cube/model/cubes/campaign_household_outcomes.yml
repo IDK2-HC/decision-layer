@@ -1,21 +1,21 @@
 cubes:
 - name: campaign_household_outcomes
   sql: SELECT * FROM journey.campaign_household_outcomes WHERE eligible
-  title: Campaign household comparison
-  description: Previously active households with dataset-complete 30-day windows.
-    One campaign and household per row; select one campaign for household comparisons.
-    Non-targeted means absent from this campaign's list, not unexposed to all marketing.
+  title: 캠페인별 가구 비교
+  description: 캠페인 시작 전에 구매 이력이 있고 전후 30일 기록이 있는 가구를 분석합니다.
+    캠페인별 가구당 한 행이며, 가구를 비교할 때는 캠페인 하나를 선택합니다.
+    비타깃은 해당 캠페인 명단에 포함되지 않은 가구를 뜻합니다.
   dimensions:
   - name: observation_id
     sql: observation_id
     type: string
     primary_key: true
     public: true
-    title: Campaign household observation
+    title: 가구 관측치 ID
   - name: campaign_id
     sql: campaign_id
     type: string
-    title: Campaign
+    title: 캠페인 번호
   - name: household_id
     sql: household_key
     type: string
@@ -27,9 +27,8 @@ cubes:
   - name: campaign_start_date
     sql: campaign_start_date
     type: time
-    title: Campaign start date
-    description: Filters select campaigns by start date; purchase windows remain 30
-      days relative to that start.
+    title: 캠페인 시작일
+    description: 캠페인 선택에 사용하는 날짜입니다. 구매 이력과 이후 매출은 각 캠페인 시작일을 기준으로 30일씩 집계합니다.
   - name: is_targeted
     sql: is_targeted
     type: boolean
@@ -37,8 +36,8 @@ cubes:
   - name: targeted
     sql: CASE WHEN is_targeted THEN 1 ELSE 0 END
     type: number
-    title: Target-list membership (0/1)
-    description: 1 means listed for this campaign, not confirmed exposure or randomized assignment.
+    title: 타깃 명단 포함 여부 (0/1)
+    description: 1은 타깃 명단에 포함된 가구입니다. 실제 노출 여부나 무작위 배정을 뜻하지 않습니다.
   - name: pre_sales_band
     sql: pre_sales_band
     type: string
@@ -66,16 +65,16 @@ cubes:
   measures:
   - name: count
     type: count
-    title: Campaign household observations
+    title: 분석 대상 가구 수
   - name: pre_sales_mean
     sql: pre_sales_30d
     type: avg
-    title: Prior 30-day mean household sales
+    title: 시작 전 30일 가구당 평균 매출
   - name: pre_frequency_mean
     sql: pre_baskets_30d
     type: avg
-    title: Prior 30-day mean purchase frequency
+    title: 시작 전 30일 평균 구매 건수
   - name: post_sales_mean
     sql: post_sales_30d
     type: avg
-    title: Subsequent 30-day mean household sales
+    title: 시작일부터 30일간 가구당 평균 매출

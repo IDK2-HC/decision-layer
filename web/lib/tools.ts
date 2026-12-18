@@ -19,7 +19,7 @@ export interface Tool {
   permissions: { edit: boolean; submit: boolean; review: boolean; publish: boolean; propose: boolean; audit: boolean };
 }
 export interface ToolScope { id: string | null; name: string; manage: boolean }
-export interface ToolCatalogue { tools: Tool[]; proposals: ToolAsset[]; scopes: ToolScope[] }
+export interface ToolCatalogue { tools: Tool[]; proposals: ToolAsset[]; scopes: ToolScope[]; hidden_by_default?: string[] }
 export const stateLabels: Record<string, string> = {
   unavailable: 'Unavailable', draft: 'Draft', in_review: 'Awaiting review', pending: 'Awaiting review', approved: 'Approved',
   rejected: 'Rejected', published: 'Published', applied: 'Applied', retired: 'Retired',

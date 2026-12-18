@@ -10,7 +10,14 @@ def create_router():
 
     @router.get('/tools')
     async def tools(request: Request, caller: MethodViewer):
-        return await request.app.state.team_library.catalogue(caller)
+        catalog = await request.app.state.team_library.catalogue(caller)
+        if request.app.state.settings.deployment_mode == "demo" and any(
+            tool["name"] == "journey.adjust_campaign_receipts" for tool in catalog["tools"]
+        ):
+            catalog["hidden_by_default"] = [
+                "analysis.drilldown", "stats.regression_adjustment", "stats.binary_matching",
+            ]
+        return catalog
 
     @router.get('/tools/{name}')
     async def tool(name: str, request: Request, caller: MethodViewer):

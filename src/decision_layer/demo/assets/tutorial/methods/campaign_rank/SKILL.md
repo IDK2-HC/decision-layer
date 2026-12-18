@@ -1,13 +1,13 @@
 ---
 name: journey.rank_campaigns
-version: 1.0.0
-label: Find campaigns to review
-description: Rank eligible campaigns by the size of the smaller comparison group and show differences in prior activity.
+version: 1.0.2
+label: 비교할 캠페인 후보 고르기
+description: 타깃·비타깃에 각각 30가구 이상 있는 캠페인을 추려 비교할 표본이 충분한 순서로 보여줍니다.
 ---
-# Find campaigns to review
+# 비교할 캠페인 후보 고르기
 
-Start from campaign-household observations that have a complete sample window and prior purchases. For each campaign, compare the number of eligible households, prior 30-day receipts and prior basket counts across the two target-list groups.
+캠페인 전후로 필요한 관측 기간이 모두 있고, 시작 전에 구매한 이력이 있는 가구를 대상으로 합니다. 캠페인별로 타깃 명단에 포함된 가구와 포함되지 않은 가구의 수, 시작 전 30일 매출과 구매 건수를 비교합니다.
 
-Require at least 30 households per group. Rank campaigns by the size of the smaller group, largest first, then by campaign identifier. Use the differences in prior activity to explain why adjustment may matter. Select one observed campaign to investigate and record your reason in the Run.
+두 그룹에 각각 30가구 이상 있어야 합니다. 양쪽 모두 비교하기 좋은 캠페인이 앞에 오도록 두 그룹 중 가구 수가 적은 쪽을 기준으로 정렬합니다. 그 가구 수가 같으면 캠페인 번호순으로 보여줍니다. 시작 전 구매 이력의 차이를 읽고 어떤 조건을 보정할지 설명합니다. 확인한 후보 중 하나를 골라 선택 이유를 Run에 남깁니다.
 
-Target-list membership describes the recorded list. Treat every prior-activity difference as descriptive.
+타깃 여부는 명단 포함 여부를 뜻합니다. 캠페인 시작 전 두 그룹의 차이는 관측값으로 설명합니다.
