@@ -1,0 +1,35 @@
+name: Publish demo setup to Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/setup.md
+      - .github/workflows/demo-setup-pages.yml
+  workflow_dispatch:
+
+concurrency:
+  group: demo-setup-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'IDK2-HC/decision-layer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Stage the original Markdown
+        run: install -D -m 0644 docs/setup.md "$RUNNER_TEMP/demo-setup-pages/setup.md"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/demo-setup-pages
+      - uses: actions/deploy-pages@v4
+        id: deployment

@@ -7,22 +7,61 @@ description: 사용자 노트북에서 Decision Layer 0.1.0 데모를 시작하�
 
 사용자의 로컬 노트북에서 아래 순서로 **Decision Layer 0.1.0 Complete Journey 데모**를 설치하고 확인하세요. 로컬 터미널을 사용할 수 없는 세션이면 사용자가 로컬 에이전트에서 다시 열 때까지 대기하세요.
 
-## 1. 운영체제와 설치 상태 확인
+## 1. Docker Desktop 설치 및 기동
 
-- **macOS**는 로컬 터미널을 사용합니다. **Windows**는 PowerShell에서 `wsl --list --verbose`로 Ubuntu의 VERSION이 2인지 확인하고, `wsl -d Ubuntu`로 들어갑니다. 배포판 이름이 다르면 목록의 이름을 사용합니다. 이후 명령은 같은 macOS 또는 WSL 홈 디렉터리에서 일반 사용자로 실행합니다. [Docker Desktop WSL 2 설정](https://docs.docker.com/desktop/features/wsl/)
-- 아래 항목을 확인합니다. Docker Desktop의 **Server** 정보가 표시되고, 엔진 유형은 `linux`, 현재 엔드포인트는 `unix:///`여야 합니다. `docker compose version`도 성공해야 합니다.
+macOS면 로컬 터미널에서, Windows면 먼저 로컬 PowerShell에서 실행합니다. `docker info`로 Docker Desktop Linux 엔진이 이미 응답하면 설치와 앱 기동을 건너뜁니다. Windows는 이어서 WSL 통합도 확인합니다.
+
+### macOS
+
+1. Docker Desktop이 없고 Homebrew가 있으면 `brew install --cask docker`를 실행합니다. 이전 cask 이름을 인식하지 않으면 현재 이름인 `brew install --cask docker-desktop`을 사용합니다. Homebrew가 없으면 [공식 Homebrew 설치](https://brew.sh/)를 시도하고 새 셸에서 다시 확인합니다. Homebrew 설치가 불가능하면 [기종별 공식 Docker Desktop DMG](https://docs.docker.com/desktop/setup/install/mac-install/)를 안내합니다. [Homebrew Docker Desktop cask](https://formulae.brew.sh/cask/docker-desktop)
+2. Docker Desktop 엔진이 아직 응답하지 않을 때 아래 블록을 실행합니다. 현재 컨텍스트가 다른 엔진을 가리키면 데모 셸에서만 `DOCKER_CONTEXT=desktop-linux`를 내보낸 뒤 다시 확인합니다.
 
 ```bash
-uname -s
+open -a Docker
+for attempt in {1..36}; do
+  if docker info --format '{{.OperatingSystem}} / {{.OSType}}' 2>/dev/null |
+    grep -q '^Docker Desktop / linux$'; then
+    break
+  fi
+  sleep 5
+done
+docker info --format '{{.OperatingSystem}} / {{.OSType}}' |
+  grep -x 'Docker Desktop / linux'
+```
+
+### Windows
+
+1. PowerShell에서 `wsl --list --verbose`를 실행합니다. Ubuntu 또는 사용할 배포판이 없으면 `wsl --install -d Ubuntu`를 시도합니다. 배포판이 VERSION 1이면 `wsl --set-version Ubuntu 2`를 실행합니다. 이름이 다르면 목록의 이름을 사용합니다. [WSL 설치 및 재부팅](https://learn.microsoft.com/windows/wsl/install)
+2. Docker Desktop이 없으면 PowerShell에서 `winget install -e --id Docker.DockerDesktop`을 실행합니다. 설치 후 새 PowerShell에서 Docker CLI를 확인합니다. WinGet을 사용할 수 없으면 [공식 Windows 설치 프로그램](https://docs.docker.com/desktop/setup/install/windows-install/)을 사용합니다.
+3. Docker Desktop 엔진이 아직 응답하지 않을 때 아래 블록을 실행합니다. Docker가 다른 위치에 설치됐다면 시작 메뉴의 Docker Desktop 실행 경로를 사용합니다.
+
+```powershell
+$dockerApp = @(
+  "$env:LOCALAPPDATA\Programs\DockerDesktop\Docker Desktop.exe"
+  "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe"
+) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $dockerApp) { throw "Docker Desktop 실행 파일 경로를 확인하세요." }
+Start-Process -FilePath $dockerApp
+for ($attempt = 0; $attempt -lt 36; $attempt++) {
+  $engine = docker info --format '{{.OperatingSystem}} / {{.OSType}}' 2>$null
+  if ($LASTEXITCODE -eq 0 -and $engine -eq 'Docker Desktop / linux') { break }
+  Start-Sleep -Seconds 5
+}
+docker info --format '{{.OperatingSystem}} / {{.OSType}}'
+```
+
+4. PowerShell의 결과가 `Docker Desktop / linux`이면 `wsl -d Ubuntu`로 들어갑니다. Ubuntu의 `docker info`가 실패하면 Docker Desktop의 **WSL 2 엔진**과 **Resources → WSL Integration → 해당 배포판**을 확인합니다. 이후 데모는 WSL 홈 폴더에서 일반 사용자로 실행합니다. [Docker Desktop WSL 2 통합](https://docs.docker.com/desktop/features/wsl/)
+
+**사람이 직접 해야 할 때만 대기합니다.** 관리자 암호 입력, GUI 약관·권한 승인, WSL 재부팅 또는 최초 사용자 생성이 실제로 필요한 경우 그 단계만 한 줄로 요청합니다. 예시 문구는 “Docker Desktop에 표시된 첫 실행 설정을 마치고 알려주세요.”입니다. 확인을 받으면 설치를 처음부터 반복하지 않고 실패했던 확인 명령부터 재개합니다. 폴링 후에도 승인 창이 없고 엔진이 실패하면 마지막 오류를 확인한 뒤 원인과 다음 조치를 보고합니다.
+
+데모를 실행할 **macOS 또는 WSL 셸**에서 아래를 확인합니다. Docker Desktop의 Linux 엔진, `unix:///` 소켓과 Compose가 필요합니다. `uvx` 또는 Python 3.11 이상 중 하나를 사용합니다.
+
+```bash
 docker info --format '{{.OperatingSystem}} / {{.OSType}}'
 docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}'
 docker compose version
-uv --version
-uvx --version
-python3 --version
+if command -v uvx >/dev/null 2>&1; then uvx --version; else python3 --version; fi
 ```
-
-**Docker Desktop 미설치·미기동이면 중단하고 사용자 확인을 기다리세요.** macOS에서 “Docker Desktop을 설치하거나 `open -a Docker`로 실행해 주세요”라고 안내합니다. Windows에서 “Docker Desktop을 실행하고 WSL 2 백엔드와 Ubuntu WSL Integration을 켜 주세요”라고 안내합니다. WSL이 없으면 관리자 PowerShell에서 `wsl --install -d Ubuntu` 후 재부팅을 안내합니다. 사용자 확인 후 Docker 점검부터 재개하며, 대체 런타임이나 원격 Docker로 전환하지 않습니다. [macOS 설치](https://docs.docker.com/desktop/setup/install/mac-install/) · [Windows 설치](https://docs.docker.com/desktop/setup/install/windows-install/)
 
 ## 2. 새 폴더에서 데모 기동
 
