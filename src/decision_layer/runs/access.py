@@ -43,8 +43,8 @@ async def visible_run(store, provider, creds, caller: CallerInfo, run_id: str) -
         )
     )
     used.update(ref for goal in run.goals for ref in goal.semantic_refs)
-    if run.direct_query:
-        used.update(semantic_refs(run.direct_query.spec.model_dump(mode="json")))
+    for query in run.direct_queries:
+        used.update(semantic_refs(query.spec.model_dump(mode="json")))
     used.update(
         semantic_refs(
             [

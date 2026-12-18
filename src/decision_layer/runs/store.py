@@ -32,7 +32,8 @@ class RunStore(Protocol):
 def _row(run: Run) -> tuple:
     run.ensure_conclusion()
     return (run.id, run.plan.recipe, run.status, run.caller.subject, run.created_at.isoformat(),
-            run.finished_at.isoformat() if run.finished_at else None, run.model_dump_json())
+            run.finished_at.isoformat() if run.finished_at else None,
+            run.model_dump_json(exclude={"direct_query"}))
 
 
 class MemoryRunStore:
@@ -41,7 +42,7 @@ class MemoryRunStore:
 
     async def save(self, run: Run) -> None:
         run.ensure_conclusion()
-        self._runs[run.id] = run.model_dump_json()
+        self._runs[run.id] = run.model_dump_json(exclude={"direct_query"})
 
     async def get(self, run_id: str) -> Run:
         if run_id not in self._runs:

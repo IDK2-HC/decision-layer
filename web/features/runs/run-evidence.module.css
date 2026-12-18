@@ -151,6 +151,7 @@
   white-space: pre;
   tab-size: 2;
 }
+.wrappedSql { white-space:pre-wrap; overflow-wrap:anywhere; }
 .queryPanel .missingSql { margin: 0; padding: 0; }
 @media (prefers-reduced-motion: reduce) { .segmented button[role="tab"] { transition: none; } }
 .queryCode pre{max-height:320px;overflow:auto;font:12px/1.65 ui-monospace,Menlo,monospace;font-variant-ligatures:none;white-space:pre;tab-size:2}

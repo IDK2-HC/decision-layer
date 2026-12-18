@@ -287,7 +287,21 @@ export interface Run {
   needs_input?: { field: string; reason_code?: string; question: string; allow_all?: boolean; max_period_days?: number } | null;
   pending_execution?: { kind: string; step?: PlanStep; step_index?: number } | null;
   scope_revision?: number;
-  direct_query?: { spec: Record<string, unknown>; result?: Result | null } | null;
+  direct_queries?: {
+    id: string;
+    spec: Record<string, unknown> & { time?: { date_range?: [string, string] } };
+    result?: Result | null;
+    error?: { message: string } | null;
+  }[];
+  direct_calculations?: {
+    operation: "difference" | "percent_change";
+    base: { query_id: string; measure: string; row: number };
+    comparison: { query_id: string; measure: string; row: number };
+    base_value: string;
+    comparison_value: string;
+    formula: string;
+    value: string;
+  }[];
   query_attempts?: { status: "running" | "success" | "failed" | "interrupted" }[];
   query_attempt_baseline?: number | null;
   validation_queries?: Result["provenance"]["queries"];

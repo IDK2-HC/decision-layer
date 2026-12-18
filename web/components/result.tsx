@@ -145,7 +145,7 @@ function Value({ value, titles, depth = 0 }: { value: unknown; titles: Titles; d
   return <span>{fmt(value, titles, t)}</span>;
 }
 
-export function ArtifactView({ artifact, titles, expanded = false, showTitle = true }: { artifact: Artifact; titles: Titles; expanded?: boolean; showTitle?: boolean }) {
+export function ArtifactView({ artifact, titles, expanded = false, showTitle = true, compactSingleMeasure = false }: { artifact: Artifact; titles: Titles; expanded?: boolean; showTitle?: boolean; compactSingleMeasure?: boolean }) {
   const t = useT();
   const runtime = useRuntimeMessage();
   const [fullOpen, setFullOpen] = useState(false);
@@ -202,6 +202,16 @@ export function ArtifactView({ artifact, titles, expanded = false, showTitle = t
     </section>;
   }
   if (isRowList(artifact.data)) {
+    const column = artifact.columns?.[0];
+    if (compactSingleMeasure && artifact.type === "table" && artifact.data.length === 1
+        && artifact.columns?.length === 1 && column?.role === "measure") {
+      const title = columnLabels[column.name];
+      return <dl className={viewStyles.singleMeasure}>
+        <dt>{titles.has(column.ref) && cubeCatalogHref(column.ref)
+          ? <CubeLink semanticRef={column.ref}>{title}</CubeLink> : title}</dt>
+        <dd>{fmt(artifact.data[0][column.name], titles, t)}</dd>
+      </dl>;
+    }
     return <section className="artifact">
       {showTitle && <h4>{(artifact.title ? runtime(artifact.title) : null) || (artifactNames[artifact.type] ? t(artifactNames[artifact.type]) : artifact.type)}</h4>}
       <DataTable rows={artifact.data} titles={titles} columnLabels={columnLabels} columnRefs={columnRefs} />
@@ -230,7 +240,7 @@ export function ValidationList({ items }: { items: Validation[] }) {
   );
 }
 
-export function ResultView({ result, titles, showRunLink = true, showEvidence = true, expanded = false, showPrimaryTitle = true }: { result: Result; titles: Titles; showRunLink?: boolean; showEvidence?: boolean; expanded?: boolean; showPrimaryTitle?: boolean }) {
+export function ResultView({ result, titles, showRunLink = true, showEvidence = true, expanded = false, showPrimaryTitle = true, compactSingleMeasure = false }: { result: Result; titles: Titles; showRunLink?: boolean; showEvidence?: boolean; expanded?: boolean; showPrimaryTitle?: boolean; compactSingleMeasure?: boolean }) {
   const t = useT();
   const runtime = useRuntimeMessage();
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -262,7 +272,7 @@ export function ResultView({ result, titles, showRunLink = true, showEvidence = 
       )}
       {!expanded && warnings.length > 0 && <ul className="warnings">{warnings.map((w, i) => <li key={i}>{runtime(w)}</li>)}</ul>}
       {!expanded && <ValidationList items={result.validation} />}
-      {result.primary && <ArtifactView artifact={result.primary} titles={titles} expanded={expanded} showTitle={showPrimaryTitle} />}
+      {result.primary && <ArtifactView artifact={result.primary} titles={titles} expanded={expanded} showTitle={showPrimaryTitle} compactSingleMeasure={compactSingleMeasure} />}
       {(hasAdditional || hasEvidence) && <div className={viewStyles.actions}>
         {hasAdditional && <button type="button" className="ghost" onClick={() => setAdditionalOpen(true)}>{t("Additional analysis results")} ({supportingArtifacts.length})</button>}
         {hasEvidence && <button type="button" className="ghost" onClick={() => setEvidenceOpen(true)}>{t("Execution evidence")}{result.provenance.queries.length > 0 ? ` / ${t("{n} queries", { n: result.provenance.queries.length })}` : ""}</button>}

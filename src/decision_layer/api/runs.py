@@ -35,7 +35,7 @@ def create_router(settings, provider, recipes, engine):
     async def direct_cube_query(req: DirectCubeRequest, creds: Creds, caller: Caller, wait: float | None = None):
         run = await engine.query_cube(
             creds, caller, req.spec, question=req.question, title=req.title,
-            space=req.space, author=req.author, wait=waited(settings, wait),
+            space=req.space, run_id=req.run_id, author=req.author, wait=waited(settings, wait),
         )
         result = run_response(run)
         return JSONResponse(status_code=202, content=result.model_dump(mode="json")) if run.running else result
@@ -151,7 +151,7 @@ def create_router(settings, provider, recipes, engine):
 
     @router.post("/runs/{run_id}:complete", dependencies=[Depends(require_agent_execution)], response_model=RunResponse)
     async def run_complete(run_id: str, req: RunCompleteRequest, caller: Caller) -> RunResponse:
-        return run_response(await engine.complete(caller, run_id, req.summary, req.conclusion, req.author))
+        return run_response(await engine.complete(caller, run_id, req.summary, req.conclusion, req.author, req.calculations))
 
     @router.post("/runs/{run_id}:share", response_model=Run)
     async def run_share(run_id: str, req: RunShareRequest, caller: Caller) -> Run:

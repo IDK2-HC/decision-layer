@@ -29,6 +29,7 @@ from ..core.models import (
     ArtifactColumn,
     CallerInfo,
     DatasetSpec,
+    DirectCalculationRequest,
     DirectQueryRecord,
     ExecutionAuthor,
     Filter,
@@ -48,7 +49,7 @@ from ..core.models import (
 from ..core.periods import ExecutionPolicy, PeriodChoice, resolve_scope
 from ..methods import registry as default_registry
 from ..methods import InvalidBinding, MethodRegistry
-from ..methods.context import ExecutionContext, NeedsInput, Refused
+from ..methods.context import ExecutionContext, NeedsInput, QueryBudgetExceeded, Refused
 from ..recipes.loader import RecipeStore
 from ..semantic.provider import Credentials, SemanticProvider
 from ..semantic.providers.cube.compiler import spec_members
@@ -61,7 +62,7 @@ from .inventory_gate import (
     inventory_results,
 )
 from .jobs import JobRunner
-from .policy import remaining_queries
+from .policy import query_limit, remaining_queries
 from .store import RunStore, UnknownRun
 from ..i18n import _
 
@@ -1016,19 +1017,23 @@ class RunEngine:
         summary: str | None = None,
         conclusion: RunConclusion | None = None,
         author: ExecutionAuthor | None = None,
+        calculations: list[DirectCalculationRequest] | None = None,
     ) -> Run:
         async with self._scope_locks.setdefault(run_id, asyncio.Lock()):
-            return await self._complete(caller, run_id, summary, conclusion, author)
+            return await self._complete(caller, run_id, summary, conclusion, author, calculations)
 
-    async def _complete(self, caller, run_id, summary, conclusion, author):
+    async def _complete(self, caller, run_id, summary, conclusion, author, calculations):
         run = await self._owned(run_id, caller)
+        if run.direct_queries:
+            return await self._complete_direct(run, conclusion, author, calculations or [])
+        if calculations:
+            raise InvalidBinding(_("Direct calculations require a direct Cube Run."))
         if run.active_skill_step:
             raise RunBusy(
                 _("Finish or refuse the active Skill step before completing the Run.")
             )
         attaching = (
             run.status == "completed"
-            and run.direct_query is None
             and not run.summary
             and run.conclusion is not None
             and run.conclusion.source == "execution"
@@ -1108,6 +1113,30 @@ class RunEngine:
         await self.store.save(run)
         return run
 
+    async def _complete_direct(self, run, conclusion, author, calculations) -> Run:
+        from .direct_calculations import calculate
+
+        self._require_direct_continuation(run)
+        if run.status != "completed":
+            raise InvalidBinding(_("Record a successful query before completing the direct Cube Run."))
+        if not conclusion or not conclusion.answer.strip() or conclusion.findings or conclusion.goal_outcomes:
+            raise InvalidBinding(_("Give a short answer for the recorded queries without Method step references."))
+        run.direct_calculations = [calculate(run, request) for request in calculations]
+        run.conclusion = conclusion.model_copy(update={"source": "caller"})
+        run.conclusion_author = author
+        run.summary = conclusion.answer
+        run.finished_at = _now()
+        await self.store.save(run)
+        return run
+
+    def _require_direct_continuation(self, run: Run) -> None:
+        if not run.direct_queries:
+            raise InvalidBinding(_("The Run does not contain a direct Cube query."))
+        if run.running:
+            raise RunBusy(_("Wait for the active query to finish."), run_id=run.id)
+        if run.conclusion and run.conclusion.source == "caller":
+            raise RunClosed(_("The direct Cube Run already has a final conclusion."), run_id=run.id)
+
     async def adhoc(
         self,
         creds: Credentials,
@@ -1173,12 +1202,12 @@ class RunEngine:
 
     async def query_cube(
         self, creds: Credentials, caller: CallerInfo, spec: DatasetSpec, *,
-        question: str, title: str | None = None, space: str | None = None,
+        question: str | None = None, title: str | None = None, space: str | None = None,
+        run_id: str | None = None,
         author: ExecutionAuthor | None = None, wait: float | None = None,
     ) -> Run:
         if self.provider.name != "cube":
             raise CapabilityMissing(_("Direct query requires a Cube connection."))
-        require_space(caller, space)
         if spec.grain != "aggregate" or spec.entity or not spec.measures or not spec.time or not spec.time.date_range:
             raise InvalidBinding(_("Direct Cube queries require aggregate measures and an explicit date range."))
         row_limit = min(1000, self.policy.max_result_rows)
@@ -1193,21 +1222,44 @@ class RunEngine:
             "time_dimension": spec.time.dimension,
             "filters": [item.model_dump(mode="json") for item in spec.filters],
         }
-        run = Run(
-            id=new_id("run"), title=title, caller=caller, space=space, origin="mcp",
-            author=author, plan=AnalysisPlan(question=question, scope=scope),
-            direct_query=DirectQueryRecord(spec=spec),
-            running=RunningJob(kind="direct_query"),
-        )
-        self._prepare_scope(run, scope)
-        await self.store.save(run)
+        if run_id is None:
+            if not question or not question.strip():
+                raise InvalidBinding(_("Give the original question when starting a direct Cube Run."))
+            require_space(caller, space)
+            run = Run(
+                id=new_id("run"), title=title, caller=caller, space=space, origin="mcp",
+                author=author, plan=AnalysisPlan(question=question, scope=scope),
+                direct_queries=[DirectQueryRecord(spec=spec)],
+                running=RunningJob(kind="direct_query"),
+            )
+            self._prepare_scope(run, scope)
+            await self.store.save(run)
+        else:
+            async with self._scope_locks.setdefault(run_id, asyncio.Lock()):
+                run = await self._owned(run_id, caller)
+                self._require_direct_continuation(run)
+                if (question is not None and question != run.plan.question) or title is not None or space is not None:
+                    raise InvalidBinding(_("Continue the original Run using only its ID and the next query."))
+                limit = query_limit(run, self.policy)
+                if len(run.direct_queries) >= limit or remaining_queries(run, self.policy) <= 0:
+                    raise QueryBudgetExceeded(_("The query budget ({limit}) is used up", limit=limit), limit=limit)
+                run.direct_queries.append(DirectQueryRecord(id=f"query_{len(run.direct_queries) + 1}", spec=spec))
+                # Periods and filters belong to each query once the Run contains more than one.
+                run.plan.scope.clear()
+                run.scope_resolution.clear()
+                run.status, run.running = "open", RunningJob(kind="direct_query")
+                run.error = run.conclusion = run.finished_at = None
+                await self.store.save(run)
 
         async def body(current: Run):
             record = current.direct_query
-            ctx = await self._context(creds, current)
-            dataset = await ctx.dataset(record.spec, with_sql=True, label="direct_cube")
+            ctx = await create_context(self.provider, self.store, self.policy, creds, current, query_scope=scope)
+            dataset = await ctx.dataset(record.spec, with_sql=True, label=f"direct_cube:{record.id}")
             if not dataset.provenance or any(not query.compiled_sql for query in dataset.provenance):
-                raise CapabilityMissing(_("Cube did not return compiled SQL for this query."))
+                error = CapabilityMissing(_("Cube did not return compiled SQL for this query."))
+                current.query_attempts[-1].status = "failed"
+                current.query_attempts[-1].error_code = error.code
+                raise error
             columns = [
                 ArtifactColumn(name=column.ref, ref=column.ref, role=column.role, granularity=column.granularity)
                 for column in dataset.columns
@@ -1249,6 +1301,8 @@ class RunEngine:
             }
             if run.running.kind != "step":
                 run.status, run.finished_at = "failed", _now()
+            if run.running.kind == "direct_query" and run.direct_query:
+                run.direct_query.error = run.error
             run.running = None
             run.active_step = None
             for record in run.steps:
@@ -1280,10 +1334,13 @@ class RunEngine:
         return await self.store.list(limit, recipe, subject=caller.subject)
 
     async def share(self, caller: CallerInfo, run_id: str, subjects: list[str]) -> Run:
-        run = await self._owned(run_id, caller)
-        run.shared_with = sorted(set(subjects))
-        await self.store.save(run)
-        return run
+        async with self._scope_locks.setdefault(run_id, asyncio.Lock()):
+            run = await self._owned(run_id, caller)
+            if run.direct_queries and run.running:
+                raise RunBusy(_("Wait for the active query to finish."), run_id=run_id)
+            run.shared_with = sorted(set(subjects))
+            await self.store.save(run)
+            return run
 
     async def rename(self, caller: CallerInfo, run_id: str, title: str, base_revision: int) -> Run:
         from ..core.titles import RunTitle
@@ -1306,6 +1363,8 @@ class RunEngine:
             run = await self._owned(run_id, caller)
             if run.running or run.active_skill_step or run.status != 'completed':
                 raise RunBusy(_("Complete the analysis before reviewing its conclusion."))
+            if run.direct_queries and (not run.conclusion or run.conclusion.source != "caller"):
+                raise InvalidBinding(_("Complete the analysis before reviewing its conclusion."))
             if len(run.conclusion_history) != base_revision:
                 from .errors import RunConclusionConflict
                 raise RunConclusionConflict(_("The conclusion has changed. Reload before reviewing."))
@@ -1324,13 +1383,14 @@ class RunEngine:
             return run
 
     async def delete(self, caller: CallerInfo, run_id: str) -> None:
-        run = await self._owned(run_id, caller)
-        if run.running:
-            raise RunBusy(
-                _("Wait for the current analysis to finish before deleting its run"),
-                run_id=run_id,
-            )
-        await self.store.delete(run_id)
+        async with self._scope_locks.setdefault(run_id, asyncio.Lock()):
+            run = await self._owned(run_id, caller)
+            if run.running:
+                raise RunBusy(
+                    _("Wait for the current analysis to finish before deleting its run"),
+                    run_id=run_id,
+                )
+            await self.store.delete(run_id)
 
     async def _owned(self, run_id: str, caller: CallerInfo) -> Run:
         run = await owned_run(self.store, run_id, caller)
@@ -1366,6 +1426,8 @@ class RunEngine:
                 }
                 if run.running and run.running.kind != "step":
                     run.status, run.finished_at = "failed", _now()
+                if run.running and run.running.kind == "direct_query" and run.direct_query:
+                    run.direct_query.error = run.error
                 if isinstance(e, TimeoutError):
                     raise ExecutionDeadlineExceeded(run.error["message"]) from e
                 raise

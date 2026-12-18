@@ -9,7 +9,7 @@ from .core.periods import PeriodChoice, checked_range
 from .core.titles import RunTitle
 from .recipes.drift import CatalogReview
 
-from .core.models import AgentSelectionChoice, AnalysisGoal, DatasetSpec, ExecutionAuthor, Filter, PlannedRecipeHandoff, Recipe, RecipeReview, RecipeSelection, RunConclusion, SemanticRequirement, SemanticModelDraft, StepSelectionSource, TimeScope
+from .core.models import AgentSelectionChoice, AnalysisGoal, DatasetSpec, DirectCalculationRequest, ExecutionAuthor, Filter, PlannedRecipeHandoff, Recipe, RecipeReview, RecipeSelection, RunConclusion, SemanticRequirement, SemanticModelDraft, StepSelectionSource, TimeScope
 
 
 class ScopeIn(BaseModel):
@@ -63,7 +63,8 @@ class DirectCubeSpec(DatasetSpec):
 
 class DirectCubeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    question: str = Field(min_length=1, pattern=r"\S")
+    question: str | None = Field(default=None, min_length=1, pattern=r"\S")
+    run_id: str | None = Field(default=None, min_length=1)
     title: RunTitle | None = None
     space: str | None = None
     author: ExecutionAuthor | None = None
@@ -186,6 +187,7 @@ class RunCompleteRequest(BaseModel):
     summary: str | None = None
     conclusion: RunConclusion | None = None
     author: ExecutionAuthor | None = None
+    calculations: list[DirectCalculationRequest] | None = Field(default=None, max_length=8)
 
 
 class RunTitleRequest(BaseModel):

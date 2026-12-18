@@ -6,9 +6,10 @@ provider-neutral: Cube specifics live in semantic/providers/cube.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import field_validator
+from pydantic import computed_field, field_validator
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from .ids import SemanticRefStr, VersionedRefStr
@@ -1094,8 +1095,31 @@ class RunningJob(BaseModel):
 
 
 class DirectQueryRecord(BaseModel):
+    id: str = "query_1"
     spec: DatasetSpec
     result: Result | None = None
+    error: dict[str, Any] | None = None
+
+
+class DirectQueryCell(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query_id: str = Field(pattern=r"^query_[1-9][0-9]*$")
+    measure: SemanticRefStr
+    row: int = Field(default=0, ge=0, description="Zero-based row index in the stored query result.")
+
+
+class DirectCalculationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["difference", "percent_change"]
+    base: DirectQueryCell
+    comparison: DirectQueryCell
+
+
+class DirectCalculation(DirectCalculationRequest):
+    base_value: Decimal
+    comparison_value: Decimal
+    formula: str
+    value: Decimal
 
 
 class Run(BaseModel):
@@ -1118,7 +1142,8 @@ class Run(BaseModel):
     recipe_review: list[RecipeReview] = Field(default_factory=list, max_length=6)
     recipe_candidates: list[dict[str, Any]] = Field(default_factory=list, max_length=6)
     recipe_invocation: RecipeInvocation | None = None
-    direct_query: DirectQueryRecord | None = None
+    direct_queries: list[DirectQueryRecord] = Field(default_factory=list)
+    direct_calculations: list[DirectCalculation] = Field(default_factory=list)
     query_attempts: list[QueryAttempt] = Field(default_factory=list)
     query_attempt_baseline: int | None = Field(default=None, ge=0)
     active_step: PlanStep | None = None
@@ -1151,14 +1176,22 @@ class Run(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def load_stored_goals(cls, value):
-        """Read stored goals after contract fields are retired; API inputs stay strict."""
+    def load_stored_run(cls, value):
+        """Read older Run documents without changing storage."""
+        if isinstance(value, dict) and "direct_queries" not in value and value.get("direct_query"):
+            value = {**value, "direct_queries": [value["direct_query"]]}
         if isinstance(value, dict) and isinstance(value.get("goals"), list):
             value = {**value, "goals": [
                 {key: item for key, item in goal.items() if key in AnalysisGoal.model_fields}
                 if isinstance(goal, dict) else goal for goal in value["goals"]
             ]}
         return value
+
+    @computed_field
+    @property
+    def direct_query(self) -> DirectQueryRecord | None:
+        """The latest direct query, for callers that expect a single result."""
+        return self.direct_queries[-1] if self.direct_queries else None
 
     @model_validator(mode="after")
     def ensure_conclusion(self) -> Run:

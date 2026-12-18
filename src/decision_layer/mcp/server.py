@@ -34,6 +34,7 @@ from ..methods.assets import MethodWriteRequest
 from ..recipes.authoring_check import AuthoringCheck, compact_flow
 from ..recipes.drift import CatalogReview
 from ..service import DirectCubeSpec, RecipeTrialEvidence, ScopeIn
+from ..core.models import DirectCalculationRequest
 
 from .presentation import (
     _running_or,
@@ -550,18 +551,19 @@ async def start_analysis(
     annotations=ToolAnnotations(destructiveHint=False),
 )
 async def query_cube(
-    question: str,
     spec: DirectCubeSpec,
+    question: str | None = None,
     title: RunTitle | None = None,
     space: str | None = None,
     author: ExecutionAuthor | None = None,
+    run_id: str | None = None,
     ctx: Context = None,
 ) -> dict:
     return _compact_run(
         await _call(
             "POST", "/runs:query-cube", params={"wait": WAIT_SECONDS},
             json={
-                "question": question, "title": title, "space": space,
+                "question": question, "title": title, "space": space, "run_id": run_id,
                 "author": _author(author, ctx), "spec": spec.model_dump(mode="json"),
             },
         )
@@ -739,6 +741,7 @@ async def complete_run(
     conclusion: RunConclusion,
     summary: str | None = None,
     author: ExecutionAuthor | None = None,
+    calculations: list[DirectCalculationRequest] | None = None,
     ctx: Context = None,
 ) -> dict:
     return _compact_run(
@@ -751,6 +754,7 @@ async def complete_run(
                 if conclusion
                 else None,
                 "author": _author(author, ctx),
+                "calculations": [request.model_dump(mode="json") for request in calculations] if calculations else None,
             },
         )
     )

@@ -1,0 +1,46 @@
+.run, .queries { display:grid; min-width:0; gap:20px; }
+.run h2, .run h3, .run p { margin:0; }
+.run h2 { font-size:17px; }
+.run h3 { font-size:14px; }
+.summary {
+  display:grid;
+  gap:10px;
+  padding:18px;
+  border:1px solid var(--dl-border);
+  border-radius:10px;
+  background:var(--dl-canvas);
+  overflow-wrap:anywhere;
+}
+.summary > p { line-height:1.55; }
+.summary > ul { margin:0; padding-inline-start:20px; color:var(--dl-muted); }
+.calculations { display:grid; gap:8px; margin-top:4px; }
+.calculationHeading { display:flex; align-items:baseline; gap:8px 12px; flex-wrap:wrap; }
+.calculationHeading span, .query header span, .references { color:var(--dl-muted); font-size:12px; }
+.calculations dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:8px; margin:0; max-width:820px; }
+.calculation {
+  min-width:0;
+  display:grid;
+  align-content:start;
+  gap:5px;
+  padding:12px 14px;
+  border:1px solid var(--dl-border);
+  border-radius:8px;
+  background:var(--dl-surface);
+}
+.calculation dt { color:var(--dl-muted); font-size:12px; }
+.calculation dd { margin:0; }
+.value { font-size:20px; font-weight:650; font-variant-numeric:tabular-nums; }
+.calculation code { font-size:12px; line-height:1.55; color:var(--dl-muted); }
+.references a { color:inherit; text-decoration:underline; }
+.queries { gap:12px; }
+.query {
+  min-width:0;
+  display:grid;
+  gap:10px;
+  padding:14px 16px;
+  border:1px solid var(--dl-border);
+  border-radius:10px;
+}
+.query header { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
+.query h3 { scroll-margin-top:90px; }
+.request { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }

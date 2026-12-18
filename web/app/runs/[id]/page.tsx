@@ -12,7 +12,8 @@ import { ArrowLeft, BookPlus, CheckCircle2, History, Pencil, X } from "lucide-re
 
 import { readableInstruction } from "@/features/recipes/wiring";
 import { CubeLink } from "@/components/cube-link";
-import { ArtifactView, ResultView } from "@/components/result";
+import { ArtifactView } from "@/components/result";
+import { DirectCubeRun } from "@/features/runs/direct-cube-run";
 import { RunGraph, runGraphStepCount } from "@/features/runs/run-graph";
 import { RunAnswer } from "@/features/runs/run-answer";
 import { RunGoals } from "@/features/runs/run-goals";
@@ -27,7 +28,7 @@ import { RunProcedure } from "@/features/runs/run-procedure";
 import { runDisplayStatus, stepStatusPill } from "@/features/runs/run-status";
 import { queryBudgetStop } from "@/features/runs/run-query-budget";
 import { runPeriod } from "@/features/runs/run-facts";
-import { AuthorInfo, RunQueries, RunSettings, RunSources, readableValue } from "@/features/runs/run-evidence";
+import { AuthorInfo, RunSettings, RunSources, readableValue } from "@/features/runs/run-evidence";
 import { api, MethodManifest, Run, type Validation } from "@/lib/api";
 import { useApi, useCatalog } from "@/lib/hooks";
 import { semanticName } from "@/lib/semantic-name";
@@ -127,6 +128,7 @@ export default function RunPage() {
   const failedStep = selectedStep?.result.status === "failed" || selectedStep?.result.status === "refused";
   const editHref = mine && !run.preview ? improveHref(selectedStep) : null;
   const graphSteps = runGraphStepCount(run);
+  const direct = Boolean(run.direct_queries?.length);
 
   function jump(id: string) {
     requestAnimationFrame(() => {
@@ -164,16 +166,10 @@ export default function RunPage() {
           <p>{t("This step leaves its inputs to the AI. Claude reads the instruction and the earlier results, connects the inputs and the Run continues.")}</p></div>}
       <AskAgent prompt={runPrompt(run, t)} label={t("Continue in Claude")} />
     </section> : <p className={styles.runNotice} role="status">{t("Waiting for AI. The owner of this Run continues it in Claude.")}</p>)}
-    {run.running && <p className={styles.runNotice} role="status">{t("Running /")} {run.direct_query ? t("Direct Cube query") : run.running.method ? methodName(run.running.method, t) : run.running.kind} · <RunTime value={run.running.started_at} />  {t("Started")}</p>}
-    {showQuestion && <RunQuestion key={run.id} question={question} />}
-    {run.direct_query && <section className={styles.runStepDetail} aria-labelledby="direct-cube-heading">
-      <div className={styles.runStepHeading}><h2 id="direct-cube-heading">{t("Direct Cube query")}</h2></div>
-      {run.direct_query.result && <ResultView result={run.direct_query.result} titles={byRef}
-        showRunLink={false} showEvidence={false} showPrimaryTitle={false} />}
-      <Disclosure summary={t("Original query request")}><pre>{JSON.stringify(run.direct_query.spec, null, 2)}</pre></Disclosure>
-      {run.direct_query.result && <RunQueries result={run.direct_query.result} />}
-    </section>}
-    {!run.direct_query && (!run.needs_input || run.steps.length > 0) && <><RunAnswer run={run} warnings={warnings}
+    {run.running && <p className={styles.runNotice} role="status">{t("Running /")} {direct ? t("Direct Cube query") : run.running.method ? methodName(run.running.method, t) : run.running.kind} · <RunTime value={run.running.started_at} />  {t("Started")}</p>}
+    {!direct && showQuestion && <RunQuestion key={run.id} question={question} />}
+    {direct && <DirectCubeRun key={run.id} run={run} titles={byRef} question={showQuestion ? question : undefined} />}
+    {!direct && (!run.needs_input || run.steps.length > 0) && <><RunAnswer run={run} warnings={warnings}
       hideEmptySummary={bannerIssues.length > 0} onSelect={selectStep} />
     <RunRemediations run={run} mine={mine} objects={objects} onDone={() => { reload(); reloadCatalog(); }} />
     </>}
@@ -208,7 +204,7 @@ export default function RunPage() {
         {evidenceTab === "sources" && <><RunProcedure run={run} detailed /><div className={styles.runSourceActions}>{run.method_guides?.map((guide,index) => <button type="button" key={guide.name} className="ghost" onClick={() => setReferenceGuide(index)}>{t("Referenced Skill instructions")}</button>)}<button type="button" className="ghost" onClick={() => setSnapshotOpen(true)}>{selectedStep.skill ? t("View execution-time instructions") : t("Execution-time Python code")}</button></div><RunSources result={selectedStep.result} titles={byRef} author={selectedStep.author} />{run.author && JSON.stringify(run.author) !== JSON.stringify(selectedStep.author) && <AuthorInfo author={run.author} label={t("Product that started the analysis")} />}{run.conclusion_author && JSON.stringify(run.conclusion_author) !== JSON.stringify(selectedStep.author) && <AuthorInfo author={run.conclusion_author} label={t("Product and model that wrote the conclusion")} />}<div className={styles.runTechnical}><dl><div><dt>{t("Run ID")}</dt><dd>{run.id}</dd></div><div><dt>{t("Started at")}</dt><dd><RunTime value={run.created_at} /></dd></div></dl></div></>}
         </div>
       </StepEvidenceCard>
-    </section> : !run.direct_query && !run.needs_input && <div className={styles.placeholder}><History size={20} />{t("No analysis steps have run yet.")}</div>}
+    </section> : !direct && !run.needs_input && <div className={styles.placeholder}><History size={20} />{t("No analysis steps have run yet.")}</div>}
     </div>
     <InspectorDialog title={selectedStep?.skill ? t("Execution-time Skill instructions") : t("Execution-time Python code")} open={snapshotOpen} onClose={() => setSnapshotOpen(false)}>
       {selectedStep?.skill ? <><p>v{selectedStep.skill.guide.version}  {t("/ instructions saved at execution")}</p><MethodMarkdown content={selectedStep.skill.guide.markdown} /><p className={styles.contentHash}>SHA-256 {selectedStep.skill.guide.sha256}</p></> : <SourceEvidence source={selectedStep?.code} historical />}

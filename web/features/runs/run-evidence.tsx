@@ -201,14 +201,14 @@ function queryEvidence(query: RecordedQuery, number: number, t: Translate) {
   return { requestText, sql, title, source, stats: `${count} · ${elapsed}` };
 }
 
-function RunQueryRow({ query, index }: { query: RecordedQuery; index: number }) {
+function RunQueryRow({ query, index, compact = false }: { query: RecordedQuery; index: number; compact?: boolean }) {
   const t = useT();
   const baseId = useId();
   const [active, setActive] = useState<QueryTab>("request");
   const [copyState, setCopyState] = useState<"" | "copied" | "failed">("");
   const number = index + 1;
   const { requestText, sql, title, source, stats } = queryEvidence(query, number, t);
-  const summary = source ? `${title} · ${source}` : title;
+  const summary = compact ? t("Execution evidence") : source ? `${title} · ${source}` : title;
   const requestTitle = t(query.provider === "cube" ? "Cube request (JSON)" : "Provider request");
   const sqlTitle = t("Compiled SQL");
   const copyText = active === "request" ? requestText : (sql ?? "");
@@ -251,7 +251,7 @@ function RunQueryRow({ query, index }: { query: RecordedQuery; index: number }) 
       {active === "request" ? (
         <pre tabIndex={0} aria-label={t("Query {number} raw request", { number })} className={s.queryPre}>{requestText}</pre>
       ) : sql ? (
-        <pre tabIndex={0} aria-label={t("Compiled SQL {number}", { number })} className={s.queryPre}>{sql}</pre>
+        <pre tabIndex={0} aria-label={t("Compiled SQL {number}", { number })} className={compact ? `${s.queryPre} ${s.wrappedSql}` : s.queryPre}>{sql}</pre>
       ) : (
         <p className={s.missingSql}>{t("Compiled SQL was not recorded for this query.")}</p>
       )}
@@ -262,12 +262,12 @@ function RunQueryRow({ query, index }: { query: RecordedQuery; index: number }) 
   </Disclosure>;
 }
 
-export function RunQueries({ result, sqlFirst = false }: { result: Result; sqlFirst?: boolean }) {
+export function RunQueries({ result, sqlFirst = false, startIndex = 0, compact = false }: { result: Result; sqlFirst?: boolean; startIndex?: number; compact?: boolean }) {
   const t = useT();
   const { queries } = result.provenance;
   if (!queries.length) return <p className={s.muted}>{t("No queries were recorded for this run.")}</p>;
   if (sqlFirst) return <div className={s.flatQueries}>
-    {queries.map((query, index) => <RunQueryRow key={index} query={query} index={index} />)}
+    {queries.map((query, index) => <RunQueryRow key={index} query={query} index={startIndex + index} compact={compact} />)}
   </div>;
   return <div className={s.queries}>{queries.map((query, index) => {
     const number = index + 1;

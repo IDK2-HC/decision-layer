@@ -7,13 +7,13 @@ from ..methods.context import ExecutionContext, Scope
 from .policy import query_limit, remaining_queries
 
 
-async def create_context(provider, store, policy, creds, run: Run) -> ExecutionContext:
+async def create_context(provider, store, policy, creds, run: Run, *, query_scope=None) -> ExecutionContext:
     if run.query_attempt_baseline is None:
         legacy = len(run.validation_queries) + sum(
             len(s.result.provenance.queries) for s in run.steps
         )
         run.query_attempt_baseline = max(0, legacy - len(run.query_attempts))
-    scope = run.plan.scope
+    scope = run.plan.scope if query_scope is None else query_scope
     recipe = run.recipe_snapshot
     declared: set[str] = set()
     if recipe:

@@ -3,3 +3,6 @@
 .view > :global(.artifact h4) { margin:0 0 12px; font-size:13px; }
 .actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:20px; }
 .actions > button { min-height:36px; }
+.singleMeasure { display:grid; gap:4px; margin:0; width:fit-content; max-width:100%; }
+.singleMeasure dt { color:var(--dl-muted); font-size:12px; }
+.singleMeasure dd { margin:0; color:var(--dl-ink); font-size:clamp(20px, 3vw, 26px); font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }

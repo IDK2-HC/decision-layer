@@ -266,13 +266,18 @@ def _compact_run(run: dict) -> dict:
             for index, s in enumerate(run["steps"], 1)
         ],
     }
-    if direct := run.get("direct_query"):
-        result = _compact_result(direct["result"]) if direct.get("result") else None
-        out["direct_query"] = {"spec": direct["spec"], "result": result}
-        if result and result.get("primary"):
-            rows = result["primary"]["data"]
-            result["primary"]["data"] = rows[:25]
-            out["direct_query"]["rows_in_run"] = len(rows)
+    if direct_queries := run.get("direct_queries") or ([run["direct_query"]] if run.get("direct_query") else []):
+        out["direct_queries"] = []
+        for direct in direct_queries:
+            result = _compact_result(direct["result"]) if direct.get("result") else None
+            item = {**direct, "result": result}
+            if result and result.get("primary"):
+                rows = result["primary"]["data"]
+                result["primary"]["data"] = rows[:25]
+                item["rows_in_run"] = len(rows)
+            out["direct_queries"].append(item)
+        out["direct_query"] = out["direct_queries"][-1]
+        out["direct_calculations"] = run.get("direct_calculations", [])
         if run.get("running"):
             out["status"] = "running"
             out["running"] = run["running"]
