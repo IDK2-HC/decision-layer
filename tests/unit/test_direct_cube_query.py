@@ -79,3 +79,34 @@ def test_direct_query_without_compiled_sql_does_not_return_success(cube_meta):
         assert run["direct_query"]["result"] is None
         assert len(run["query_attempts"]) == provider.calls == 1
         assert agent.get("/runs/" + run["id"], headers=headers).json() == run
+
+
+def test_direct_query_obeys_configured_row_limit_and_records_timeout(cube_meta):
+    import asyncio
+
+    from decision_layer.core.periods import ExecutionPolicy
+
+    class Provider(FakeProvider):
+        async def execute(self, spec, credentials, *, with_sql=False):
+            self.calls += 1
+            await asyncio.sleep(1)
+            raise AssertionError("The server deadline did not interrupt the query")
+
+    provider = Provider(cube_meta)
+    policy = ExecutionPolicy(max_result_rows=10, deadline_seconds=0.2)
+    app = create_app(Settings(database_url="memory", execution_policy=policy), provider)
+    headers = bearer("direct-owner")
+    body = {"question": "What is the return rate?", "spec": SPEC}
+    with AgentTestClient(app) as agent:
+        response = agent.post(PATH, json={**body, "spec": {**SPEC, "limit_rows": 11}}, headers=headers)
+        assert response.json()["error"]["code"] == "INVALID_BINDING"
+        assert provider.calls == 0
+        assert agent.get("/runs", headers=headers).json() == []
+
+        response = agent.post(PATH, json=body, headers=headers)
+        assert response.status_code == 200, response.text
+        run = response.json()
+        assert run["status"] == "failed" and run["error"]["code"] == "EXECUTION_TIMEOUT"
+        assert run["direct_query"]["result"] is None
+        assert len(run["query_attempts"]) == provider.calls == 1
+        assert run["query_attempts"][0]["error_code"] == "QUERY_INTERRUPTED"

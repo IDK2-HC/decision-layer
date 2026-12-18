@@ -1,7 +1,7 @@
 """Versioned instruction and tool-description text for the MCP interface."""
 
 SECTIONS = {
-    "direct_query": "For a single Cube aggregate with clear metrics and dates, use query_cube unless the user requested a Method or Recipe, or the question requires an analysis procedure. Read get_semantic_catalog first. query_cube completes its own Run; poll get_run if it is still running.",
+    "direct_query": "For a simple total or grouped aggregate with known dates, use query_cube before searching Recipes. Use analysis.metric_lookup for a step in an existing Run or when requested. Read the catalog first, and honor any requested Recipe.",
     'authoring_preflight': (
         "When check_authoring is available, call it before any new or revised proposal. Use a compact flow proposal with the procedure and unpublished sources. For missing business inputs, return its one question and wait. "
         "For an ordinary valid review without a source request, your entire final answer must be the one Markdown text result verbatim. Do not add an introduction, explanation, identifiers, or another question before or after it. The result already has the flow, step table, and one question. Use text format only if the host cannot render Mermaid. "
@@ -62,6 +62,7 @@ SECTIONS = {
 }
 
 DOCS = {
+    "query_cube": "Default tool for a single aggregate, including a total or grouped breakdown. Read the semantic catalog and use explicit dates. Runs one read-only Cube query and saves the request, result and compiled SQL. Use the Method path when a lookup belongs in a multi-step analysis, or use the requested Method or Recipe.",
     'check_authoring': 'Check a proposal before answering about a new analysis. In flow mode supply proposal.recipe with name, title, and steps. Each step has method, purpose and any known bindings. Example: recipe name order-review, title Order review, step method analysis.metric_lookup with purpose Read total orders. Use proposal.methods entries with name, kind=skill, label, and body for a new query procedure. Defaults cover new versions and pipeline mode only. Leave unknown business choices open. For an ordinary valid review, return its one Markdown text result verbatim as your entire final answer. For an explicit authorized source request, show only the requested files. Add no text, catalog identifiers, or questions before or after it. Use text for a client without Mermaid. No writes, data queries, Runs, or Python imports. before_save takes exact sources for separate approval.',
     'get_semantic_catalog': 'Read the full caller-visible semantic catalog: refs, titles, descriptions, data types, measures, dimensions, dates and provider-declared relationships. Choose inputs from these definitions; ask when meaning is ambiguous. This reads metadata, not data rows.',
     'list_methods': 'Registered analysis Methods (name, description, roles).',

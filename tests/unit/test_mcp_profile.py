@@ -121,8 +121,8 @@ def test_mcp_authoring_workflow_and_tool_descriptions(monkeypatch, locale):
             assert s.LOCALE == locale
             assert instructions == s.INSTRUCTIONS
             sections = ("proceed", "authoring_choice", "authoring_cube_gate", "recipe_authoring_approval",
-                        "recipe_authoring_qa", "run_presentation")
-            descriptions = ("save_method", "save_recipe", "preview_recipe")
+                        "recipe_authoring_qa", "run_presentation", "direct_query")
+            descriptions = ("save_method", "save_recipe", "preview_recipe", "query_cube")
             translated = catalog("ko")
             for name in sections:
                 msgid = s.SECTIONS[name]

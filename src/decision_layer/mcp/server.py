@@ -546,7 +546,7 @@ async def start_analysis(
 
 
 @mcp.tool(
-    description=_("Execute one read-only aggregate using caller-visible Cube fields and an explicit period. Saves a Run with the request, result and compiled SQL. No Method, Recipe or raw SQL is needed."),
+    description=_(DOCS["query_cube"]),
     annotations=ToolAnnotations(destructiveHint=False),
 )
 async def query_cube(
