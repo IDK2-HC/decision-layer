@@ -19,13 +19,17 @@ import asyncio
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
-from ..core.errors import DecisionLayerError
+from ..core.errors import CapabilityMissing, DecisionLayerError
 from ..core.ids import method_ref, new_id, recipe_ref
 from ..core.models import (
     AgentSelectionChoice,
     AnalysisGoal,
     AnalysisPlan,
+    Artifact,
+    ArtifactColumn,
     CallerInfo,
+    DatasetSpec,
+    DirectQueryRecord,
     ExecutionAuthor,
     Filter,
     PlanStep,
@@ -47,6 +51,7 @@ from ..methods import InvalidBinding, MethodRegistry
 from ..methods.context import ExecutionContext, NeedsInput, Refused
 from ..recipes.loader import RecipeStore
 from ..semantic.provider import Credentials, SemanticProvider
+from ..semantic.providers.cube.compiler import spec_members
 from ..validation import builtin as v
 from .inventory_gate import (
     INVENTORY_VALIDATOR,
@@ -1023,6 +1028,7 @@ class RunEngine:
             )
         attaching = (
             run.status == "completed"
+            and run.direct_query is None
             and not run.summary
             and run.conclusion is not None
             and run.conclusion.source == "execution"
@@ -1164,6 +1170,72 @@ class RunEngine:
 
         _done, result = await self._run_job(run.id, body, wait)
         return await self.store.get(run.id), result
+
+    async def query_cube(
+        self, creds: Credentials, caller: CallerInfo, spec: DatasetSpec, *,
+        question: str, title: str | None = None, space: str | None = None,
+        author: ExecutionAuthor | None = None, wait: float | None = None,
+    ) -> Run:
+        if self.provider.name != "cube":
+            raise CapabilityMissing(_("Direct query requires a Cube connection."))
+        require_space(caller, space)
+        if spec.grain != "aggregate" or spec.entity or not spec.measures or not spec.time or not spec.time.date_range:
+            raise InvalidBinding(_("Direct Cube queries require aggregate measures and an explicit date range."))
+        row_limit = min(1000, self.policy.max_result_rows)
+        if spec.limit_rows is None or not 1 <= spec.limit_rows <= row_limit:
+            raise InvalidBinding(_("Set a row limit between 1 and {limit}.", limit=row_limit))
+        period = PeriodChoice(mode="range", date_range=spec.time.date_range)
+        if issue := self.policy.issue(period):
+            raise InvalidBinding(issue)
+
+        scope = {
+            "date_range": list(spec.time.date_range),
+            "time_dimension": spec.time.dimension,
+            "filters": [item.model_dump(mode="json") for item in spec.filters],
+        }
+        run = Run(
+            id=new_id("run"), title=title, caller=caller, space=space, origin="mcp",
+            author=author, plan=AnalysisPlan(question=question, scope=scope),
+            direct_query=DirectQueryRecord(spec=spec),
+            running=RunningJob(kind="direct_query"),
+        )
+        self._prepare_scope(run, scope)
+        await self.store.save(run)
+
+        async def body(current: Run):
+            record = current.direct_query
+            ctx = await self._context(creds, current)
+            dataset = await ctx.dataset(record.spec, with_sql=True, label="direct_cube")
+            if not dataset.provenance or any(not query.compiled_sql for query in dataset.provenance):
+                raise CapabilityMissing(_("Cube did not return compiled SQL for this query."))
+            columns = [
+                ArtifactColumn(name=column.ref, ref=column.ref, role=column.role, granularity=column.granularity)
+                for column in dataset.columns
+            ]
+            rows = [
+                dict(zip((column.name for column in columns), row, strict=True))
+                for row in dataset.rows
+            ]
+            record.result = Result(
+                status="success", run_id=current.id,
+                primary=Artifact(type="table", data=rows, columns=columns),
+                provenance=Provenance(semantic_refs=spec_members(record.spec), queries=dataset.provenance),
+                warnings=[_("The row limit was reached. The result may omit some groups.")]
+                if any(query.retrieval_complete is False for query in dataset.provenance) else [],
+            )
+            current.status, current.finished_at = "completed", _now()
+            current.ensure_conclusion()
+
+        try:
+            await self._run_job(run.id, body, wait)
+        except Exception:
+            # Return the recorded failure with its Run link even when the job
+            # fails inside the caller's wait window.
+            failed = await self.store.get(run.id)
+            if not failed.error:
+                raise
+            return failed
+        return await self.store.get(run.id)
 
     async def recover(self) -> int:
         """Jobs don't survive a restart: mark runs left running as interrupted (called at startup)."""

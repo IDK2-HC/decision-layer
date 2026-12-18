@@ -134,3 +134,13 @@ dates, inherited filters and row limit are checked before any provider read and
 again before completion. The Skill must have one completely retrieved table
 and export every observed key when its output declares keys. Query retries
 with the same ID reuse the recorded attempt.
+
+
+## Direct Cube aggregate Runs
+
+Authenticated MCP can request one bounded aggregate with explicit dates and
+caller-visible Cube fields. The Run engine uses the same query context and
+provider checks as other executions. It saves the request and result in the
+Run document and reuses the query-attempt and SQL evidence. A direct Run has
+no Method or Recipe dependency. Restricted MCP Method profiles do not expose
+this tool, and direct HTTP and Web calls cannot execute it.

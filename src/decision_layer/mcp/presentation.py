@@ -52,6 +52,8 @@ def _running(run_id: str, running: Any) -> dict:
 
 def _running_or(body: Any, compact) -> Any:
     """202 bodies (still running) become a 'running' notice; anything else is compacted as usual."""
+    if isinstance(body, dict) and body.get("direct_query"):
+        return compact(body)
     if (
         isinstance(body, dict)
         and body.get("running")
@@ -264,6 +266,16 @@ def _compact_run(run: dict) -> dict:
             for index, s in enumerate(run["steps"], 1)
         ],
     }
+    if direct := run.get("direct_query"):
+        result = _compact_result(direct["result"]) if direct.get("result") else None
+        out["direct_query"] = {"spec": direct["spec"], "result": result}
+        if result and result.get("primary"):
+            rows = result["primary"]["data"]
+            result["primary"]["data"] = rows[:25]
+            out["direct_query"]["rows_in_run"] = len(rows)
+        if run.get("running"):
+            out["status"] = "running"
+            out["running"] = run["running"]
     if out["status"] == "completed" and not out["draft_trial"]:
         out["presentation"] = _run_presentation(out)
     for step in out["steps"]:

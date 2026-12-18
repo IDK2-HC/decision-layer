@@ -93,7 +93,7 @@ def test_default_tools_are_the_core_workflow(monkeypatch):
     assert names == {
         "get_semantic_catalog", "list_methods", "get_method", "save_method", "archive_method", "check_authoring",
         "find_recipes", "get_recipe", "save_recipe", "preview_recipe", "archive_recipe",
-        "get_my_permissions", "start_analysis", "list_my_runs", "get_run", "set_run_scope",
+        "get_my_permissions", "start_analysis", "query_cube", "list_my_runs", "get_run", "set_run_scope",
         "run_step", "complete_run", "run_skill_query", "get_skill_query", "finish_skill_step",
     }
     assert not hasattr(s, "report_analysis_blocked")
@@ -455,6 +455,7 @@ def test_restricted_profile(monkeypatch):
              DL_MCP_RULES="relaxed", DL_LOCALE="en")
     names = {t.name for t in asyncio.run(s.mcp.list_tools())}
     assert "start_run" not in names and "list_recipes" not in names and "run_method" not in names
+    assert "query_cube" not in names
     assert {"start_analysis", "run_step"} <= names
     assert "complete_run" in names
     assert not {"get_recipe", "save_recipe", "preview_recipe", "archive_recipe"} & names

@@ -1,6 +1,8 @@
 # Connect AI tools
 
-Decision Layer exposes 21 MCP tools.
+Decision Layer exposes 22 MCP tools.
+
+For a single aggregate, use `query_cube` with the original question, catalog measures, an explicit date range and optional dimensions and filters. It opens and completes a Run directly. Open the returned Run link to review the request, result and compiled SQL.
 
 For a **shared deployment**, connect to its HTTPS `/mcp` URL with OAuth:
 

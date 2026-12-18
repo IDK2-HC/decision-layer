@@ -25,6 +25,7 @@ EXPECTED_TOOLS = {
     "list_methods",
     "list_my_runs",
     "preview_recipe",
+    "query_cube",
     "run_skill_query",
     "run_step",
     "save_method",

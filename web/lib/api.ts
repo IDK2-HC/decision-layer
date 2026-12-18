@@ -287,6 +287,7 @@ export interface Run {
   needs_input?: { field: string; reason_code?: string; question: string; allow_all?: boolean; max_period_days?: number } | null;
   pending_execution?: { kind: string; step?: PlanStep; step_index?: number } | null;
   scope_revision?: number;
+  direct_query?: { spec: Record<string, unknown>; result?: Result | null } | null;
   query_attempts?: { status: "running" | "success" | "failed" | "interrupted" }[];
   query_attempt_baseline?: number | null;
   validation_queries?: Result["provenance"]["queries"];

@@ -55,7 +55,7 @@ Press `Ctrl+C` to stop. Run `decision-layer demo` from the same directory to res
 
 ## Connect an AI agent
 
-Use Claude Code, Codex, or another MCP client. Decision Layer exposes 21 MCP tools. Model access is configured in that client.
+Use Claude Code, Codex, or another MCP client. Decision Layer exposes 22 MCP tools. Model access is configured in that client.
 
 Keep the demo running. In another terminal, activate the **same virtual environment** and set these variables to the values printed by the demo. `DL_LOCAL_MCP_TOKEN_FILE` is the path to the token file.
 

@@ -7,7 +7,7 @@ from ..i18n import _
 from ..core.models import PlanStep, Result, Run
 from ..recipes.from_run import RecipeCandidate, RunPromotionError, candidate_from_run, runtime_candidate_from_run
 from ..service import MethodProposalRequest, RunCompleteRequest, RunScopeRequest, RunShareRequest, RunStartRequest, RunStepRequest, RunUseRecipeRequest
-from ..service import BlockedAnalysisRequest, RemediationCreateRequest, RemediationReviewRequest, RemediationCheckRequest, RemediationRetryRequest
+from ..service import BlockedAnalysisRequest, DirectCubeRequest, RemediationCreateRequest, RemediationReviewRequest, RemediationCheckRequest, RemediationRetryRequest
 from ..runs import remediation
 from ..runs.check_evidence import RunResponse, run_response
 from fastapi import APIRouter
@@ -29,6 +29,16 @@ def create_router(settings, provider, recipes, engine):
                                  goals=req.goals, recipe_selection=req.recipe_selection,
                                  recipe_review=req.recipe_review, interactive=req.interactive, guide=req.guide, space=req.space, title=req.title)
         return JSONResponse(status_code=202, content=run.model_dump(mode="json")) if run.running else run
+
+    @router.post("/runs:query-cube", dependencies=[Depends(require_agent_execution)],
+                 response_model=RunResponse, responses={202: {"description": "query still running"}})
+    async def direct_cube_query(req: DirectCubeRequest, creds: Creds, caller: Caller, wait: float | None = None):
+        run = await engine.query_cube(
+            creds, caller, req.spec, question=req.question, title=req.title,
+            space=req.space, author=req.author, wait=waited(settings, wait),
+        )
+        result = run_response(run)
+        return JSONResponse(status_code=202, content=result.model_dump(mode="json")) if run.running else result
 
     @router.get("/runs", response_model=list[Run])
     async def runs_list(caller: Caller, limit: int = 50, recipe: str | None = None) -> list[Run]:
@@ -114,6 +124,8 @@ def create_router(settings, provider, recipes, engine):
             raise JobFailed(run.error)
         if run.needs_input:
             return Result(status="needs_input", run_id=run.id, needs_input={**run.needs_input, "scope_revision": run.scope_revision})
+        if run.direct_query and run.direct_query.result:
+            return run.direct_query.result
         if not run.steps:
             raise NoResult(_("No step has run yet"), run_id=run_id)
         return run.steps[-1].result

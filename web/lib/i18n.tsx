@@ -1687,6 +1687,7 @@ const ko: Record<string, string> = {
   "Save draft": "초안 저장",
   "Review for publishing": "발행 검토",
   "Run analysis": "분석 실행",
+  "Direct Cube query": "Cube 직접 조회",
   "Analysis procedure taken from a run": "분석 기록에서 가져온 분석 절차",
   "View original run": "원본 실행 보기",
   "{count} steps · the period is chosen at run time": "{count}단계 · 기간은 실행할 때 선택",

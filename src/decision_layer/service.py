@@ -4,12 +4,12 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from .core.titles import RunTitle
+from .core.ids import SemanticRefStr
 from .core.periods import PeriodChoice, checked_range
 from .core.titles import RunTitle
 from .recipes.drift import CatalogReview
 
-from .core.models import AgentSelectionChoice, AnalysisGoal, ExecutionAuthor, Filter, PlannedRecipeHandoff, Recipe, RecipeReview, RecipeSelection, RunConclusion, SemanticRequirement, SemanticModelDraft, StepSelectionSource
+from .core.models import AgentSelectionChoice, AnalysisGoal, DatasetSpec, ExecutionAuthor, Filter, PlannedRecipeHandoff, Recipe, RecipeReview, RecipeSelection, RunConclusion, SemanticRequirement, SemanticModelDraft, StepSelectionSource, TimeScope
 
 
 class ScopeIn(BaseModel):
@@ -36,6 +36,38 @@ class ScopeIn(BaseModel):
         if self.period.mode == "range" and self.period.source != "ai_proposal":
             return self.period.date_range
         return None
+
+
+class DirectCubeTime(TimeScope):
+    model_config = ConfigDict(extra="forbid")
+    date_range: tuple[str, str]
+
+
+class DirectCubeSpec(DatasetSpec):
+    model_config = ConfigDict(extra="forbid")
+    grain: Literal["aggregate"] = "aggregate"
+    entity: None = None
+    measures: list[SemanticRefStr] = Field(min_length=1)
+    time: DirectCubeTime
+    limit_rows: int = Field(default=100, ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def aggregate_scope(self):
+        checked_range(self.time.date_range)
+        if self.time.granularity and self.time.dimension in self.dimensions:
+            raise ValueError("Use either the raw date dimension or its time bucket as a grouping.")
+        if len(set(self.measures)) != len(self.measures) or len(set(self.dimensions)) != len(self.dimensions):
+            raise ValueError("Select each measure and dimension once.")
+        return self
+
+
+class DirectCubeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, pattern=r"\S")
+    title: RunTitle | None = None
+    space: str | None = None
+    author: ExecutionAuthor | None = None
+    spec: DirectCubeSpec
 
 
 class MethodRunRequest(BaseModel):

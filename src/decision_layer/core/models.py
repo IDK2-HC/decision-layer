@@ -1088,9 +1088,14 @@ class StepRecord(BaseModel):
 
 class RunningJob(BaseModel):
     """Work executing in the background for a run (ADR-030)."""
-    kind: Literal["adhoc", "pipeline", "step", "preview"]
+    kind: Literal["adhoc", "pipeline", "step", "preview", "direct_query"]
     method: str | None = None
     started_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class DirectQueryRecord(BaseModel):
+    spec: DatasetSpec
+    result: Result | None = None
 
 
 class Run(BaseModel):
@@ -1113,6 +1118,7 @@ class Run(BaseModel):
     recipe_review: list[RecipeReview] = Field(default_factory=list, max_length=6)
     recipe_candidates: list[dict[str, Any]] = Field(default_factory=list, max_length=6)
     recipe_invocation: RecipeInvocation | None = None
+    direct_query: DirectQueryRecord | None = None
     query_attempts: list[QueryAttempt] = Field(default_factory=list)
     query_attempt_baseline: int | None = Field(default=None, ge=0)
     active_step: PlanStep | None = None
@@ -1160,6 +1166,14 @@ class Run(BaseModel):
         if self.title is None:
             self.title = fallback_title(self.plan.question or (self.recipe_snapshot.description if self.recipe_snapshot else None) or _("Analysis result"))
         if self.conclusion is not None or self.status == "open":
+            return self
+        if self.direct_query is not None:
+            result = self.direct_query.result
+            if result and result.primary:
+                self.conclusion = RunConclusion(
+                    source="execution",
+                    answer=_("The Cube query returned {rows} rows.", rows=len(result.primary.data)),
+                )
             return self
         successful = sum(record.result.status == "success" for record in self.steps)
         self.conclusion = RunConclusion(source="execution",

@@ -25,7 +25,7 @@ AI client    →  authenticated MCP   →  Run engine
                                          ↓
                                         Cube
                                          ↓
-          recorded Skill query or isolated Python calculation
+          direct query, Skill query or isolated Python calculation
                                          ↓
                                 stored Run evidence
 ```

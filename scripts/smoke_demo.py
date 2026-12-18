@@ -1,6 +1,7 @@
 """Exercise a clean installed Complete Journey demo against the real local Cube."""
 
 import asyncio
+from decimal import Decimal
 import json
 from math import isclose
 import os
@@ -376,6 +377,31 @@ async def run_counts(client, api, recipe):
     return stored
 
 
+async def verify_direct_cube(client, api):
+    metric = "cube://journey/transaction/receipts"
+    date = "cube://journey/transaction/analysis_date"
+    catalog = await call(client, "get_semantic_catalog")
+    assert {metric, date} <= {item["ref"] for item in catalog["objects"]}
+    completed = await call(client, "query_cube", {
+        "question": "2001년 1월 1일부터 6월 30일까지 소매 매출 합계는?",
+        "title": "Complete Journey 소매 매출 직접 조회",
+        "spec": {"measures": [metric], "time": {"dimension": date, "date_range": PERIOD}},
+    })
+    if completed["status"] == "running":
+        completed = await settled(client, completed["run_id"])
+    assert completed["status"] == "completed", completed
+    assert completed["presentation"]["run_link"].startswith("[Decision Layer Run 열기]")
+    assert completed["recipe"] is None and completed["steps"] == []
+    direct = completed["direct_query"]["result"]
+    assert Decimal(str(direct["primary"]["data"][0][metric])) == Decimal("2279905.04")
+    stored = fetch_run(api, completed["run_id"])
+    assert stored["direct_query"]["result"]["provenance"]["queries"][0]["compiled_sql"]
+    assert stored["direct_query"]["spec"]["time"]["date_range"] == PERIOD
+    assert len(stored["query_attempts"]) == 1
+    assert api.get(completed["run_url"]).is_success
+    return completed
+
+
 async def verify_demo(base, root, reference):
     with httpx.Client(base_url=f"{base}/api", trust_env=False) as api:
         response = api.get("/runs")
@@ -392,7 +418,7 @@ async def verify_demo(base, root, reference):
         catalog = {field["ref"]: field["title"] for field in api.get("/semantic/catalog").json()["objects"]}
         assert catalog[prefix + "post_sales_mean"] == "시작일부터 30일간 가구당 평균 매출"
         assert catalog["cube://journey/transaction/receipts"] == "소매 매출"
-        for endpoint in ("/runs", "/recipes:preview", "/methods/stats.regression_adjustment:run"):
+        for endpoint in ("/runs", "/runs:query-cube", "/recipes:preview", "/methods/stats.regression_adjustment:run"):
             denied = api.post(endpoint, json={}, headers={"X-Decision-Layer-Client": "mcp", "Origin": base})
             assert denied.status_code == 403, denied.text
             assert denied.json()["error"]["code"] == "AGENT_EXECUTION_REQUIRED"
@@ -405,6 +431,8 @@ async def verify_demo(base, root, reference):
                 f"PASS: installed MCP exposes exactly {len(EXPECTED_TOOLS)} standard tools.",
                 flush=True,
             )
+            await verify_direct_cube(client, api)
+            print("PASS: Method-free Cube aggregate recorded one Run with SQL and retail sales 2,279,905.04.", flush=True)
             completed = await verify_tutorial(client, api, reference)
             presentation = completed["presentation"]
             assert presentation["run_link"] == f"[Decision Layer Run 열기]({completed['run_url']})"

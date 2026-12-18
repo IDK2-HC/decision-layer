@@ -33,7 +33,7 @@ from ..core.periods import PeriodChoice
 from ..methods.assets import MethodWriteRequest
 from ..recipes.authoring_check import AuthoringCheck, compact_flow
 from ..recipes.drift import CatalogReview
-from ..service import RecipeTrialEvidence, ScopeIn
+from ..service import DirectCubeSpec, RecipeTrialEvidence, ScopeIn
 
 from .presentation import (
     _running_or,
@@ -82,10 +82,11 @@ def _instructions() -> str:
     parts = [
         _(SECTIONS["intro"]),
         _(SECTIONS["discovery"]),
+        *([_(SECTIONS["direct_query"])] if not METHODS else []),
         _("Write user-facing purposes, findings and conclusions in {language} unless the user requests another language. Keep semantic identifiers, queries and source code unchanged.",
           language=_("Korean") if LOCALE == "ko" else _("English")),
         _(
-            "For analysis execution, start one Run with the original question. Execute every Method with run_step on that run_id, supplying a purpose. Finish with complete_run and evidence-linked findings. Even a single Method execution needs a Run. During authoring, confirm the scope and get the required approvals before sample QA."
+            "For Method or Recipe execution, start one Run with the original question. Execute every Method with run_step on that run_id, supplying a purpose. Finish with complete_run and evidence-linked findings. Even a single Method execution needs a Run. During authoring, confirm the scope and get the required approvals before sample QA."
         ),
         *(
             [_(SECTIONS["proceed"]), _(SECTIONS["routing"]), _(SECTIONS["reuse"])]
@@ -545,6 +546,29 @@ async def start_analysis(
 
 
 @mcp.tool(
+    description=_("Execute one read-only aggregate using caller-visible Cube fields and an explicit period. Saves a Run with the request, result and compiled SQL. No Method, Recipe or raw SQL is needed."),
+    annotations=ToolAnnotations(destructiveHint=False),
+)
+async def query_cube(
+    question: str,
+    spec: DirectCubeSpec,
+    title: RunTitle | None = None,
+    space: str | None = None,
+    author: ExecutionAuthor | None = None,
+    ctx: Context = None,
+) -> dict:
+    return _compact_run(
+        await _call(
+            "POST", "/runs:query-cube", params={"wait": WAIT_SECONDS},
+            json={
+                "question": question, "title": title, "space": space,
+                "author": _author(author, ctx), "spec": spec.model_dump(mode="json"),
+            },
+        )
+    )
+
+
+@mcp.tool(
     description="Resolve a pending analysis period and resume the same Run. Use dates supported by the user's request or conversation, a proposed relative period, or explicit all-period mode if server policy allows it. Do not claim user approval or bypass a refusal. Source labels are caller-reported evidence, not permission. If intent is unclear, ask the user. Use the base_revision returned by get_run. After execution starts, changing the period requires a new Run."
 )
 async def set_run_scope(
@@ -740,7 +764,7 @@ async def get_run(run_id: str, wait: bool = False) -> dict:
         if not wait or "id" not in run:
             return _compact_run(run)
         if not run.get("running"):
-            if run.get("error") and not run.get("draft_trial"):
+            if run.get("error") and not run.get("draft_trial") and not run.get("direct_query"):
                 return {
                     "run_id": run_id, "status": "failed", "error": run["error"],
                     "verified_checks": run.get("verified_checks", []),
@@ -766,6 +790,9 @@ def main() -> None:
         with using_locale(LOCALE):
             mcp.run("stdio")  # Tool discovery before a local Agent connection is set up.
 
+
+if METHODS:
+    mcp.remove_tool("query_cube")
 
 if not RECIPES:
     for tool in ("get_recipe", "save_recipe", "preview_recipe", "archive_recipe"):
