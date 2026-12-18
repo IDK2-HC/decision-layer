@@ -1,11 +1,11 @@
 ---
 title: 에이전트용 데모 설치
-description: 사용자 노트북에서 Decision Layer 0.1.1 데모를 시작하고 로컬 MCP를 연결합니다.
+description: 사용자 노트북에서 Decision Layer 0.1.2 데모를 시작하고 로컬 MCP를 연결합니다.
 ---
 
 # 에이전트용 데모 설치
 
-사용자가 이 문서 URL로 세팅을 요청하면, 아래 명령을 로컬 노트북에서 실행해 **Decision Layer 0.1.1 Complete Journey 데모**와 MCP를 준비하세요. 포트와 폴더는 직접 선택하고 완료 보고까지 진행합니다. 로컬 터미널을 사용할 수 없는 세션이면 사용자가 로컬 에이전트에서 다시 열 때까지 대기하세요.
+사용자가 이 문서 URL로 세팅을 요청하면, 아래 명령을 로컬 노트북에서 실행해 **Decision Layer 0.1.2 Complete Journey 데모**와 MCP를 준비하세요. 포트와 폴더는 직접 선택하고 완료 보고까지 진행합니다. 로컬 터미널을 사용할 수 없는 세션이면 사용자가 로컬 에이전트에서 다시 열 때까지 대기하세요.
 
 ## 1. Docker Desktop 설치 및 기동
 
@@ -71,12 +71,12 @@ if command -v uvx >/dev/null 2>&1; then uvx --version; else python3 --version; f
 DEMO_DIR="$(mktemp -d "$HOME/decision-layer-demo.XXXXXX")"
 DEMO_LOG="${DEMO_DIR}.log"
 if command -v uvx >/dev/null 2>&1; then
-  DL=(uvx --python 3.12 --managed-python --from 'decision-layer==0.1.1' decision-layer)
+  DL=(uvx --python 3.12 --managed-python --from 'decision-layer==0.1.2' decision-layer)
   DL_PY=(uv run --no-project --python 3.12 --managed-python python)
 else
   python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' &&
     python3 -m venv "$DEMO_DIR/.venv" &&
-    "$DEMO_DIR/.venv/bin/python" -m pip install 'decision-layer==0.1.1' &&
+    "$DEMO_DIR/.venv/bin/python" -m pip install 'decision-layer==0.1.2' &&
     DL=("$DEMO_DIR/.venv/bin/decision-layer") &&
     DL_PY=("$DEMO_DIR/.venv/bin/python")
 fi
@@ -115,7 +115,7 @@ PY
 
 - 기동 로그에 **웹**, **분석 기록**, **MCP 연결 명령**이 나올 때까지 확인합니다. 최초 기동에는 Docker 이미지와 샘플 데이터 다운로드가 포함됩니다. 실행이 종료되면 로그의 오류와 필요한 조치를 보고합니다.
 - 실제 포트는 로그의 `MCP 연결 명령`에서 가져옵니다. 그 명령의 `DL_API_URL`, `DL_LOCAL_MCP_TOKEN_FILE`, 마지막 인수인 `decision-layer-mcp` 절대 경로를 추출하고 각각 `DL_API_URL`, `DL_LOCAL_MCP_TOKEN_FILE`, `DL_MCP_BIN`으로 사용합니다. 인용된 경로는 셸 문법으로 파싱하고 로그를 `eval`하지 않습니다. 토큰은 파일 경로만 사용합니다.
-- 아래 명령의 JSON에서 `status`가 `ok`이고 `version`이 `0.1.1`인지 확인합니다.
+- 아래 명령의 JSON에서 `status`가 `ok`이고 `version`이 `0.1.2`인지 확인합니다.
 
 ```bash
 curl -fsS --max-time 5 "$DL_API_URL/api/health"
@@ -185,12 +185,13 @@ async def check():
     async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as mcp:
         await mcp.initialize()
         tools = (await mcp.list_tools()).tools
-        assert len(tools) == 21, f"Expected 21 tools, got {len(tools)}"
+        assert len(tools) == 22, f"Expected 22 tools, got {len(tools)}"
+        assert any(tool.name == "query_cube" for tool in tools), "query_cube is missing"
         result = await mcp.call_tool("get_semantic_catalog", {})
         assert not result.is_error, "Semantic catalog request failed"
         catalog = result.structured_content or json.loads(result.content[0].text)
         assert catalog.get("objects"), "Semantic catalog returned no objects"
-        print("MCP 정상 · 도구 21개 · 시맨틱 카탈로그 확인")
+        print("MCP 정상 · 도구 22개 · 시맨틱 카탈로그 확인")
 
 asyncio.run(asyncio.wait_for(check(), timeout=30))
 PY
@@ -200,7 +201,7 @@ PY
 
 ## 5. 완료 보고
 
-실제 웹 콘솔 주소(`DL_API_URL` + `/ui/recipes`), 데모 폴더 절대 경로, health와 버전 확인 결과, MCP 클라이언트와 **도구 21개** 확인을 사용자 언어로 짧게 보고합니다. 데모를 실행 상태로 두고 아래 테스트 질문을 사용자에게 표시합니다.
+실제 웹 콘솔 주소(`DL_API_URL` + `/ui/recipes`), 데모 폴더 절대 경로, health와 버전 확인 결과, MCP 클라이언트와 **도구 22개** 확인을 사용자 언어로 짧게 보고합니다. 데모를 실행 상태로 두고 아래 테스트 질문을 사용자에게 표시합니다.
 
 > Decision Layer 도구로 Complete Journey의 2001년 1월 1일부터 6월 30일까지 소매 매출 합계를 조회해 줘. 사용한 지표와 기간도 보여줘.
 
