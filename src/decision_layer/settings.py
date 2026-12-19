@@ -13,13 +13,15 @@ from .i18n import configured_locale
 _REPO = Path(__file__).resolve().parents[2]
 
 
-def cube_studio_link(value: str | None) -> str | None:
+def cube_studio_link(value: str | None, *, allow_loopback_http: bool = False) -> str | None:
     """Use an operator-provided browser URL only, with no credentials or query."""
     if not value or any(char.isspace() or char == "\\" for char in value):
         return None
     try:
         target = urlsplit(value)
-        if (target.scheme == "https" and target.hostname and target.username is None
+        loopback_http = (allow_loopback_http and target.scheme == "http"
+                         and target.hostname in {"localhost", "127.0.0.1", "::1"})
+        if ((target.scheme == "https" or loopback_http) and target.hostname and target.username is None
                 and target.password is None and not target.query and "?" not in target.fragment
                 and (target.port is None or target.port > 0)):
             return value

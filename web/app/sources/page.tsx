@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, Check, CheckCircle2, Database, Info, LockKeyhole
 
 import { api, getSourceAdminKey, getSourceCallerToken, setSourceAdminKey, setToken, type SemanticCatalog, type SourceConfig, type SourceReadiness, type SourceTestResult } from "@/lib/api";
 import { LoadingIndicator } from "@/components/loading-indicator";
+import { CubeStudioLink } from "@/components/cube-link";
 import { useT } from "@/lib/i18n";
 import styles from "./sources.module.css";
 
@@ -119,7 +120,11 @@ export default function SourcesPage() {
 
   return <div className={styles.page}>
     {!sessionManaged && <Link className={styles.back} href="/catalog"><ArrowLeft size={15} />{t("Metric catalog")}</Link>}
-    <div className={styles.heading}><span className={styles.icon}><Database size={21} /></span><div><h1>{t("Semantic layer connection")}</h1>{!sessionManaged && <p>{t("Connect your governed metrics and dimensions.")}</p>}</div></div>
+    <div className={styles.heading}>
+      <span className={styles.icon}><Database size={21} /></span>
+      <div><h1>{t("Semantic layer connection")}</h1>{!sessionManaged && <p>{t("Connect your governed metrics and dimensions.")}</p>}</div>
+      <CubeStudioLink className={styles.studioLink} source={source} />
+    </div>
 
     {!source ? error ? <div className={styles.alert} role="alert"><Info size={17} /><div>{error}<button onClick={() => { setError(""); void api<SourceConfig>("/sources/current").then(applyConfig).catch(cause => setError(String(cause))); }}>{t("Retry")}</button></div></div> : <div className={styles.skeleton} aria-label={t("Loading…")}><LoadingIndicator /><div /><div /><div /></div> : <>
       {sessionManaged && <section className={styles.aiConnection}>

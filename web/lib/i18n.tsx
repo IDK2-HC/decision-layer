@@ -957,7 +957,7 @@ const ko: Record<string, string> = {
   "Configured input": "설정된 입력",
   "Cube catalog": "Cube 카탈로그",
   "View in Cube catalog": "필드 정의 보기",
-  "Open Cube Studio": "Cube 모델 열기 ↗",
+  "Open semantic layer": "시맨틱 레이어 열기",
   "Review the fields and definitions in the connected semantic layer.": "연결된 시맨틱 계층의 필드와 정의를 확인합니다.",
   "Loading the Cube catalog…": "Cube 카탈로그를 불러오는 중…",
   "No visible Cube fields": "표시할 Cube 필드가 없습니다",

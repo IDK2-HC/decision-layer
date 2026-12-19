@@ -46,7 +46,7 @@ test("Recipe graph shows only read-only projected handoffs with their matched in
   const fields = page.getByRole("region", { name:"이 단계에서 사용하는 데이터(Cube 지표·차원)", exact:true });
   await expect(fields.getByRole("link",{name:"제품코드",exact:true})).toHaveCount(1);
   await expect(fields).not.toContainText("설정된 입력");
-  await expect(fields.getByRole("link",{name:"Cube 모델 열기 ↗",exact:true})).toHaveAttribute("href",studio);
+  await expect(fields.getByRole("link",{name:"시맨틱 레이어 열기",exact:true})).toHaveAttribute("href",studio);
   if (page.viewportSize()!.width <= 720) {
     const expand = page.getByRole("button",{name:"크게 보기",exact:true});
     await expand.click();

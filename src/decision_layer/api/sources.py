@@ -40,11 +40,15 @@ def create_router(settings, provider, source_manager):
     async def source_current(request: Request, response: Response) -> dict:
         config = await source_manager.view()
         response.headers["Cache-Control"] = "private, no-store"
-        studio = cube_studio_link(settings.cube_studio_url) if settings.shared and config["provider"] == "cube" else None
-        if studio:
+        studio = cube_studio_link(
+            settings.cube_studio_url, allow_loopback_http=not settings.shared,
+        ) if config["provider"] == "cube" else None
+        if studio and settings.shared:
             caller = await identify(provider, await request.app.state.login.credentials(request))
-            if platform_admin(caller):
-                config["cube_studio_url"] = studio
+            if not platform_admin(caller):
+                return config
+        if studio:
+            config["cube_studio_url"] = studio
         return config
 
     @router.get("/sources/providers")

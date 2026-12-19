@@ -46,3 +46,7 @@
 
 .advanced h3 { margin:20px 0 14px; color:var(--text); font-size:13px; font-weight:600; }
 .aiConnection{padding:26px;margin:24px 0 30px;border:1px solid var(--dl-border);border-radius:14px;background:var(--dl-surface)}.aiConnection h2{font-size:18px;margin:12px 0 8px}.aiConnection p{font-size:13px;color:var(--dl-muted);margin:0 0 20px;line-height:1.7}.aiIcon{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--dl-action-soft);color:var(--dl-action)}.mcpAddress{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;background:var(--dl-canvas);border:1px solid var(--dl-border);border-radius:9px}.mcpAddress code{min-width:0;overflow-wrap:anywhere;font-size:13px}.mcpAddress button{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;padding:9px 12px;background:var(--dl-surface);border:1px solid var(--dl-border-strong);border-radius:7px;color:var(--dl-ink);font-size:12px}@media(max-width:700px){.aiConnection{padding:20px}.mcpAddress{align-items:flex-start;flex-direction:column}}
+.heading { flex-wrap: wrap; }
+.heading > div { flex: 1; }
+.studioLink { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 5px; color: var(--link); background: var(--panel); font-size: 13px; font-weight: 600; text-decoration: none; }
+.studioLink:hover { background: var(--bg); }

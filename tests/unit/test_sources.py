@@ -80,6 +80,21 @@ def test_environment_values_override_saved_values_and_reject_edits(monkeypatch):
     asyncio.run(check())
 
 
+@pytest.mark.parametrize(("mode", "url", "visible"), [
+    ("local", "https://studio.example/#/schema", True),
+    ("demo", "http://127.0.0.1:4100/", True),
+    ("local", "http://studio.example/", False),
+    ("demo", "http://127.0.0.1:4100/?token=synthetic", False),
+])
+def test_local_studio_shortcut_requires_a_browser_safe_url(cube_meta, mode, url, visible):
+    settings = Settings(deployment_mode=mode, cube_studio_url=url, database_url="memory")
+    provider = CubeProvider(FakeClient(cube_meta, rows_total=1), "local")
+    with TestClient(create_app(settings, provider)) as client:
+        response = client.get("/sources/current")
+    assert response.status_code == 200
+    assert response.json().get("cube_studio_url") == (url if visible else None)
+
+
 def test_source_admin_and_connection_test(cube_meta):
     settings = Settings(cube_api_url="http://x", cube_instance="local", cube_api_secret="test-secret",
                         cube_service_groups=("ecommerce",), database_url="memory", allow_service_credentials=True,

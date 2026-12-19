@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { useApi } from "@/lib/hooks";
@@ -21,16 +22,22 @@ export function CubeLink({ semanticRef, className, children }: { semanticRef?: s
 }
 
 /** Studio opens the configured model screen and handles its own login. */
-export function CubeStudioLink({ className }: { className?: string }) {
+export function CubeStudioLink({ className, source }: { className?: string; source?: SourceConfig | null }) {
   const t = useT();
-  const { data: source } = useApi<SourceConfig>("/sources/current");
-  const url = source?.cube_studio_url;
+  const { data } = useApi<SourceConfig>(source === undefined ? "/sources/current" : null);
+  const connection = source === undefined ? data : source;
+  const url = connection?.cube_studio_url;
+  const mode = connection?.deployment_mode;
   if (!url) return null;
   try {
     const target = new URL(url);
-    if (target.protocol !== "https:" || target.username || target.password || target.search || target.hash.includes("?")) return null;
+    const loopbackHttp = (mode === "local" || mode === "demo")
+      && target.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname);
+    if ((!loopbackHttp && target.protocol !== "https:") || target.username || target.password || target.search || target.hash.includes("?")) return null;
   } catch {
     return null;
   }
-  return <a className={className} href={url} target="_blank" rel="noopener noreferrer">{t("Open Cube Studio")}</a>;
+  return <a className={className} href={url} target="_blank" rel="noopener noreferrer">
+    {t("Open semantic layer")} <ExternalLink size={14} aria-hidden="true" />
+  </a>;
 }

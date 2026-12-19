@@ -187,7 +187,7 @@ def test_cube_studio_link_is_exposed_only_to_signed_in_platform_admins(cube_meta
 
 
 @pytest.mark.parametrize("url", [
-    None, "http://studio.example", "//studio.example", "https://alice:x@studio.example/",
+    None, "http://studio.example", "http://127.0.0.1:4100/", "//studio.example", "https://alice:x@studio.example/",
     "https://studio.example/?token=synthetic", "https://studio.example/#/schema?token=synthetic",
     "https://studio.example:bad", "javascript:alert(1)", "https://studio.example/\n",
 ])

@@ -59,7 +59,7 @@ test("Studio link is separate, optional, and does not contact the external host"
   });
   await page.route("**/api/sources/current", route => route.fulfill({json:{cube_studio_url:studio}}));
   await page.goto(`catalog?ref=${encodeURIComponent(customer)}`);
-  const link = page.getByRole("link", { name:"Cube 모델 열기 ↗", exact:true });
+  const link = page.getByRole("link", { name:"시맨틱 레이어 열기", exact:true });
   await expect(link).toHaveAttribute("href", studio);
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
@@ -69,6 +69,23 @@ test("Studio link is separate, optional, and does not contact the external host"
   await page.route("**/api/sources/current", route => route.fulfill({json:{}}));
   await page.reload();
   await expect(page.getByRole("region", {name:"필드 상세"}).getByText(customer, {exact:true})).toBeVisible();
+  await expect(link).toHaveCount(0);
+});
+
+test("connection settings offers the same shortcut for a local Cube Playground", async ({ page }) => {
+  const studio = "http://127.0.0.1:4100/";
+  const source = { provider: "cube", instance: "journey", api_url: "http://cube:4000/cubejs-api/v1",
+    deployment_mode: "demo", auth_method: "none", service_groups: [],
+    environment_overrides: {}, editable: false, cube_studio_url: studio };
+  await page.route("**/api/sources/current", route => route.fulfill({ json: source }));
+  await page.goto("sources");
+  const link = page.getByRole("link", { name: "시맨틱 레이어 열기", exact: true });
+  await expect(link).toHaveAttribute("href", studio);
+  await expect(link).toHaveAttribute("target", "_blank");
+
+  await page.route("**/api/sources/current", route => route.fulfill({ json: { ...source, deployment_mode: "shared" } }));
+  await page.reload();
+  await expect(page.getByText(source.api_url, { exact: true })).toBeVisible();
   await expect(link).toHaveCount(0);
 });
 
