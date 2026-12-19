@@ -30,6 +30,8 @@ decision-layer serve
 실제 Cube는 해당 환경의 사용자 토큰을, 로컬 테스트는 개발용 API secret을 사용합니다.
 서버의 인증 설정은 [.env.example](https://github.com/IDK2-HC/decision-layer/blob/main/.env.example)을 참고하세요.
 
+`DL_CUBE_STUDIO_URL`에 브라우저에서 열 수 있는 Cube Playground 또는 Heartcube Studio 주소를 설정하면 **연결 설정**과 **지표 탐색**에서 **시맨틱 레이어 열기**를 사용할 수 있습니다. 로컬 배포에서는 루프백 HTTP 주소를 허용합니다. 공유 배포에서는 HTTPS 주소를 사용하며 로그인한 플랫폼 관리자에게 표시합니다. Studio 로그인은 대상 서비스에서 처리합니다.
+
 ## 연결되지 않을 때
 
 - **접근 실패**: URL의 `/cubejs-api/v1`, 포트와 네트워크를 확인합니다.

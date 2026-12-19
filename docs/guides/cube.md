@@ -30,6 +30,8 @@ The URL must be reachable from the Decision Layer server.
 Use a Cube user token for an existing deployment or a development API secret for local testing.
 See [.env.example](https://github.com/IDK2-HC/decision-layer/blob/main/.env.example) for server authentication settings.
 
+Set `DL_CUBE_STUDIO_URL` to the browser address of Cube Playground or Heartcube Studio to show **Open semantic layer** in Sources and Metrics. Local deployments accept loopback HTTP addresses. Shared deployments use HTTPS and show the shortcut to signed-in platform administrators. Studio handles its own sign-in.
+
 ## Troubleshoot
 
 - **Unreachable**: check `/cubejs-api/v1`, the port and network.
