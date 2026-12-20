@@ -201,8 +201,36 @@ PY
 
 ## 5. 완료 보고
 
-실제 웹 콘솔 주소(`DL_API_URL` + `/ui/recipes`), 데모 폴더 절대 경로, health와 버전 확인 결과, MCP 클라이언트와 **도구 22개** 확인을 사용자 언어로 짧게 보고합니다. 데모를 실행 상태로 두고 아래 테스트 질문을 사용자에게 표시합니다.
+Decision Layer 웹 콘솔 주소는 `DL_API_URL` + `/ui/recipes`를 사용합니다. Semantic Layer 링크는 새 데모의 `/api/sources/current`에서 `cube_studio_url`을 읽어 사용합니다. 두 주소는 실행 중인 데모에서 확인하므로 대체 포트를 선택한 경우에도 실제 포트가 표시됩니다.
+
+```bash
+DL_CUBE_URL="$(curl -fsS --max-time 5 "$DL_API_URL/api/sources/current" |
+  "${DL_PY[@]}" -c 'import json, sys; print(json.load(sys.stdin).get("cube_studio_url") or "")')"
+curl -fsS --max-time 5 "$DL_API_URL/ui/recipes" -o /dev/null
+test -n "$DL_CUBE_URL" && curl -fsSL --max-time 5 "$DL_CUBE_URL" -o /dev/null
+```
+
+완료 응답 맨 위에 아래 두 항목을 순서대로 클릭 가능한 Markdown 링크로 표시합니다. 링크 대상에는 확인한 실제 URL을 넣습니다. 링크 확인이 실패하면 해당 항목에 확인한 오류를 표시합니다.
+
+- **Decision Layer 웹 콘솔** (`DL_API_URL` + `/ui/recipes`)
+- **Semantic Layer (Cube Playground)** (`DL_CUBE_URL`)
+
+이어서 아래 연결 구조를 `text` 코드 블록으로 표시합니다. 한 줄씩 읽으면 질문이 어떤 경로로 데이터에 닿는지 설명할 수 있습니다.
+
+```text
+AI 에이전트
+    ↕
+MCP (도구 22개)
+    ↕
+Decision Layer
+    ↕
+Semantic Layer (Cube)
+    ↕
+Complete Journey DB (PostgreSQL)
+```
+
+다이어그램 아래에 `가구별 구매 내역 · 제품 · 거래일 · 캠페인 기간 · 타깃 가구`를 한 줄로 표시합니다. 이어서 health와 버전 확인 결과, MCP 클라이언트 연결 상태, 데모 폴더 절대 경로를 짧게 보고합니다. 데모를 실행 상태로 두고 아래 테스트 질문을 표시합니다.
 
 > Decision Layer 도구로 Complete Journey의 2001년 1월 1일부터 6월 30일까지 소매 매출 합계를 조회해 줘. 사용한 지표와 기간도 보여줘.
 
-기대값은 **2,279,905.04**입니다. 완료 응답에서 **Decision Layer Run 열기**와 **검증 내역**을 확인합니다.
+기대값은 **2,279,905.04**입니다. 이 질문을 실행한 뒤 분석 응답에서 **Decision Layer Run 열기**와 **검증 내역**을 확인합니다.
