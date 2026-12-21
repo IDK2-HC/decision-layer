@@ -267,10 +267,11 @@ async def test_unsupported_question_is_stored_and_proposal_copies_only_public_te
         goal_outcomes=[GoalOutcome(goal_id="new_method", status="unsupported", reason="Missing estimator", reason_code="method_missing")]))
     assert not done.steps and provider.calls == 0
     draft = method_proposal(done, MethodProposalRequest(goal_id="new_method", title="Estimator",
-        public_question="Compare public synthetic groups", expected_result="An estimate with validation"), "haechangcho/decision-layer")
+        public_question="Compare public synthetic groups", expected_result="An estimate with validation"), "IDK2-HC/decision-layer")
     assert not draft["submitted"] and "CONFIDENTIAL" not in json.dumps(draft)
     assert AMOUNT not in json.dumps(draft) and run.id not in json.dumps(draft)
     assert parse_qs(urlparse(draft["url"]).query)["body"] == [draft["body"]]
+    assert urlparse(draft["url"]).path == "/IDK2-HC/decision-layer/issues/new"
     persisted = await engine.store.get(run.id)
     assert persisted.conclusion.goal_outcomes[0].reason_code == "method_missing"
     with pytest.raises(InvalidBinding):
